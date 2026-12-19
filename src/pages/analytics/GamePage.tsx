@@ -5,9 +5,10 @@ import { GAME_IDS, type GameId } from '@/analytics/types';
 import type { Pools } from '@/data/liquipedia/pools';
 import { getGame } from '@/games/registry';
 import { useAdminData, useScope } from './api';
-import { compact, LineChart, OutcomeBar, OutcomeLegend, Refreshing } from './charts';
+import { compact, OutcomeBar, OutcomeLegend, Refreshing } from './charts';
 import { categoryLabel, gameTitle, pct, words } from './labels';
-import { Conversion, FilterNote, Kpis, MixCard, splitOf } from './Overview';
+import { FilterNote, Kpis, MixCard, splitOf } from './Overview';
+import { Funnel, Meaning, Summary, TrafficCard } from './Summary';
 import { Card, DataTable, matchesText, RowSearch } from './ui';
 
 /**
@@ -46,38 +47,35 @@ export function GamePage({ pools }: { pools: Pools | null }) {
         <Refreshing loading={loading}>
           <Kpis data={data} oneGame />
           <FilterNote data={data} />
-          <Card title="Traffic" aside={<span className="tiny faint">per day, UTC</span>}>
-            <LineChart
-              label={`${gameTitle(game)}: opens, rounds started and rounds finished per day`}
-              days={days.map((d) => d.day)}
-              series={[
-                { key: 'opens', label: 'Opens', color: 'var(--viz-1)', values: days.map((d) => d.opens) },
-                { key: 'starts', label: 'Rounds started', color: 'var(--viz-2)', values: days.map((d) => d.starts) },
-                { key: 'finished', label: 'Rounds finished', color: 'var(--viz-3)', values: days.map((d) => d.finished) },
-              ]}
-            />
-          </Card>
+          <Summary data={data} game={game} />
+          <TrafficCard
+            label={`${gameTitle(game)}: opens, rounds started and rounds finished`}
+            days={days}
+            series={[
+              { key: 'opens', label: 'Opens', color: 'var(--viz-1)' },
+              { key: 'starts', label: 'Rounds started', color: 'var(--viz-2)' },
+              { key: 'finished', label: 'Rounds finished', color: 'var(--viz-3)' },
+            ]}
+          />
+          <Funnel totals={data.traffic.totals} since={data.traffic.countingSince} game />
           <div className="an-grid-2">
-            <Card title="Conversion">
-              <Conversion totals={data.traffic.totals} since={data.traffic.countingSince} />
+            <Card title="How rounds ended" aside={<OutcomeLegend />}>
+              {data.rounds ? (
+                <div className="stack-sm">
+                  <OutcomeBar split={splitOf(data.outcomes)} wide />
+                  <p className="tiny faint" style={{ margin: 0 }}>
+                    {data.rounds} round{data.rounds === 1 ? '' : 's'}: {data.outcomes.won + data.outcomes.cleared} won,{' '}
+                    {data.outcomes.lost} lost, {data.outcomes['gave-up']} given up.
+                  </p>
+                </div>
+              ) : (
+                <p className="small muted">No rounds in this view.</p>
+              )}
             </Card>
             <Card title="Daily and unlimited">
               {halves ? <Halves halves={halves} /> : <p className="small muted">Nothing in this range yet.</p>}
             </Card>
           </div>
-          <Card title="How rounds ended" aside={<OutcomeLegend />}>
-            {data.rounds ? (
-              <div className="stack-sm">
-                <OutcomeBar split={splitOf(data.outcomes)} wide />
-                <p className="tiny faint" style={{ margin: 0 }}>
-                  {data.rounds} round{data.rounds === 1 ? '' : 's'}: {data.outcomes.won + data.outcomes.cleared} won,{' '}
-                  {data.outcomes.lost} lost, {data.outcomes['gave-up']} given up.
-                </p>
-              </div>
-            ) : (
-              <p className="small muted">No rounds in this view.</p>
-            )}
-          </Card>
           <MixCard mix={data.mix} pools={pools} oneGame />
           <Card
             title="Detail"
@@ -85,6 +83,7 @@ export function GamePage({ pools }: { pools: Pools | null }) {
           >
             <Detail game={game} data={data} text={text} />
           </Card>
+          <Meaning />
         </Refreshing>
       )}
     </div>
@@ -102,8 +101,8 @@ function Halves({ halves }: { halves: Traffic['games'][number] }) {
       columns={[
         { head: '', cell: (row) => row.name },
         { head: 'Opens', cell: (row) => compact(row.t.opens), align: 'right' },
-        { head: 'Started', cell: (row) => pct(row.t.engaged, row.t.opens), align: 'right' },
-        { head: 'Rounds', cell: (row) => compact(row.t.finished), align: 'right' },
+        { head: 'Played', cell: (row) => pct(row.t.engaged, row.t.opens), align: 'right' },
+        { head: 'Finished rounds', cell: (row) => compact(row.t.finished), align: 'right' },
         { head: 'Won', cell: (row) => pct(row.t.won, row.t.finished), align: 'right' },
       ]}
       rows={rows}

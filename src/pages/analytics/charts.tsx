@@ -71,7 +71,21 @@ const AXIS = 26;
  * nearest day with every series in one tooltip, the arrow keys to move it, and
  * the numbers as a table underneath.
  */
-export function LineChart({ days, series, label }: { days: string[]; series: Series[]; label: string }) {
+export function LineChart({
+  days,
+  series,
+  label,
+  formatX = shortDay,
+  xName = 'Day',
+}: {
+  days: string[];
+  series: Series[];
+  label: string;
+  /** How a point's date is written on the axis and in the tooltip: "5 Oct" by default, "w/c 5 Oct" for weeks. */
+  formatX?: (day: string) => string;
+  /** The table view's first column. */
+  xName?: string;
+}) {
   const [ref, width] = useWidth<HTMLDivElement>();
   const [at, setAt] = useState<number | null>(null);
   const n = days.length;
@@ -125,7 +139,7 @@ export function LineChart({ days, series, label }: { days: string[]; series: Ser
         style={{ height: PLOT + AXIS }}
         tabIndex={0}
         role="img"
-        aria-label={`${label}, ${shortDay(days[0] ?? '')} to ${shortDay(days[n - 1] ?? '')}: ${series
+        aria-label={`${label}, ${formatX(days[0] ?? '')} to ${formatX(days[n - 1] ?? '')}: ${series
           .map((s) => `${s.label} ${total(s)}`)
           .join(', ')}. Arrow keys step through the days.`}
         onPointerMove={(event) => pick(event.clientX)}
@@ -153,7 +167,7 @@ export function LineChart({ days, series, label }: { days: string[]; series: Ser
                   y={PLOT + 18}
                   textAnchor={i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle'}
                 >
-                  {shortDay(days[i])}
+                  {formatX(days[i])}
                 </text>
               ))}
             {series.map((s, k) => (
@@ -189,7 +203,7 @@ export function LineChart({ days, series, label }: { days: string[]; series: Ser
             style={x(at) > width * 0.6 ? { right: width - x(at) + 12, top: 4 } : { left: x(at) + 12, top: 4 }}
             role="status"
           >
-            <div className="viz-tip__head">{shortDay(days[at])}</div>
+            <div className="viz-tip__head">{formatX(days[at])}</div>
             {series.map((s) => (
               <div key={s.key} className="viz-tip__row">
                 <span className="viz-key viz-key--line" style={{ background: s.color }} />
@@ -203,7 +217,7 @@ export function LineChart({ days, series, label }: { days: string[]; series: Ser
       <TableView>
         <DataTable
           columns={[
-            { head: 'Day', cell: (i: number) => days[i], sort: (i) => days[i] },
+            { head: xName, cell: (i: number) => formatX(days[i]), sort: (i) => days[i] },
             ...series.map((s) => ({ head: s.label, cell: (i: number) => s.values[i], sort: (i: number) => s.values[i], align: 'right' as const })),
           ]}
           rows={days.map((_, i) => i).reverse().filter((i) => series.some((s) => s.values[i] > 0))}

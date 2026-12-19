@@ -8,8 +8,6 @@ import {
   change,
   compact,
   Heatmap,
-  LineChart,
-  Meter,
   OutcomeBar,
   OutcomeLegend,
   Refreshing,
@@ -18,7 +16,7 @@ import {
   type OutcomeSplit,
 } from './charts';
 import { categoryLabel, eventLabel, gameTitle, pct, regionLabel, words } from './labels';
-import { dayMonthYear } from '@/lib/format';
+import { Funnel, GameRanking, Meaning, Summary, TrafficCard } from './Summary';
 import { Card, countItems, DataTable, ShareBars, sourceItems } from './ui';
 
 /**
@@ -39,39 +37,48 @@ export function Overview({ data, pools, loading }: { data: Dashboard | null; poo
       <Kpis data={data} />
       <FilterNote data={data} />
 
-      <Card title="Traffic" aside={<span className="tiny faint">per day, UTC</span>}>
-        <LineChart
-          label="Visits, rounds started and rounds finished per day"
-          days={traffic.days.map((d) => d.day)}
-          series={[
-            { key: 'visits', label: 'Visits', color: 'var(--viz-1)', values: traffic.days.map((d) => d.visits) },
-            { key: 'starts', label: 'Rounds started', color: 'var(--viz-2)', values: traffic.days.map((d) => d.starts) },
-            { key: 'finished', label: 'Rounds finished', color: 'var(--viz-3)', values: traffic.days.map((d) => d.finished) },
-          ]}
-        />
-      </Card>
+      <Summary data={data} />
+
+      <Funnel totals={traffic.totals} since={traffic.countingSince} />
+
+      <TrafficCard
+        label="Visits, rounds started and rounds finished"
+        days={traffic.days}
+        series={[
+          { key: 'visits', label: 'Visits', color: 'var(--viz-1)' },
+          { key: 'starts', label: 'Rounds started', color: 'var(--viz-2)' },
+          { key: 'finished', label: 'Rounds finished', color: 'var(--viz-3)' },
+        ]}
+      />
+
+      <GameRanking traffic={traffic} />
 
       <div className="an-grid-2">
-        <Card title="Conversion">
-          <Conversion totals={traffic.totals} since={traffic.countingSince} />
-        </Card>
         <Card title="Where visits land">
           <ShareBars items={landing} empty="No visits in this range yet." />
           <p className="tiny faint" style={{ margin: 0 }}>
-            The page a visit started on. A game here means a shared link or a bookmark brought someone straight to it.
+            The page a visit started on. A game here means a shared link, a bookmark or a search result brought someone
+            straight to it.
           </p>
+        </Card>
+        <Card title="When people come">
+          <Heatmap grid={traffic.hours} unit="page opens" />
         </Card>
       </div>
 
-      <Card title="Games" aside={<OutcomeLegend />}>
+      <Card title="Every game, all the numbers" aside={<OutcomeLegend />}>
         <GamesTable data={data} />
-      </Card>
-
-      <Card title="When people come">
-        <Heatmap grid={traffic.hours} unit="page opens" />
+        <p className="tiny faint" style={{ margin: 0 }}>
+          <strong>Opens</strong>: times the game’s page was opened. <strong>Played</strong>: share of those opens that led
+          to a round. <strong>Finished rounds</strong>: rounds played to the end. <strong>Completed</strong>: share of
+          rounds started that were finished rather than left halfway. <strong>Daily</strong>: share of the finished rounds
+          that were the daily puzzle. Click a game for its own page.
+        </p>
       </Card>
 
       <MixCard mix={data.mix} pools={pools} />
+
+      <Meaning />
     </Refreshing>
   );
 }
@@ -102,10 +109,10 @@ export function Kpis({ data, oneGame }: { data: Dashboard; oneGame?: boolean }) 
         value={compact(totals.visits)}
         delta={delta('visits')}
         trend={trend('visits')}
-        hint={oneGame ? 'Page loads landing here' : 'Page loads'}
+        hint={oneGame ? 'Page loads landing here' : 'Page loads, not people'}
       />
       <StatTile label="Game opens" value={compact(totals.opens)} delta={delta('opens')} trend={trend('opens')} hint="Game pages opened" />
-      <StatTile label="Rounds started" value={compact(totals.starts)} delta={delta('starts')} trend={trend('starts')} hint="Deals and first daily moves" />
+      <StatTile label="Rounds started" value={compact(totals.starts)} delta={delta('starts')} trend={trend('starts')} hint="New puzzles dealt" />
       <StatTile label="Rounds finished" value={compact(totals.finished)} delta={delta('finished')} trend={trend('finished')} hint="Played to the end" />
       <StatTile label="Won" value={pct(totals.won, totals.finished)} delta={rateDelta(totals, previous, range)} hint="Of the rounds finished" />
     </div>
@@ -122,32 +129,6 @@ export function FilterNote({ data }: { data: Dashboard }) {
       Visits, opens and starts cannot tell how a round was set up, so the tiles, the traffic and the conversion
       leave out the {narrowing.join(' and ')} filter{narrowing.length === 1 ? '' : 's'}. The tables below use it.
     </p>
-  );
-}
-
-/**
- * Opens that led to a round, rounds that were finished, rounds that were won.
- *
- * The finish rate sets starts against the rounds finished since starts were
- * counted (`tracked`), not against every round in the range: before 4 Oct
- * 2026 rounds were recorded and starts were not, and a 30-day range read
- * "579 of 487 rounds started".
- */
-export function Conversion({ totals, since }: { totals: FunnelTotals; since: string }) {
-  const untracked = totals.finished - totals.tracked;
-  return (
-    <div className="stack">
-      <Meter label="Game opens that started a round" part={totals.engaged} whole={totals.opens} note="game opens" />
-      <Meter label="Rounds started that were finished" part={totals.tracked} whole={totals.starts} note="rounds started" />
-      <Meter label="Rounds finished that were won" part={totals.won} whole={totals.finished} note="rounds finished" />
-      {untracked > 0 ? (
-        <p className="tiny faint" style={{ margin: 0 }}>
-          Starts are counted from {since ? dayMonthYear(since.slice(0, 10)) : 'when the funnel began'}. The{' '}
-          {compact(untracked)} round{untracked === 1 ? '' : 's'} finished before then {untracked === 1 ? 'is' : 'are'}{' '}
-          left out of the finish rate.
-        </p>
-      ) : null}
-    </div>
   );
 }
 
@@ -192,14 +173,14 @@ function GamesTable({ data }: { data: Dashboard }) {
         },
         { head: 'Opens', cell: (row) => compact(t(row)?.opens ?? 0), sort: (row) => t(row)?.opens ?? 0, align: 'right' },
         {
-          head: 'Started',
+          head: 'Played',
           cell: (row) => pct(t(row)?.engaged ?? 0, t(row)?.opens ?? 0),
           sort: (row) => ratio(t(row)?.engaged, t(row)?.opens),
           align: 'right',
         },
-        { head: 'Rounds', cell: (row) => compact(t(row)?.finished ?? 0), sort: (row) => t(row)?.finished ?? 0, align: 'right' },
+        { head: 'Finished rounds', cell: (row) => compact(t(row)?.finished ?? 0), sort: (row) => t(row)?.finished ?? 0, align: 'right' },
         {
-          head: 'Finished',
+          head: 'Completed',
           cell: (row) => pct(t(row)?.tracked ?? 0, t(row)?.starts ?? 0),
           sort: (row) => ratio(t(row)?.tracked, t(row)?.starts),
           align: 'right',

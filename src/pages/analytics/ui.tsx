@@ -35,10 +35,25 @@ export interface ShareItem {
  * Shares of a whole as labelled bars: the label, the bar, the count and its
  * percentage. The bar's length is the share of `total` (the sum by default),
  * so four bars that fill a quarter each say "evenly split" at a glance.
+ *
+ * `scale="max"` sizes the bars against the biggest one instead, for a ranking
+ * of many items where the shares are all small; the percentage still says the
+ * share of the whole.
  */
-export function ShareBars({ items, total, empty = 'None yet.' }: { items: ShareItem[]; total?: number; empty?: string }) {
+export function ShareBars({
+  items,
+  total,
+  empty = 'None yet.',
+  scale = 'total',
+}: {
+  items: ShareItem[];
+  total?: number;
+  empty?: string;
+  scale?: 'total' | 'max';
+}) {
   const whole = total ?? items.reduce((n, item) => n + item.count, 0);
   if (items.length === 0 || whole === 0) return <p className="small muted">{empty}</p>;
+  const longest = scale === 'max' ? Math.max(1, ...items.map((item) => item.count)) : whole;
   return (
     <ul className="an-share list-reset">
       {items.map((item) => (
@@ -48,7 +63,7 @@ export function ShareBars({ items, total, empty = 'None yet.' }: { items: ShareI
             {item.hint ? <span className="tiny faint an-share__hint">{item.hint}</span> : null}
           </span>
           <span className="an-share__track" aria-hidden="true">
-            <span className="an-share__fill" style={{ width: `${(item.count / whole) * 100}%` }} />
+            <span className="an-share__fill" style={{ width: `${(item.count / longest) * 100}%` }} />
           </span>
           <span className="an-share__value small">
             {item.count} <span className="faint">{pct(item.count, whole)}</span>

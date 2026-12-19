@@ -686,6 +686,120 @@ button.an-tab[aria-pressed='true'] {
   min-width: 64px;
 }
 
+/* ------------------------------------------------------------ summary -- */
+
+/* "In short": the dashboard in sentences. */
+.an-summary {
+  margin: 0;
+  padding-left: 1.1em;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  line-height: 1.5;
+  max-width: 80ch;
+}
+
+.an-summary strong {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- funnel: steps on one scale, the drop between them in words */
+
+.an-funnel {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.an-funnel__between {
+  padding: 2px 0 4px;
+}
+
+.an-funnel__row {
+  display: grid;
+  grid-template-columns: minmax(110px, 36%) 1fr auto;
+  align-items: center;
+  gap: 10px;
+}
+
+.an-funnel__label {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.3;
+}
+
+.an-funnel__track {
+  height: 14px;
+  background: color-mix(in srgb, var(--viz-1) 14%, transparent);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.an-funnel__fill {
+  display: block;
+  height: 100%;
+  background: var(--viz-1);
+  border-radius: 0 4px 4px 0;
+}
+
+.an-funnel__value {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  min-width: 48px;
+}
+
+/* ---- Days / Weeks switch on the traffic card */
+
+.an-unit {
+  display: inline-flex;
+  padding: 3px;
+  gap: 3px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+.an-unit__btn {
+  min-height: 28px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.an-unit__btn:hover {
+  color: var(--text);
+}
+
+.an-unit__btn[aria-pressed='true'] {
+  background: var(--surface);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+/* ---- what the numbers mean */
+
+.an-meaning {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 12px 28px;
+}
+
+.an-meaning dt {
+  font-weight: 700;
+}
+
+.an-meaning dd {
+  margin: 2px 0 0;
+  line-height: 1.45;
+}
+
 /* --------------------------------------------------------------- tables -- */
 
 .an-num {
