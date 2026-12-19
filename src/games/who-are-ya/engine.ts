@@ -74,6 +74,27 @@ export interface GameState {
   status: 'playing' | 'won' | 'lost';
   /** Ended by Give up rather than by running out — see the same field in Career Path. */
   gaveUp: boolean;
+  /** Whether the country hint has been taken (`takeCountryHint`). */
+  countryHint: boolean;
+}
+
+/**
+ * The country hint: the secret player's flag and country, once a round.
+ *
+ * First shown by itself halfway through the hand; the user then asked for it
+ * as a hint you choose instead (19 Dec 2026: "maybe just add a hint?"). It is
+ * paid for like Curveball's: as a skip, so the next teammate comes with it and
+ * the round counts one more clue. With every teammate showing there is
+ * nothing left to pay with, and it is free. Never offered for a player with
+ * no country on record.
+ */
+export function canHintCountry(state: GameState): boolean {
+  return state.status === 'playing' && !state.countryHint && state.secret.countryName !== null;
+}
+
+export function takeCountryHint(state: GameState): GameState {
+  if (!canHintCountry(state)) return state;
+  return { ...revealNext(state), countryHint: true };
 }
 
 /** Shared-tournament counts are only shown on the first mode. */
@@ -148,6 +169,7 @@ export function roundOf(secret: RosterPlayer, ordered: readonly TeammateClue[], 
     steps: [],
     status: 'playing',
     gaveUp: false,
+    countryHint: false,
   };
 }
 
@@ -211,6 +233,7 @@ export function record(state: GameState): { outcome: Outcome; r: GamePayloads['w
         guess: step.guess ? ref(step.guess) : null,
         correct: step.guess?.id === state.secret.id,
       })),
+      hints: state.countryHint ? 1 : 0,
     },
   };
 }

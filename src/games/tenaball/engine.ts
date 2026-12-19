@@ -68,6 +68,11 @@ export interface GameState {
   /** The lives the round started with: `HARD_LIVES` in practice, `DAILY_LIVES` on the daily. */
   maxLives: number;
   status: 'playing' | 'won' | 'lost';
+  /**
+   * Ranks whose hint has been shown: the flag of whoever holds the slot, or on
+   * a country or organisation board its first letter.
+   */
+  hinted: ReadonlySet<number>;
 }
 
 export function createGame(board: Board, difficulty: Difficulty, maxLives = HARD_LIVES): GameState {
@@ -80,6 +85,39 @@ export function createGame(board: Board, difficulty: Difficulty, maxLives = HARD
     lives: difficulty === 'hard' ? maxLives : Number.POSITIVE_INFINITY,
     maxLives,
     status: 'playing',
+    hinted: new Set(),
+  };
+}
+
+/**
+ * Whether a board offers hints at all. A player board shows a flag, a country
+ * or organisation board a first letter; a tournament board has nothing to give
+ * that is not the answer or useless ("F…" for every FNCS).
+ */
+export function hintsOn(board: Board): boolean {
+  return board.entity === 'player' || board.entity === 'country' || board.entity === 'org';
+}
+
+/**
+ * Whether the slot at `rank` can be hinted now.
+ *
+ * The user, 19 Dec 2026: "a reveal a flag for a life hint in Tenite. do it."
+ * On Hard and on the daily a hint costs a life, and it is refused on the last
+ * one: a hint should never be what ends a board. Easy has no lives, so its
+ * hints are free and only counted.
+ */
+export function canHint(state: GameState, rank: number): boolean {
+  if (state.status !== 'playing' || !hintsOn(state.board)) return false;
+  if (state.found.has(rank) || state.hinted.has(rank)) return false;
+  return !Number.isFinite(state.lives) || state.lives > 1;
+}
+
+export function takeHint(state: GameState, rank: number): GameState {
+  if (!canHint(state, rank)) return state;
+  return {
+    ...state,
+    hinted: new Set(state.hinted).add(rank),
+    lives: Number.isFinite(state.lives) ? state.lives - 1 : state.lives,
   };
 }
 
@@ -234,6 +272,7 @@ export function record(state: GameState): { outcome: Outcome; r: GamePayloads['t
         })),
       ),
       wrong: state.wrong,
+      hints: state.hinted.size,
     },
   };
 }

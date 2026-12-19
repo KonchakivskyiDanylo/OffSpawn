@@ -9,6 +9,7 @@ import { compact, OutcomeBar, OutcomeLegend, Refreshing } from './charts';
 import { categoryLabel, gameTitle, pct, words } from './labels';
 import { FilterNote, Kpis, MixCard, splitOf } from './Overview';
 import { Funnel, Meaning, Summary, TrafficCard } from './Summary';
+import { TenitePopular } from './TenitePopular';
 import { Card, DataTable, matchesText, RowSearch } from './ui';
 
 /**
@@ -77,6 +78,7 @@ export function GamePage({ pools }: { pools: Pools | null }) {
             </Card>
           </div>
           <MixCard mix={data.mix} pools={pools} oneGame />
+          {game === 'tenaball' ? <TenitePopular played={data.tenaball} /> : null}
           <Card
             title="Detail"
             aside={<RowSearch value={text} onChange={setText} placeholder="Find a player, board, rule…" />}
@@ -151,6 +153,9 @@ function Detail({ game, data, text }: { game: GameId; data: Dashboard; text: str
       return <Connections data={data} has={has} />;
     case 'higher-lower':
       return <HigherLower data={data} has={has} />;
+    default:
+      // Standings, Cash Out, Link Up and Duo Match (19 Dec 2026) have no table of their own yet.
+      return <p className="small muted">No per-puzzle table for this game yet: its rounds and how they ended are above.</p>;
   }
 }
 

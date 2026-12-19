@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { sendStart, useRoundRecorder } from '@/analytics/client';
+import { CountryBadge } from '@/components/CountryBadge';
+import { ChallengeNote, ShareRound } from '@/components/ShareRound';
 import { GameShell } from '@/components/GameShell';
 import { GiveUpButton } from '@/components/GiveUpButton';
 import { LiquipediaGate, RosterNote } from '@/components/LiquipediaGate';
@@ -27,13 +29,17 @@ import { poolPlayers } from '@/games/shared/pool';
 import { pickFresh, useProgress, type PuzzleStatus } from '@/games/shared/progress';
 import type { Searchable } from '@/lib/text';
 import { useBestScore } from '@/lib/storage';
+import { option, useChallenge } from '@/lib/challenge';
 import { getGame } from '@/games/registry';
 import { dayMonthYear, ordinal, plural } from '@/lib/format';
 import {
   applyGuess,
+  canHint,
   createGame,
   giveUp,
   HARD_LIVES,
+  hintsOn,
+  takeHint,
   namedIn,
   slotsIn,
   type Difficulty,
@@ -49,6 +55,7 @@ import { winnerBoards } from './winner-boards';
 import { useSocials } from '@/data/useSocials';
 import { fieldBoards, poolRankings } from './pool-boards';
 import './tenaball.css';
+import { usePopularBoards } from './popular';
 
 const meta = getGame('tenaball')!;
 
@@ -86,6 +93,7 @@ const DIFFICULTIES: { id: Difficulty; label: string; hint: string }[] = [
   { id: 'easy', label: '🟢 Easy', hint: 'Unlimited guesses.' },
   { id: 'hard', label: '🔴 Hard', hint: `${HARD_LIVES} lives; every wrong answer costs one.` },
 ];
+
 
 export default function TenaballGame() {
   const { roster, error: rosterError } = useRoster();
@@ -135,11 +143,16 @@ function Game({
   const [practice, setPractice] = useState<GameState | null>(null);
   const game = dailyOn ? daily.state : practice;
   const setGame = (next: GameState | null) => (dailyOn ? next && daily.setState(next) : setPractice(next));
+  /** A friend's board from a challenge link, and whether the board on screen is it. */
+  const { challenge, clear: clearChallenge } = useChallenge();
+  const [challenged, setChallenged] = useState(false);
 
   useRoundRecorder('tenaball', dailyOn ? daily.endedHere : game !== null && game.status !== 'playing', () => ({
     title: `Tenite — ${game!.board.title}`,
     data: rankings.generated,
-    setup: dailyOn ? { daily: daily.day, level: game!.difficulty } : { event, level: game!.difficulty },
+    setup: dailyOn
+      ? { daily: daily.day, level: game!.difficulty }
+      : { event, level: game!.difficulty, ...(challenged ? { challenge: true } : {}) },
     ...roundRecord(game!),
   }));
   const shell = { game: meta, dataNote: <RosterNote />, daily: { on: dailyOn, number: daily.number, setOn: setDailyOn } };
@@ -149,7 +162,11 @@ function Game({
     if (game && game.status !== 'playing') mark(game.board.id, game.status === 'won');
   }, [game, mark]);
   const [query, setQuery] = useState('');
+  /** The full category list, behind "All categories" so the popular ones come first. */
+  const [showAll, setShowAll] = useState(false);
   const [feedback, setFeedback] = useState<{ tone: string; message: string } | null>(null);
+  /** Flags, by page name, for the flag hint. */
+  const flags = useMemo(() => new Map(roster.players.map((player) => [player.id, player])), [roster]);
 
   const [event] = useEventMode();
   const pool = activePool(pools, event);
@@ -231,16 +248,53 @@ function Game({
 
   // A board id is a score key, and the field boards carry their own prefix, so
   // a best score never leaks between the field and the all-time set.
-  useEffect(() => setPractice(null), [event]);
+  //
+  // Only on a real change of mode: run on mount too (React runs effects twice
+  // in development), it wiped the board a challenge link had just opened.
+  const lastEvent = useRef(event);
+  useEffect(() => {
+    if (lastEvent.current === event) return;
+    lastEvent.current = event;
+    setPractice(null);
+  }, [event]);
 
   const start = useCallback(
-    (board: Board | null) => {
+    (board: Board | null, level: Difficulty = difficulty, fromChallenge = false) => {
       if (!board) return;
       setFeedback(null);
+      setChallenged(fromChallenge);
+      if (!fromChallenge) clearChallenge();
       sendStart('tenaball', false);
-      setPractice(createGame(board, difficulty));
+      setPractice(createGame(board, level));
     },
-    [difficulty],
+    [difficulty, clearChallenge],
+  );
+
+  /**
+   * A challenge link opens its board straight away, at the sender's level.
+   *
+   * Waits for `facts.json` when the board is not in the shipped set yet: the
+   * winner and record boards are built from it after the page loads. A board
+   * that is still not there once it has (another data build) is ignored, and
+   * the normal setup shows.
+   */
+  const tried = useRef(false);
+  useEffect(() => {
+    if (!challenge || dailyOn || tried.current || practice) return;
+    const board = active.boards.find((candidate) => candidate.id === challenge.s);
+    if (!board && !facts) return;
+    tried.current = true;
+    if (board) start(board, option(challenge, 'level', ['easy', 'hard'] as const, 'easy'), true);
+  }, [challenge, dailyOn, practice, active, facts, start]);
+
+  // Set on the dashboard (`popular.ts`); the built-in list until it arrives.
+  const popularList = usePopularBoards();
+  const popular = useMemo(
+    () =>
+      popularList
+        .map(({ id }) => active.boards.find((board) => board.id === id))
+        .filter((board): board is Board => Boolean(board)),
+    [active, popularList],
   );
 
   /**
@@ -344,21 +398,69 @@ function Game({
             </Banner>
           ) : null}
 
-          <button
-            type="button"
-            className="btn btn--primary btn--lg btn--block"
-            onClick={() => start(pickFresh(active.boards, statusOf))}
-          >
-            🎲 Random category
-          </button>
+          {/* A field's own boards are all relevant to it; the popular list is for the all-time set. */}
+          {!derived && popular.length > 0 ? (
+            <>
+              <button
+                type="button"
+                className="btn btn--primary btn--lg btn--block"
+                onClick={() => start(pickFresh(popular, statusOf))}
+              >
+                🎲 Random popular category
+              </button>
+              <section className="card stack">
+                <div className="card__title">Popular categories</div>
+                <div className="tb-popular">
+                  {popular.map((board) => (
+                    <button key={board.id} type="button" className="picker-option" onClick={() => start(board)}>
+                      <StatusDot status={statusOf(board.id)} />
+                      {board.title}
+                    </button>
+                  ))}
+                </div>
+              </section>
+              {showAll ? (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn--block"
+                    onClick={() => start(pickFresh(active.boards, statusOf))}
+                  >
+                    🎲 Random from all {active.boards.length}
+                  </button>
+                  <CategoryPicker
+                    rankings={active}
+                    query={query}
+                    onQuery={setQuery}
+                    onPick={(board) => start(board)}
+                    statusOf={statusOf}
+                  />
+                </>
+              ) : (
+                <button type="button" className="btn btn--block" onClick={() => setShowAll(true)}>
+                  All {active.boards.length} categories: seasons, regions, Div Cups…
+                </button>
+              )}
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="btn btn--primary btn--lg btn--block"
+                onClick={() => start(pickFresh(active.boards, statusOf))}
+              >
+                🎲 Random category
+              </button>
 
-          <CategoryPicker
-            rankings={active}
-            query={query}
-            onQuery={setQuery}
-            onPick={start}
-            statusOf={statusOf}
-          />
+              <CategoryPicker
+                rankings={active}
+                query={query}
+                onQuery={setQuery}
+                onPick={(board) => start(board)}
+                statusOf={statusOf}
+              />
+            </>
+          )}
         </div>
       </GameShell>
     );
@@ -409,7 +511,14 @@ function Game({
       {...shell}
       toolbar={
         dailyOn ? null : (
-          <button type="button" className="icon-btn" onClick={() => setPractice(null)}>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={() => {
+              clearChallenge();
+              setPractice(null);
+            }}
+          >
             ↺ New category
           </button>
         )
@@ -427,8 +536,22 @@ function Game({
           <Stat label="Best" value={best} />
         </div>
 
+        {!dailyOn && challenged ? <ChallengeNote challenge={challenge} done={finished} /> : null}
         <BoardHead board={board} generated={rankings.generated} />
-        <Slots game={game} />
+        <Slots
+          game={game}
+          hint={(rank) => setGame(takeHint(game, rank))}
+          flagOf={(key) => {
+            const player = flags.get(key);
+            return player ? { code: player.country, name: player.countryName } : null;
+          }}
+        />
+        {!finished && hintsOn(board) ? (
+          <p className="tiny faint center" style={{ margin: 0 }}>
+            {board.entity === 'player' ? 'Stuck? Tap 🏳️ on a slot to see its flag' : 'Stuck? Tap 🔤 on a slot to see its first letter'}
+            {Number.isFinite(game.lives) ? ' (costs a life, not on your last).' : '.'}
+          </p>
+        ) : null}
 
         {feedback ? (
           <p className="small center" style={{ color: feedback.tone }}>
@@ -455,13 +578,28 @@ function Game({
                 grid={shareGrid(game)}
               />
             ) : (
-              <button
-                type="button"
-                className="btn btn--primary btn--lg btn--block"
-                onClick={() => setPractice(null)}
-              >
-                New category
-              </button>
+              <>
+                <ShareRound
+                  game={meta}
+                  lines={[
+                    `${board.title} — ${game.found.size}/${slots.length}${game.hinted.size ? ` (${plural(game.hinted.size, 'hint')})` : ''}`,
+                    ...shareGrid(game).slice(0, Number.isFinite(game.lives) ? 3 : 2),
+                  ]}
+                  challenge={
+                    derived ? null : { s: board.id, o: { level: game.difficulty }, b: `${game.found.size}/${slots.length}` }
+                  }
+                />
+                <button
+                  type="button"
+                  className="btn btn--primary btn--lg btn--block"
+                  onClick={() => {
+                    clearChallenge();
+                    setPractice(null);
+                  }}
+                >
+                  New category
+                </button>
+              </>
             )}
           </div>
         ) : (
@@ -531,7 +669,18 @@ function BoardHead({ board, generated }: { board: Board; generated: string }) {
  * in red. `reveal` is the answer key alone, every row plain — for a day played
  * before its board was kept, where which ones were found is not known.
  */
-function Slots({ game, reveal = false }: { game: GameState; reveal?: boolean }) {
+function Slots({
+  game,
+  reveal = false,
+  hint,
+  flagOf,
+}: {
+  game: GameState;
+  reveal?: boolean;
+  /** Shows a slot's hint: its flag on a player board, its first letter on the others. */
+  hint?: (rank: number) => void;
+  flagOf?: (key: string) => { code: string | null; name: string | null } | null;
+}) {
   const slots = slotsIn(game);
   const finished = reveal || game.status !== 'playing';
   /*
@@ -583,6 +732,38 @@ function Slots({ game, reveal = false }: { game: GameState; reveal?: boolean }) 
                 </span>
               ) : null}
             </span>
+            {!complete && !finished && game.hinted.has(slot.rank) ? (
+              <span className="tb-slot__hint">
+                {game.board.entity === 'player'
+                  ? slot.members
+                      .filter((member) => !named.has(member.key))
+                      .map((member) => {
+                        const flag = flagOf?.(member.key);
+                        return flag?.code ? (
+                          <CountryBadge key={member.key} code={flag.code} name={flag.name} />
+                        ) : (
+                          <span key={member.key} title="No nationality on record">
+                            ?
+                          </span>
+                        );
+                      })
+                  : slot.members
+                      .filter((member) => !named.has(member.key))
+                      .map((member) => <span key={member.key}>{member.label.slice(0, 1).toUpperCase()}…</span>)}
+              </span>
+            ) : null}
+            {hint && !complete && !finished && !game.hinted.has(slot.rank) && hintsOn(game.board) ? (
+              <button
+                type="button"
+                className="tb-slot__hint-btn"
+                disabled={!canHint(game, slot.rank)}
+                onClick={() => hint(slot.rank)}
+                aria-label={`${game.board.entity === 'player' ? 'Show the flag' : 'Show the first letter'} for ${ordinal(slot.rank)}${Number.isFinite(game.lives) ? ', costs a life' : ''}`}
+                title={game.board.entity === 'player' ? 'Show the flag' : 'Show the first letter'}
+              >
+                {game.board.entity === 'player' ? '🏳️' : '🔤'}
+              </button>
+            ) : null}
             <span className="tb-slot__value">{complete || finished ? value : ''}</span>
           </li>
         );

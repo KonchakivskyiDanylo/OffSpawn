@@ -56,7 +56,21 @@ export interface GameState {
    * of Griefer's "misunderstood" list.
    */
   attempts: { ids: string[]; correct: boolean }[];
+  /** Connections revealed by the hint, each one a life spent. */
+  hints: number;
+  /** The group whose connection the hint revealed, if it did. */
+  revealed: string | null;
 }
+
+/**
+ * One "Reveal a connection" a round, for a life.
+ *
+ * The user, 19 Dec 2026: "some games are actually difficult". A board where
+ * no four names click has no way in but guessing, and guessing burns lives
+ * without teaching anything; a connection's title (and only the title — who is
+ * in it stays the puzzle) gives a starting point at the price of one guess.
+ */
+export const MAX_HINTS = 1;
 
 /**
  * The kinds of connection a group may be built from.
@@ -427,7 +441,36 @@ function connectionsOf(puzzle: Puzzle, source: CriteriaSource): PlayerCriterion[
 }
 
 export function createGame(puzzle: Puzzle): GameState {
-  return { puzzle, solved: [], selected: [], mistakes: 0, status: 'playing', near: null, attempts: [] };
+  return {
+    puzzle,
+    solved: [],
+    selected: [],
+    mistakes: 0,
+    status: 'playing',
+    near: null,
+    attempts: [],
+    hints: 0,
+    revealed: null,
+  };
+}
+
+/** Whether the hint is still on offer: one a round, and never with the last life, which it would spend. */
+export function canReveal(state: GameState): boolean {
+  return state.status === 'playing' && state.hints < MAX_HINTS && livesLeft(state) > 1;
+}
+
+/**
+ * Reveals the connection of one unsolved group, for a life.
+ *
+ * The first unsolved one in the puzzle's own order, which is the scarcest
+ * connection first (`deal`) — the narrowest, the one a player is least likely
+ * to spot on their own, and so the one worth paying for.
+ */
+export function revealConnection(state: GameState): GameState {
+  if (!canReveal(state)) return state;
+  const group = unsolvedGroups(state)[0];
+  if (!group) return state;
+  return { ...state, hints: state.hints + 1, revealed: group.id };
 }
 
 export function toggle(state: GameState, player: RosterPlayer): GameState {
@@ -483,7 +526,8 @@ export function submit(state: GameState): GameState {
     ...state,
     mistakes,
     selected: [],
-    status: mistakes >= MAX_MISTAKES ? 'lost' : 'playing',
+    // A revealed connection spent a life too.
+    status: mistakes + state.hints >= MAX_MISTAKES ? 'lost' : 'playing',
     near: best >= GROUP_SIZE - 1 ? best : null,
     attempts,
   };
@@ -498,22 +542,36 @@ export function unsolvedGroups(state: GameState): Group[] {
   return state.puzzle.groups.filter((group) => !state.solved.some((solved) => solved.id === group.id));
 }
 
-/** Lives remaining, for the hearts row. */
+/** Lives remaining, for the hearts row: a wrong four or a revealed connection spends one. */
 export function livesLeft(state: GameState): number {
-  return Math.max(0, MAX_MISTAKES - state.mistakes);
+  return Math.max(0, MAX_MISTAKES - state.mistakes - state.hints);
+}
+
+/** The board's group colours as emoji, in the puzzle's order — the tones the solved rows wear. */
+const GROUP_EMOJI = ['🟨', '🟩', '🟦', '🟪'];
+
+/**
+ * Every four submitted, one row each, coloured by the group each name was
+ * really in: the share grid. Colours only, so it tells a friend about to play
+ * the same board how it went and nothing about who goes where.
+ */
+export function shareRows(state: GameState): string[] {
+  const groupOf = new Map<string, number>();
+  state.puzzle.groups.forEach((group, index) => group.players.forEach((player) => groupOf.set(player.id, index)));
+  return state.attempts.map((attempt) => attempt.ids.map((id) => GROUP_EMOJI[groupOf.get(id) ?? 0]).join(''));
 }
 
 /** The round as the analytics record it. Lost with lives left means given up. */
 export function record(state: GameState): { outcome: Outcome; r: GamePayloads['connections'] } {
   return {
-    outcome:
-      state.status === 'won' ? 'won' : state.mistakes >= MAX_MISTAKES ? 'lost' : 'gave-up',
+    outcome: state.status === 'won' ? 'won' : livesLeft(state) === 0 ? 'lost' : 'gave-up',
     r: {
       groups: state.puzzle.groups.map((group) => ({
         rule: { id: group.id, name: group.label },
         players: group.players.map(ref),
       })),
       attempts: state.attempts.map((attempt) => ({ players: attempt.ids, correct: attempt.correct })),
+      hints: state.hints,
     },
   };
 }

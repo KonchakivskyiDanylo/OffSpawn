@@ -273,3 +273,13 @@
     padding: 12px 8px;
   }
 }
+
+/* Ready Up's halfway hint: the secret player's country, once half the teammates are showing. */
+.wy-country {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--primary) 35%, var(--border));
+  background: var(--primary-soft);
+  font-size: 0.9rem;
+}

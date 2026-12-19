@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { sendStart, useRoundRecorder } from '@/analytics/client';
 import { ClueActions, GuessChips } from '@/components/ClueControls';
 import { GameShell } from '@/components/GameShell';
@@ -6,18 +6,22 @@ import { LiquipediaGate, RosterNote } from '@/components/LiquipediaGate';
 import { PlayerSearch } from '@/components/PlayerSearch';
 import { LevelSetup, type LevelOption } from '@/components/PoolSetup';
 import { SecretCard } from '@/components/SecretCard';
+import { ChallengeNote, ShareRound } from '@/components/ShareRound';
 import { Banner, OptionCard, OptionGrid, Stat } from '@/components/ui';
+import { clueGrid } from '@/daily/clue-round';
 import type { Bios } from '@/data/liquipedia/bios';
-import { loadFacts, type Facts } from '@/data/liquipedia/facts';
+import type { Facts } from '@/data/liquipedia/facts';
 import type { Orgs } from '@/data/liquipedia/orgs';
 import { EXPORT_DATE, type Roster } from '@/data/liquipedia/roster';
 import { useBios } from '@/data/liquipedia/useBios';
+import { useFacts } from '@/data/liquipedia/useFacts';
 import { useOrgs } from '@/data/liquipedia/useOrgs';
 import { usePools } from '@/data/liquipedia/usePools';
 import { useRoster } from '@/data/liquipedia/useRoster';
 import { getGame } from '@/games/registry';
 import { giveUp, guess, skip } from '@/games/shared/clue-round';
-import { dealFresh, LEVEL_LABEL, levelPlayers, type Level } from '@/games/shared/levels';
+import { dealFresh, LEVEL_IDS, LEVEL_LABEL, levelPlayers, type Level } from '@/games/shared/levels';
+import { option, useChallenge, type Challenge } from '@/lib/challenge';
 import { avatarColors, initials } from '@/lib/text';
 import { plural } from '@/lib/format';
 import {
@@ -50,38 +54,74 @@ const MODES: { id: Mode; label: string; hint: string }[] = [
 export default function TransferWindowGame() {
   const { roster, error } = useRoster();
   const { bios } = useBios();
-  const { orgs } = useOrgs();
+  const { orgs, error: orgsError } = useOrgs();
+  /** For the trophies on a card; not waited for — without it the cards carry none. */
+  const { facts, error: factsError } = useFacts();
+  // A friend's challenge link does wait for both: the org names, the trophies
+  // and which eight cards a long career keeps all come from them.
+  const { challenge } = useChallenge();
+  const settled = Boolean((orgs || orgsError) && (facts || factsError));
+  const ready = Boolean(roster && bios && (settled || !challenge));
   return (
-    <LiquipediaGate error={error} ready={Boolean(roster && bios)}>
-      {roster && bios ? <Game roster={roster} bios={bios} orgs={orgs} /> : null}
+    <LiquipediaGate error={error} ready={ready}>
+      {roster && bios && ready ? <Game roster={roster} bios={bios} orgs={orgs} facts={facts} /> : null}
     </LiquipediaGate>
   );
 }
 
-function Game({ roster, bios, orgs }: { roster: Roster; bios: Bios; orgs: Orgs | null }) {
+/**
+ * The round a friend's challenge link names: their player, mode and seed, so
+ * the same cards come up in the same order. The player is looked up by page
+ * name rather than dealt, so this browser's own rotation does not move. Null
+ * when the link names nobody with enough organisations on record.
+ */
+function fromChallenge(
+  challenge: Challenge | null,
+  roster: Roster,
+  bios: Bios,
+  orgs: Orgs | null,
+  facts: Facts | null,
+): { level: Level; mode: Mode; game: GameState } | null {
+  if (!challenge) return null;
+  const secret = roster.players.find((player) => player.id === challenge.s);
+  if (!secret || eligible(bios)([secret]).length === 0) return null;
+  const mode = option(challenge, 'mode', MODES.map((entry) => entry.id), 'timeline');
+  return {
+    level: option(challenge, 'level', LEVEL_IDS, 'easy'),
+    mode,
+    game: createGame(secret, bios, orgs, facts, mode, String(challenge.o?.seed ?? '')),
+  };
+}
+
+function Game({ roster, bios, orgs, facts }: { roster: Roster; bios: Bios; orgs: Orgs | null; facts: Facts | null }) {
   const { pools } = usePools();
-  const [level, setLevel] = useState<Level>('easy');
-  const [mode, setMode] = useState<Mode>('timeline');
-  const [game, setGame] = useState<GameState | null>(null);
+  const { challenge, clear } = useChallenge();
+  // A friend's link opens straight on their player; a link to nobody we know opens the setup.
+  const [opened] = useState(() => fromChallenge(challenge, roster, bios, orgs, facts));
+  /** The challenge this round is, until the player deals one of their own (`clear`). */
+  const friend = opened ? challenge : null;
+  const [level, setLevel] = useState<Level>(opened?.level ?? 'easy');
+  const [mode, setMode] = useState<Mode>(opened?.mode ?? 'timeline');
+  const [game, setGame] = useState<GameState | null>(opened?.game ?? null);
   const [error, setError] = useState<string | null>(null);
-  /** For the trophies on a card; not waited for — without it the cards carry none. */
-  const [facts, setFacts] = useState<Facts | null>(null);
+
+  const counted = useRef(false);
   useEffect(() => {
-    let cancelled = false;
-    loadFacts().then((value) => !cancelled && setFacts(value), () => {});
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+    // Once: StrictMode runs a mount effect twice in development.
+    if (!opened || counted.current) return;
+    counted.current = true;
+    sendStart('transfer-window', false);
+  }, [opened]);
 
   useRoundRecorder('transfer-window', game !== null && game.status !== 'playing', () => ({
     title: `Transfer Window — ${game!.secret.name}`,
     data: bios.generated ?? EXPORT_DATE,
-    setup: { level, mode: game!.mode },
+    setup: { level, mode: game!.mode, ...(friend ? { challenge: true } : {}) },
     ...roundRecord(game!),
   }));
 
   const start = useCallback(() => {
+    clear();
     const pick = dealFresh(meta.id, [level], levelPlayers(roster, level, eligible(bios)));
     if (!pick) {
       setError(`Nobody at this level has ${MIN_ORGS} organisations on record.`);
@@ -90,7 +130,7 @@ function Game({ roster, bios, orgs }: { roster: Roster; bios: Bios; orgs: Orgs |
     setError(null);
     sendStart('transfer-window', false);
     setGame(createGame(pick, bios, orgs, facts, mode));
-  }, [roster, bios, orgs, facts, level, mode]);
+  }, [roster, bios, orgs, facts, level, mode, clear]);
 
   if (!game) {
     return (
@@ -150,13 +190,21 @@ function Game({ roster, bios, orgs }: { roster: Roster; bios: Bios; orgs: Orgs |
           <button type="button" className="icon-btn" onClick={start}>
             ↺ New player
           </button>
-          <button type="button" className="icon-btn" onClick={() => setGame(null)}>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={() => {
+              clear();
+              setGame(null);
+            }}
+          >
             ⚙ Setup
           </button>
         </>
       }
     >
       <div className="stack">
+        <ChallengeNote challenge={finished ? null : friend} />
         <div className="stats">
           <Stat label="Clues" value={`${finished ? game.earned : game.revealed}/${game.clues.length}`} />
           <Stat label="Guesses" value={game.guesses.length} />
@@ -219,6 +267,12 @@ function Game({ roster, bios, orgs }: { roster: Roster; bios: Bios; orgs: Orgs |
               Those moves were <strong>{game.secret.name}</strong>’s.
             </Banner>
             <SecretCard player={game.secret} />
+            <ChallengeNote challenge={friend} done />
+            <ShareRound
+              game={meta}
+              lines={shareLines(game, level)}
+              challenge={{ s: game.secret.id, o: { level, mode: game.mode, seed: game.seed }, b: `${score(game)} clues` }}
+            />
             <button type="button" className="btn btn--primary btn--lg btn--block" onClick={start}>
               Next player
             </button>
@@ -239,6 +293,19 @@ function Game({ roster, bios, orgs }: { roster: Roster; bios: Bios; orgs: Orgs |
       </div>
     </GameShell>
   );
+}
+
+/** "4/11" — the clues it took, X for a miss, as the daily clue games score. */
+function score(game: GameState): string {
+  return `${game.status === 'won' ? game.earned : 'X'}/${game.clues.length}`;
+}
+
+/** What Share sends: how many clues it took, never whose career it was. */
+function shareLines(game: GameState, level: Level): string[] {
+  const result = game.status === 'won' ? `got it in ${score(game)} clues` : `missed it: ${score(game)} clues`;
+  const mode = game.mode === 'timeline' ? 'Timeline' : 'Shuffled';
+  // `clueGrid` reads only ids off the steps, which every guess here has.
+  return [`${LEVEL_LABEL[level]} · ${mode} · ${result}`, ...clueGrid(game as unknown as Parameters<typeof clueGrid>[0])];
 }
 
 function Card({

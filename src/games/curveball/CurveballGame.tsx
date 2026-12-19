@@ -1,27 +1,33 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { sendStart, useRoundRecorder } from '@/analytics/client';
 import { ClueActions, GuessChips } from '@/components/ClueControls';
+import { CountryBadge } from '@/components/CountryBadge';
 import { GameShell } from '@/components/GameShell';
 import { LiquipediaGate, RosterNote } from '@/components/LiquipediaGate';
 import { PlayerSearch } from '@/components/PlayerSearch';
 import { LevelSetup, type LevelOption } from '@/components/PoolSetup';
 import { SecretCard } from '@/components/SecretCard';
+import { ChallengeNote, ShareRound } from '@/components/ShareRound';
 import { Banner, Stat } from '@/components/ui';
+import { clueGrid } from '@/daily/clue-round';
 import { EXPORT_DATE, type Roster } from '@/data/liquipedia/roster';
 import { usePools } from '@/data/liquipedia/usePools';
 import { useRoster } from '@/data/liquipedia/useRoster';
 import { getGame } from '@/games/registry';
 import { giveUp, guess, skip } from '@/games/shared/clue-round';
-import { dealFresh, LEVEL_LABEL, levelPlayers, type Level } from '@/games/shared/levels';
+import { dealFresh, LEVEL_IDS, LEVEL_LABEL, levelPlayers, type Level } from '@/games/shared/levels';
+import { option, useChallenge, type Challenge } from '@/lib/challenge';
 import { moneyShort, plural } from '@/lib/format';
 import {
   AXIS,
+  canHintCountry,
   createGame,
   eligible,
   heightOf,
   MIN_GUESSES,
   pointLabel,
   record as roundRecord,
+  takeCountryHint,
   totalSoFar,
   type GameState,
   type Point,
@@ -45,20 +51,46 @@ export default function CurveballGame() {
   );
 }
 
+/**
+ * The round a friend's challenge link names, at their level. The secret is
+ * looked up by page name rather than dealt, so opening a friend's curve does
+ * not move this browser's own rotation. Null when the link names nobody with
+ * a curve to draw.
+ */
+function fromChallenge(challenge: Challenge | null, roster: Roster): { level: Level; game: GameState } | null {
+  const secret = challenge ? roster.players.find((player) => player.id === challenge.s) : undefined;
+  if (!secret || eligible([secret]).length === 0) return null;
+  return { level: option(challenge, 'level', LEVEL_IDS, 'easy'), game: createGame(secret) };
+}
+
 function Game({ roster }: { roster: Roster }) {
   const { pools } = usePools();
-  const [level, setLevel] = useState<Level>('easy');
-  const [game, setGame] = useState<GameState | null>(null);
+  const { challenge, clear } = useChallenge();
+  // A friend's link opens straight on their curve; a link to nobody we know opens the setup.
+  const [opened] = useState(() => fromChallenge(challenge, roster));
+  /** The challenge this round is, until the player deals one of their own (`clear`). */
+  const friend = opened ? challenge : null;
+  const [level, setLevel] = useState<Level>(opened?.level ?? 'easy');
+  const [game, setGame] = useState<GameState | null>(opened?.game ?? null);
   const [error, setError] = useState<string | null>(null);
+
+  const counted = useRef(false);
+  useEffect(() => {
+    // Once: StrictMode runs a mount effect twice in development.
+    if (!opened || counted.current) return;
+    counted.current = true;
+    sendStart('curveball', false);
+  }, [opened]);
 
   useRoundRecorder('curveball', game !== null && game.status !== 'playing', () => ({
     title: `Curveball — ${game!.secret.name}`,
     data: EXPORT_DATE,
-    setup: { level },
+    setup: { level, ...(friend ? { challenge: true } : {}) },
     ...roundRecord(game!),
   }));
 
   const start = useCallback(() => {
+    clear();
     const pick = dealFresh(meta.id, [level], levelPlayers(roster, level, eligible));
     if (!pick) {
       setError('Nobody at this level has three years of prize money.');
@@ -67,7 +99,7 @@ function Game({ roster }: { roster: Roster }) {
     setError(null);
     sendStart('curveball', false);
     setGame(createGame(pick));
-  }, [roster, level]);
+  }, [roster, level, clear]);
 
   if (!game) {
     return (
@@ -96,13 +128,21 @@ function Game({ roster }: { roster: Roster }) {
           <button type="button" className="icon-btn" onClick={start}>
             ↺ New curve
           </button>
-          <button type="button" className="icon-btn" onClick={() => setGame(null)}>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={() => {
+              clear();
+              setGame(null);
+            }}
+          >
             ⚙ Setup
           </button>
         </>
       }
     >
       <div className="stack">
+        <ChallengeNote challenge={finished ? null : friend} />
         <div className="stats">
           <Stat label="Years" value={`${finished ? game.earned : game.revealed}/${game.clues.length}`} />
           <Stat label="Guesses" value={game.guesses.length} />
@@ -130,6 +170,25 @@ function Game({ roster }: { roster: Roster }) {
               A short curve: you still get {MIN_GUESSES} guesses — the ones after the last year draw nothing new.
             </p>
           ) : null}
+          {/* The country hint, once a round for a guess: see `takeCountryHint`. */}
+          {game.countryHint ? (
+            <p className="cb-hint small" style={{ margin: 0 }}>
+              <span aria-hidden="true">🏳️</span> From <CountryBadge code={game.secret.country} name={game.secret.countryName} />{' '}
+              <strong>{game.secret.countryName}</strong>
+            </p>
+          ) : !finished && game.secret.countryName ? (
+            <div className="cb-hint">
+              <button
+                type="button"
+                className="btn btn--ghost"
+                onClick={() => setGame(takeCountryHint(game))}
+                disabled={!canHintCountry(game)}
+              >
+                🏳️ Hint: country (costs a guess)
+              </button>
+              {canHintCountry(game) ? null : <span className="tiny faint">Only while a year is left to draw.</span>}
+            </div>
+          ) : null}
         </section>
 
         {finished ? (
@@ -147,6 +206,12 @@ function Game({ roster }: { roster: Roster }) {
               The curve was <strong>{game.secret.name}</strong>’s.
             </Banner>
             <SecretCard player={game.secret} />
+            <ChallengeNote challenge={friend} done />
+            <ShareRound
+              game={meta}
+              lines={shareLines(game, level)}
+              challenge={{ s: game.secret.id, o: { level }, b: `${score(game)} years` }}
+            />
             <button type="button" className="btn btn--primary btn--lg btn--block" onClick={start}>
               Next curve
             </button>
@@ -167,6 +232,21 @@ function Game({ roster }: { roster: Roster }) {
       </div>
     </GameShell>
   );
+}
+
+// ------------------------------------------------------------------ share --
+
+/** "4/9" — the years it took, X for a miss, as the daily clue games score. */
+function score(game: GameState): string {
+  return `${game.status === 'won' ? game.earned : 'X'}/${game.clues.length}`;
+}
+
+/** What Share sends: how many years it took, never whose curve it was. */
+function shareLines(game: GameState, level: Level): string[] {
+  const hint = game.countryHint ? ' with the country hint' : '';
+  const result = game.status === 'won' ? `got it in ${score(game)} years${hint}` : `missed it: ${score(game)} years${hint}`;
+  // `clueGrid` reads only ids off the steps, which every guess here has.
+  return [`${LEVEL_LABEL[level]} · ${result}`, ...clueGrid(game as unknown as Parameters<typeof clueGrid>[0])];
 }
 
 // ------------------------------------------------------------------ chart --

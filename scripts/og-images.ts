@@ -1,0 +1,126 @@
+/**
+ * The picture a shared link shows: one 1200×630 card per game, and one for
+ * the home page, written to `public/og/` and committed.
+ *
+ *   npx tsx scripts/og-images.ts
+ *
+ * Until 19 Dec 2026 every page shared the logo as a small square, so a link
+ * pasted into Discord, X or Reddit looked the same whatever game it was. A
+ * large card with the game's name and pitch is the difference between a link
+ * people click and one they scroll past.
+ *
+ * Drawn as HTML and photographed by a headless Edge or Chrome, because the
+ * project has no image library and a browser already draws text, emoji and
+ * gradients properly. Run it again after adding or renaming a game; the cards
+ * are plain files, so nothing at build time depends on a browser.
+ */
+import { existsSync } from 'node:fs';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import os from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { VISIBLE_GAMES } from '@/games/registry';
+
+const ROOT = process.cwd();
+const OUT = path.join(ROOT, 'public', 'og');
+
+const BROWSERS = [
+  process.env.OG_BROWSER,
+  // Chrome first: a managed Edge can refuse to run headless.
+  'C:/Program Files/Google/Chrome/Application/chrome.exe',
+  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+  'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  '/usr/bin/google-chrome',
+  '/usr/bin/chromium',
+].filter((candidate): candidate is string => Boolean(candidate));
+
+const browser = BROWSERS.find((candidate) => existsSync(candidate));
+if (!browser) throw new Error('og-images: no Edge or Chrome found — set OG_BROWSER to one');
+
+const esc = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+const logo = `data:image/jpeg;base64,${(await readFile(path.join(ROOT, 'public', 'logo.jpg'))).toString('base64')}`;
+
+/** One card: the icon, the name and the pitch, with the site's name and colours. */
+function card(icon: string, title: string, line: string, kicker: string): string {
+  return `<!doctype html><html><head><meta charset="utf-8"><style>
+  * { box-sizing: border-box; margin: 0; }
+  html, body { width: 1200px; height: 630px; overflow: hidden; }
+  body {
+    font-family: 'Segoe UI', Inter, system-ui, -apple-system, sans-serif;
+    color: #f3f5fb;
+    background:
+      radial-gradient(700px 420px at 0% 0%, rgba(91, 140, 255, 0.35), transparent 70%),
+      radial-gradient(640px 400px at 100% 100%, rgba(168, 85, 247, 0.3), transparent 70%),
+      #0a0c13;
+    padding: 64px 72px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .brand { display: flex; align-items: center; gap: 16px; font-size: 34px; font-weight: 800; letter-spacing: -0.5px; }
+  .brand img { width: 64px; height: 64px; border-radius: 14px; }
+  .brand b { color: #5b8cff; }
+  .main { display: flex; align-items: center; gap: 44px; }
+  .icon {
+    width: 190px; height: 190px; flex: none; border-radius: 40px;
+    display: grid; place-items: center; font-size: 112px;
+    background: rgba(255, 255, 255, 0.06); border: 2px solid rgba(255, 255, 255, 0.12);
+    font-family: 'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji', sans-serif;
+  }
+  .kicker { font-size: 26px; font-weight: 700; color: #9db8ff; text-transform: uppercase; letter-spacing: 3px; margin-bottom: 10px; }
+  h1 { font-size: 86px; line-height: 1.02; font-weight: 800; letter-spacing: -2px; }
+  p { font-size: 34px; line-height: 1.3; color: #c4cbe0; margin-top: 18px; max-width: 820px; }
+  .foot { display: flex; justify-content: space-between; font-size: 26px; color: #8a93ad; }
+  .foot strong { color: #f3f5fb; }
+</style></head><body>
+  <div class="brand"><img src="${logo}" alt="" /><span>Off<b>Spawn</b></span></div>
+  <div class="main">
+    <div class="icon">${icon}</div>
+    <div><div class="kicker">${esc(kicker)}</div><h1>${esc(title)}</h1><p>${esc(line)}</p></div>
+  </div>
+  <div class="foot"><span>Free · no sign-up · real FNCS, World Cup and LAN results</span><strong>offspawn.app</strong></div>
+</body></html>`;
+}
+
+async function shoot(name: string, html: string, work: string): Promise<void> {
+  const page = path.join(work, `${name}.html`);
+  const out = path.join(OUT, `${name}.png`);
+  await writeFile(page, html);
+  execFileSync(
+    browser!,
+    [
+      '--headless=new',
+      '--disable-gpu',
+      '--hide-scrollbars',
+      '--force-device-scale-factor=1',
+      // A profile of its own, so it never hands the job to a browser already open.
+      `--user-data-dir=${path.join(work, 'profile')}`,
+      '--window-size=1200,630',
+      `--screenshot=${out}`,
+      pathToFileURL(page).href,
+    ],
+    { stdio: 'ignore', timeout: 60_000 },
+  );
+  if (!existsSync(out)) throw new Error(`og-images: ${name}.png was not written`);
+}
+
+await mkdir(OUT, { recursive: true });
+const work = path.join(os.tmpdir(), `offspawn-og-${process.pid}`);
+await mkdir(work, { recursive: true });
+try {
+  await shoot(
+    'home',
+    card('🎮', 'Competitive Fortnite puzzles', `Guess the pros from their FNCS results, teammates and earnings. ${VISIBLE_GAMES.length} games.`, 'OffSpawn'),
+    work,
+  );
+  for (const game of VISIBLE_GAMES) {
+    await shoot(game.slug, card(game.icon, game.title, game.tagline, 'Competitive Fortnite game'), work);
+    console.log(`og-images: ${game.slug}.png`);
+  }
+} finally {
+  await rm(work, { recursive: true, force: true });
+}
+console.log(`og-images: ${VISIBLE_GAMES.length + 1} cards in public/og/`);

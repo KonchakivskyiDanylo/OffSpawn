@@ -63,7 +63,11 @@ export type Clue =
     }
   | { kind: 'fact'; id: 'region' | 'founded' | 'earnings'; label: string; value: string };
 
-export type GameState = ClueRound<Org, Clue> & { style: ClueStyle };
+export type GameState = ClueRound<Org, Clue> & {
+  style: ClueStyle;
+  /** What picked and ordered the players, kept so a challenge link can deal the same round. */
+  seed: string;
+};
 
 /** Who played for an org, as roster players: from the dated stints when there are some. */
 function membersOf(org: Org, bios: Bios | null, byId: ReadonlyMap<string, RosterPlayer>): Map<RosterPlayer, Stint[]> {
@@ -154,7 +158,7 @@ export function createGame(
   });
   if (facts[2]) clues.push(facts[2]);
 
-  return { ...startRound(org, clues), style: bios?.dated ? style : 'names' };
+  return { ...startRound(org, clues), style: bios?.dated ? style : 'names', seed };
 }
 
 /** What a player clue says beside the name, in a style. */

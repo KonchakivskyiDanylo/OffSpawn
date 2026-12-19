@@ -4,6 +4,7 @@ import { GameShell } from '@/components/GameShell';
 import { GiveUpButton } from '@/components/GiveUpButton';
 import { LiquipediaGate, RosterNote } from '@/components/LiquipediaGate';
 import { LevelSetup, type LevelOption } from '@/components/PoolSetup';
+import { ChallengeNote, ShareRound } from '@/components/ShareRound';
 import { Banner, Hearts, OptionCard, OptionGrid, Stat } from '@/components/ui';
 import type { Facts } from '@/data/liquipedia/facts';
 import type { Orgs } from '@/data/liquipedia/orgs';
@@ -16,8 +17,9 @@ import { useRoster } from '@/data/liquipedia/useRoster';
 import { getGame } from '@/games/registry';
 import type { PlayerCriterion } from '@/games/shared/criteria';
 import { LEVEL_LABEL } from '@/games/shared/levels';
+import { option, useChallenge, type Challenge } from '@/lib/challenge';
 import { formatClock, plural } from '@/lib/format';
-import { useLocalState } from '@/lib/storage';
+import { readLocal, useLocalState } from '@/lib/storage';
 import {
   createGame,
   current,
@@ -32,6 +34,7 @@ import {
   score,
   skip,
   solutionFor,
+  SIZE,
   SQUARES,
   tick,
   timeLeft,
@@ -68,6 +71,40 @@ function difficulties(mode: Mode): LevelOption<Difficulty>[] {
           : WHO[id].alone;
     return { id, label: LEVEL_LABEL[id], hint: `${who}. ${plural(lives, 'life', 'lives')}.` };
   });
+}
+
+const MODE_NAME: Record<Mode, string> = { deck: 'Deck', timed: 'Timed', endless: 'Endless' };
+const LEVEL_NAME: Record<Difficulty, string> = { easy: 'Easy', medium: 'Medium', hard: 'Hard' };
+
+/**
+ * Which of the files loaded after the first paint a card was drawn with —
+ * the card's seed is on the board itself. A quick Start draws without them,
+ * and the same seed with them is a different card.
+ */
+interface Deal {
+  teammates: boolean;
+  socials: boolean;
+}
+
+/** The result in words, for the share text and the friend's note. */
+function resultOf(game: GameState): string {
+  const final = score(game);
+  return final === null ? `${game.filled.size}/${SQUARES} squares` : `a full card in ${scoreText(game.board.mode, final)}`;
+}
+
+/** The card as it ended, 🟩 marked and ⬛ open: where, never who. */
+function shareRows(game: GameState): string[] {
+  return Array.from({ length: SIZE }, (_, row) =>
+    Array.from({ length: SIZE }, (_, col) => (game.filled.has(row * SIZE + col) ? '🟩' : '⬛')).join(''),
+  );
+}
+
+function challengeOf(deal: Deal, game: GameState): Challenge {
+  return {
+    s: game.board.seed,
+    o: { level: game.difficulty, mode: game.board.mode, teammates: deal.teammates, socials: deal.socials },
+    b: resultOf(game),
+  };
 }
 
 /** A full card's score as words: seconds on Timed, players otherwise (see `score`). */
@@ -149,22 +186,32 @@ function Game({ roster, facts, orgs }: { roster: Roster; facts: Facts; orgs: Org
    * the first paint and not waited for: without them those squares simply do
    * not come up.
    */
-  const [teammates, setTeammates] = useState<Teammates | null>(null);
+  // Undefined while loading and null when it failed, so a challenge can wait for either.
+  const [teammates, setTeammates] = useState<Teammates | null | undefined>(undefined);
   useEffect(() => {
     let cancelled = false;
     loadTeammates().then(
       (loaded) => !cancelled && setTeammates(loaded),
-      () => {},
+      () => !cancelled && setTeammates(null),
     );
     return () => {
       cancelled = true;
     };
   }, []);
 
+  /** Which late files the card on screen was drawn with, for its challenge link. */
+  const [dealt, setDealt] = useState<Deal | null>(null);
+  const { challenge, clear } = useChallenge();
+  /** The card on screen came from a friend's link. */
+  const [challenged, setChallenged] = useState(false);
+  /** A link is waiting on the teammates and follower counts before it can deal; the setup stays out of the way. */
+  const [opening, setOpening] = useState(() => challenge !== null);
+  const tried = useRef(false);
+
   useRoundRecorder('bingo', game !== null && game.status === 'over', () => ({
     title: `Bingo — ${game!.board.mode}, ${game!.difficulty}`,
     data: facts.generated,
-    setup: { level: game!.difficulty, mode: game!.board.mode },
+    setup: { level: game!.difficulty, mode: game!.board.mode, ...(challenged ? { challenge: true } : {}) },
     ...roundRecord(game!),
   }));
 
@@ -179,8 +226,11 @@ function Game({ roster, facts, orgs }: { roster: Roster; facts: Facts; orgs: Org
   }, [facts, roster, difficulty]);
 
   const start = useCallback(() => {
+    // A card of the player's own: the friend's link no longer applies.
+    clear();
+    setChallenged(false);
     const board = generateBoard(
-      { facts, orgs, socials, teammates, roster: roster.players },
+      { facts, orgs, socials, teammates: teammates ?? null, roster: roster.players },
       { answers },
       difficulty,
       String(Date.now()),
@@ -195,8 +245,60 @@ function Game({ roster, facts, orgs }: { roster: Roster; facts: Facts; orgs: Org
     sendStart('bingo', false);
     bestBefore.current = best;
     startedAt.current = Date.now();
+    setDealt({ teammates: Boolean(teammates), socials: socials !== null });
     setGame(createGame(board, difficulty));
-  }, [facts, orgs, socials, teammates, roster, answers, difficulty, mode, best]);
+  }, [facts, orgs, socials, teammates, roster, answers, difficulty, mode, best, clear]);
+
+  /*
+   * A friend's link deals their card: the same seed, level and mode, with the
+   * teammate and follower squares in or out as they were for them. It waits
+   * for both files to load or fail first, since a card drawn early differs.
+   * The same deck comes in the same order; a stream follows the card's seed
+   * too, so it runs the same for as long as the same squares are filled.
+   */
+  useEffect(() => {
+    if (!challenge || tried.current || teammates === undefined || socials === null) return;
+    tried.current = true;
+    setOpening(false);
+    const level = option(challenge, 'level', ['easy', 'medium', 'hard'] as const, 'easy');
+    const linkMode = option(challenge, 'mode', ['deck', 'timed', 'endless'] as const, 'deck');
+    const deal: Deal = {
+      teammates: challenge.o?.teammates !== false && teammates !== null,
+      socials: challenge.o?.socials !== false,
+    };
+    const eligible = facts.eligible(3);
+    const board = generateBoard(
+      {
+        facts,
+        orgs,
+        socials: deal.socials ? socials : null,
+        teammates: deal.teammates ? teammates : null,
+        roster: roster.players,
+      },
+      { answers: LEVELS[level].bands.flatMap((band) => roster.exactly(band, { eligible })) },
+      level,
+      challenge.s,
+      linkMode,
+    );
+    if (!board) return;
+    sendStart('bingo', false);
+    setDifficulty(level);
+    setMode(linkMode);
+    setDealt(deal);
+    setChallenged(true);
+    // The best for the friend's mode and level — `best` still reads this page's own setup.
+    bestBefore.current = readLocal<number | null>(`best:bingo:${linkMode}:${level}`, null);
+    startedAt.current = Date.now();
+    setGame(createGame(board, level));
+  }, [challenge, teammates, socials, facts, orgs, roster]);
+
+  if (!game && opening) {
+    return (
+      <GameShell game={meta} dataNote={<RosterNote />}>
+        <p className="center muted">Dealing your friend’s card…</p>
+      </GameShell>
+    );
+  }
 
   if (!game) {
     return (
@@ -283,12 +385,21 @@ function Game({ roster, facts, orgs }: { roster: Roster; facts: Facts; orgs: Org
       game={meta}
       dataNote={<RosterNote />}
       toolbar={
-        <button type="button" className="icon-btn" onClick={() => setGame(null)}>
+        <button
+          type="button"
+          className="icon-btn"
+          onClick={() => {
+            clear();
+            setChallenged(false);
+            setGame(null);
+          }}
+        >
           ↺ New card
         </button>
       }
     >
       <div className="stack bingo-play">
+        {challenged ? <ChallengeNote challenge={challenge} done={finished} /> : null}
         <div className="stats">
           <Stat label="Squares" value={`${game.filled.size}/${SQUARES}`} />
           {board.mode === 'deck' ? <Stat label="Players left" value={left} /> : null}
@@ -390,6 +501,13 @@ function Game({ roster, facts, orgs }: { roster: Roster; facts: Facts; orgs: Org
                 ? `All ${SQUARES} squares in ${scoreText(board.mode, final!)}${board.mode === 'deck' ? `, ${left} to spare` : ''}${misses}.${record}`
                 : `${game.filled.size} of ${SQUARES} squares. Each open one shows a player who would have fitted.`}
             </Banner>
+            {dealt ? (
+              <ShareRound
+                game={meta}
+                lines={[`${MODE_NAME[board.mode]} · ${LEVEL_NAME[game.difficulty]} — ${resultOf(game)}`, ...shareRows(game)]}
+                challenge={challengeOf(dealt, game)}
+              />
+            ) : null}
             <button type="button" className="btn btn--primary btn--lg btn--block" onClick={start}>
               New card
             </button>

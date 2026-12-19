@@ -1,9 +1,10 @@
-import { useCallback, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { sendStart, useRoundRecorder } from '@/analytics/client';
 import { GameShell } from '@/components/GameShell';
 import { GiveUpButton } from '@/components/GiveUpButton';
 import { LiquipediaGate, RosterNote } from '@/components/LiquipediaGate';
 import { LevelSetup, type LevelOption } from '@/components/PoolSetup';
+import { ChallengeNote, ShareRound } from '@/components/ShareRound';
 import { Banner, Hearts, Stat } from '@/components/ui';
 import type { Bios } from '@/data/liquipedia/bios';
 import type { Facts } from '@/data/liquipedia/facts';
@@ -17,7 +18,8 @@ import { useOrgs } from '@/data/liquipedia/useOrgs';
 import { usePools } from '@/data/liquipedia/usePools';
 import { useRoster } from '@/data/liquipedia/useRoster';
 import { getGame } from '@/games/registry';
-import { LEVEL_LABEL, type Level } from '@/games/shared/levels';
+import { LEVEL_IDS, LEVEL_LABEL, type Level } from '@/games/shared/levels';
+import { option, useChallenge, type Challenge } from '@/lib/challenge';
 import { plural } from '@/lib/format';
 import { makeRng } from '@/lib/rng';
 import {
@@ -33,6 +35,7 @@ import {
   swap,
   when,
   type GameState,
+  type Moment,
 } from './engine';
 import './rewind.css';
 
@@ -76,24 +79,38 @@ function Game({
   majors: Majors | null;
 }) {
   const { pools } = usePools();
-  const [level, setLevel] = useState<Level>('easy');
-  const [game, setGame] = useState<GameState | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [selected, setSelected] = useState<number | null>(null);
-  const [feedback, setFeedback] = useState<string | null>(null);
   const moments = useMemo(
     () => allMoments({ roster, facts, bios, orgs, majors }),
     [roster, facts, bios, orgs, majors],
   );
+  const { challenge, clear } = useChallenge();
+  // A friend's link opens straight on their timeline; one this data cannot deal opens the setup.
+  const [opened] = useState(() => fromChallenge(challenge, moments));
+  /** The challenge this round is, until the player deals one of their own (`clear`). */
+  const friend = opened ? challenge : null;
+  const [level, setLevel] = useState<Level>(opened?.level ?? 'easy');
+  const [game, setGame] = useState<GameState | null>(opened ?? null);
+  const [error, setError] = useState<string | null>(null);
+  const [selected, setSelected] = useState<number | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
+
+  const counted = useRef(false);
+  useEffect(() => {
+    // Once: StrictMode runs a mount effect twice in development.
+    if (!opened || counted.current) return;
+    counted.current = true;
+    sendStart('rewind', false);
+  }, [opened]);
 
   useRoundRecorder('rewind', game !== null && game.status !== 'playing', () => ({
     title: `Rewind — ${game!.level}`,
     data: facts.generated,
-    setup: { level: game!.level },
+    setup: { level: game!.level, ...(friend ? { challenge: true } : {}) },
     ...roundRecord(game!),
   }));
 
   const start = useCallback(() => {
+    clear();
     const seed = String(Date.now());
     const hand = deal(moments, level, makeRng(seed));
     if (!hand) {
@@ -105,7 +122,7 @@ function Game({
     setSelected(null);
     sendStart('rewind', false);
     setGame(createGame(hand, level, seed));
-  }, [moments, level]);
+  }, [moments, level, clear]);
 
   const move = (a: number, b: number) => {
     if (!game) return;
@@ -179,12 +196,20 @@ function Game({
       game={meta}
       dataNote={<RosterNote />}
       toolbar={
-        <button type="button" className="icon-btn" onClick={() => setGame(null)}>
+        <button
+          type="button"
+          className="icon-btn"
+          onClick={() => {
+            clear();
+            setGame(null);
+          }}
+        >
           ↺ New timeline
         </button>
       }
     >
       <div className="stack rw-play">
+        <ChallengeNote challenge={finished ? null : friend} />
         <div className="stats">
           <Stat label="Locked" value={`${game.locked.size}/${game.order.length}`} />
           {Number.isFinite(lives) ? (
@@ -206,6 +231,12 @@ function Game({
                 ? `All ${game.order.length} in order in ${plural(game.checks, 'check')}.`
                 : `${inPlace(game)} of ${game.order.length} were in the right place. Above is the real order.`}
             </Banner>
+            <ChallengeNote challenge={friend} done />
+            <ShareRound
+              game={meta}
+              lines={shareLines(game)}
+              challenge={{ s: game.seed, o: { level: game.level }, b: score(game) }}
+            />
             <button type="button" className="btn btn--primary btn--lg btn--block" onClick={start}>
               Next timeline
             </button>
@@ -229,6 +260,34 @@ function Game({
       </div>
     </GameShell>
   );
+}
+
+/**
+ * The timeline a friend's challenge link names: their seed and level, dealt
+ * and shuffled again from the same moments. Null when this data cannot deal
+ * one from it.
+ */
+function fromChallenge(challenge: Challenge | null, moments: readonly Moment[]): GameState | null {
+  if (!challenge) return null;
+  const level = option(challenge, 'level', LEVEL_IDS, 'easy');
+  const hand = deal(moments, level, makeRng(challenge.s));
+  return hand ? createGame(hand, level, challenge.s) : null;
+}
+
+/** "5/8 in place", or "7/7 in 2 checks" for a timeline put right. */
+function score(game: GameState): string {
+  const total = game.order.length;
+  return game.status === 'won' ? `${total}/${total} in ${plural(game.checks, 'check')}` : `${inPlace(game)}/${total} in place`;
+}
+
+/** What Share sends: how many in place and how many checks, then the real order as squares. */
+function shareLines(game: GameState): string[] {
+  const result =
+    game.status === 'won'
+      ? `all ${game.order.length} in order in ${plural(game.checks, 'check')}`
+      : `${inPlace(game)}/${game.order.length} in place after ${plural(game.checks, 'check')}`;
+  const squares = game.solution.map((_moment, index) => (rightAt(game, index) ? '🟩' : '🟥')).join('');
+  return [`${LEVEL_LABEL[game.level]} · ${result}`, squares];
 }
 
 /**

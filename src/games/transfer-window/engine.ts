@@ -40,7 +40,11 @@ export type Clue =
   | { kind: 'org'; card: OrgCard }
   | { kind: 'fact'; id: 'region' | 'titles' | 'earnings'; label: string; value: string };
 
-export type GameState = ClueRound<RosterPlayer, Clue> & { mode: Mode };
+export type GameState = ClueRound<RosterPlayer, Clue> & {
+  mode: Mode;
+  /** What shuffled the cards, kept so a challenge link can deal the same round. */
+  seed: string;
+};
 
 /** Who can come up: three organisations or more. */
 export function eligible(bios: Bios) {
@@ -122,7 +126,7 @@ export function createGame(
     value: player.fncsWins ? plural(player.fncsWins, 'FNCS win') : 'None',
   });
   if (player.earningsKnown) clues.push({ kind: 'fact', id: 'earnings', label: 'Prize money', value: moneyShort(player.earnings) });
-  return { ...startRound(player, clues), mode: effective };
+  return { ...startRound(player, clues), mode: effective, seed };
 }
 
 /** A card's dates as one line: "Mar 2019 → Dec 2022", "Dec 2024 → now". */

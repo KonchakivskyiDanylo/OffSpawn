@@ -71,6 +71,13 @@ export interface Store {
   /** The socials fetcher's own memory: YouTube's handle lookups, the Twitch login. Null deletes. */
   socialState(key: string): Promise<unknown>;
   setSocialState(key: string, value: unknown): Promise<void>;
+  /**
+   * The site's own settings, edited on the dashboard and read by the games —
+   * so far only Tenite's popular boards (`SETTINGS` in index.ts). Null deletes,
+   * and the game falls back to its built-in default.
+   */
+  setting(key: string): Promise<unknown>;
+  setSetting(key: string, value: unknown): Promise<void>;
 }
 
 export interface SocialCounts {
@@ -132,6 +139,10 @@ class PostgresStore implements Store {
         body jsonb not null
       );
       create table if not exists social_state (
+        key text primary key,
+        body jsonb not null
+      );
+      create table if not exists settings (
         key text primary key,
         body jsonb not null
       );
@@ -271,6 +282,22 @@ class PostgresStore implements Store {
     }
     await this.pool.query(
       'insert into social_state (key, body) values ($1, $2) on conflict (key) do update set body = excluded.body',
+      [key, JSON.stringify(value)],
+    );
+  }
+
+  async setting(key: string): Promise<unknown> {
+    const { rows } = await this.pool.query('select body from settings where key = $1', [key]);
+    return rows[0]?.body ?? null;
+  }
+
+  async setSetting(key: string, value: unknown): Promise<void> {
+    if (value === null) {
+      await this.pool.query('delete from settings where key = $1', [key]);
+      return;
+    }
+    await this.pool.query(
+      'insert into settings (key, body) values ($1, $2) on conflict (key) do update set body = excluded.body',
       [key, JSON.stringify(value)],
     );
   }
@@ -454,5 +481,16 @@ class FileStore implements Store {
     if (value === null) delete all[key];
     else all[key] = value;
     await this.writeOne('socials-state', all);
+  }
+
+  async setting(key: string): Promise<unknown> {
+    return (await this.readOne<Record<string, unknown>>('settings'))?.[key] ?? null;
+  }
+
+  async setSetting(key: string, value: unknown): Promise<void> {
+    const all = (await this.readOne<Record<string, unknown>>('settings')) ?? {};
+    if (value === null) delete all[key];
+    else all[key] = value;
+    await this.writeOne('settings', all);
   }
 }

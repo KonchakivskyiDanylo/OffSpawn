@@ -125,6 +125,29 @@ async function readJson(req: IncomingMessage, limit: number): Promise<unknown> {
   }
 }
 
+/**
+ * The settings the dashboard may change, each with the check a value must pass.
+ *
+ * `tenite-popular`: the boards Tenite's setup screen offers first, in order (the
+ * user, 19 Dec 2026: "Give me a possibility to add category to popular… In
+ * analytics"). The name rides along so the dashboard can list a board nobody
+ * has played yet; the game only reads the ids.
+ */
+const SETTINGS: Record<string, (value: unknown) => boolean> = {
+  'tenite-popular': (value) =>
+    Array.isArray(value) &&
+    value.length <= 40 &&
+    value.every(
+      (item) =>
+        isObject(item) &&
+        typeof item.id === 'string' &&
+        item.id.length > 0 &&
+        item.id.length <= 200 &&
+        typeof item.name === 'string' &&
+        item.name.length <= 200,
+    ),
+};
+
 function send(res: ServerResponse, status: number, body?: unknown, headers: Record<string, string> = {}): void {
   if (body === undefined) {
     res.writeHead(status, headers).end();
@@ -396,6 +419,13 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
     return send(res, 200, await dailySet(day), { 'cache-control': 'public, max-age=60' });
   }
 
+  // ---- The site's settings the dashboard edits (`SETTINGS`): anyone may read them.
+  const setting = /^GET \/api\/settings\/([a-z-]+)$/.exec(route);
+  if (setting) {
+    if (!SETTINGS[setting[1]]) throw new HttpError(404, 'No such setting');
+    return send(res, 200, { value: await store.setting(setting[1]) }, { 'cache-control': 'public, max-age=60' });
+  }
+
   // ---- YouTube subscribers and Twitch followers: only fresh ones, see socials.ts.
   if (route === 'GET /api/socials') {
     if (!allowed(req, 'socials', 60, 10)) throw new HttpError(429, 'Slow down');
@@ -457,6 +487,16 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
   if (!isAdmin(req)) throw new HttpError(401, 'Log in first');
 
   if (route === 'GET /api/admin/me') return send(res, 204);
+
+  const setSetting = /^PUT \/api\/admin\/settings\/([a-z-]+)$/.exec(route);
+  if (setSetting) {
+    const valid = SETTINGS[setSetting[1]];
+    if (!valid) throw new HttpError(404, 'No such setting');
+    const body = await readJson(req, 32_768);
+    if (!isObject(body) || !(body.value === null || valid(body.value))) throw new HttpError(400, 'Not a valid value');
+    await store.setSetting(setSetting[1], body.value);
+    return send(res, 204);
+  }
 
   // The three read the same query string: `days` for the range (0 or absent
   // is all time) and the dashboard's filters — see `parseFilter`.

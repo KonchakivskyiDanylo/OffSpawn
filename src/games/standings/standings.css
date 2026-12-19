@@ -1,0 +1,412 @@
+/*
+ * Standings: a leaderboard of ten rows, ranks fixed on the left, the teams
+ * beside them movable; and Head to Head, two teams side by side.
+ *
+ * Built for a 375px phone first: a row is the rank, a card that wraps a
+ * squad's four handles onto two lines, and a narrow ▲ ▼ column. Capped at
+ * 640px so the Check button stays near the board on a laptop.
+ */
+
+.std-play {
+  max-width: 640px;
+  margin: 0 auto;
+  width: 100%;
+}
+
+.std-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  text-align: center;
+}
+.std-head__kicker {
+  font-size: 0.72rem;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.std-head__title {
+  margin: 0;
+}
+.std-head__meta {
+  margin: 0;
+}
+
+.std-feedback {
+  margin: 0;
+  min-height: 1.5em;
+}
+
+/* ---------------------------------------------------------------- board -- */
+
+.std-board {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.std-row {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.std-row__rank {
+  flex: 0 0 2.4em;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.9rem;
+  font-weight: 800;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+/* First place gets the one bit of colour on the board. */
+.std-row:first-child .std-row__rank {
+  color: var(--warning);
+}
+
+.std-card {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 52px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 2px solid var(--border-strong);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: grab;
+  /* A swipe across the cards still scrolls the page: on a phone only the grip drags. */
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  transition:
+    transform 0.14s ease,
+    border-color 0.12s ease,
+    background 0.12s ease,
+    box-shadow 0.12s ease;
+}
+button.std-card:hover:not(.std-card--locked) {
+  border-color: var(--primary);
+}
+button.std-card:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.std-card__grip {
+  flex: 0 0 auto;
+  /* A bigger target than it looks: the padding is the finger's room. */
+  margin: -8px -2px -8px -8px;
+  padding: 12px 6px;
+  font-size: 1.1rem;
+  line-height: 1;
+  color: var(--text-faint);
+  touch-action: none;
+  cursor: grab;
+}
+.std-card__lock {
+  flex: 0 0 auto;
+  font-size: 0.8rem;
+}
+
+.std-team {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+.std-team__member {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.std-team__name {
+  font-size: 0.9rem;
+  font-weight: 700;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+/* Which way a team finished, from the last check. Not how far. */
+.std-clue {
+  flex: 0 0 auto;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--warning-soft);
+  color: var(--text);
+  font-size: 0.72rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.std-card--clued {
+  border-color: rgba(234, 179, 8, 0.5);
+}
+
+.std-card--selected {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  box-shadow: 0 6px 18px rgba(91, 140, 255, 0.25);
+}
+
+.std-card--dragging {
+  z-index: 5;
+  cursor: grabbing;
+  border-color: var(--primary);
+  box-shadow: var(--shadow);
+  /* Follows the pointer exactly; the easing would make it lag. */
+  transition: none;
+}
+
+.std-card--locked,
+.std-row--right .std-card {
+  border-color: rgba(34, 197, 94, 0.55);
+  background: var(--success-soft);
+  cursor: default;
+}
+
+/* Where a dragged team will land: a bar above or below the row. */
+.std-row--drop-before::before,
+.std-row--drop-after::after {
+  content: '';
+  position: absolute;
+  left: 2.4em;
+  right: 0;
+  height: 3px;
+  border-radius: 3px;
+  background: var(--primary);
+}
+.std-row--drop-before::before {
+  top: -5px;
+}
+.std-row--drop-after::after {
+  bottom: -5px;
+}
+
+.std-row__moves {
+  flex: 0 0 40px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.std-move {
+  flex: 1;
+  min-height: 24px;
+  padding: 0;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  cursor: pointer;
+}
+.std-move:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--primary);
+}
+.std-move:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+.std-move:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+/* --------------------------------------------------------------- answer -- */
+
+.std-board--answer .std-row__rank {
+  font-size: 0.78rem;
+}
+.std-card--static {
+  cursor: default;
+}
+.std-row--near .std-card {
+  border-color: rgba(234, 179, 8, 0.55);
+  background: var(--warning-soft);
+}
+.std-row--off .std-card {
+  border-color: rgba(239, 68, 68, 0.55);
+  background: var(--danger-soft);
+}
+.std-card__was {
+  flex: 0 0 auto;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.std-row__points {
+  flex: 0 0 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.85rem;
+  font-weight: 800;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* --------------------------------------------------------- head to head -- */
+
+.std-duel {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  gap: 8px;
+  align-items: stretch;
+}
+.std-duel__vs {
+  align-self: center;
+  font-size: 0.78rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+.std-duel__team {
+  min-width: 0;
+  min-height: 120px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 14px 10px;
+  border-radius: 14px;
+  border: 2px solid var(--border-strong);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  text-align: center;
+  cursor: pointer;
+  transition:
+    border-color 0.12s ease,
+    background 0.12s ease;
+}
+.std-duel__team .std-team {
+  flex: 0 0 auto;
+  flex-direction: column;
+  justify-content: center;
+}
+.std-duel__team:hover:not([aria-disabled]) {
+  border-color: var(--primary);
+}
+.std-duel__team:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.std-duel__team[aria-disabled] {
+  cursor: default;
+}
+.std-duel__team--higher {
+  border-color: rgba(34, 197, 94, 0.55);
+  background: var(--success-soft);
+}
+.std-duel__team--picked.std-duel__team--lower {
+  border-color: rgba(239, 68, 68, 0.55);
+  background: var(--danger-soft);
+}
+.std-duel__team--picked {
+  box-shadow: 0 0 0 3px var(--primary-soft);
+}
+.std-duel__place {
+  font-size: 1.3rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.std-pairs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.std-pairs__item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+.std-pairs__mark {
+  flex: 0 0 1.2em;
+  font-weight: 800;
+  text-align: center;
+}
+.std-pairs__item--right .std-pairs__mark {
+  color: var(--success);
+}
+.std-pairs__item--wrong .std-pairs__mark {
+  color: var(--danger);
+}
+.std-pairs__body {
+  min-width: 0;
+}
+
+@media (max-width: 480px) {
+  .std-board {
+    gap: 5px;
+  }
+  .std-row {
+    gap: 5px;
+  }
+  .std-row__rank {
+    flex-basis: 1.9em;
+  }
+  .std-row--drop-before::before,
+  .std-row--drop-after::after {
+    left: 1.9em;
+  }
+  .std-card {
+    gap: 6px;
+    padding: 7px 8px;
+    border-radius: 10px;
+  }
+  .std-team {
+    gap: 3px 8px;
+  }
+  .std-team__name {
+    font-size: 0.82rem;
+  }
+  .std-clue {
+    padding: 2px 6px;
+    font-size: 0.68rem;
+  }
+  .std-row__moves {
+    flex-basis: 36px;
+  }
+  .std-duel__team {
+    padding: 12px 6px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .std-card,
+  .std-duel__team {
+    transition: none;
+  }
+}
+
+/* "Place one for me" with none left. */
+.std-hint:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}

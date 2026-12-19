@@ -215,15 +215,16 @@ const socials = await loadSocials();
 const contenders: hl.Contender[] = facts
   ? roster.players.map((p) => ({ ...p, fncsFinals: facts.of(p.id).fncsApps }))
   : roster.players;
-const hlCategories: hl.Category[] = facts ? ['age', 'earnings', 'fncsWins', 'fncsFinals'] : ['age', 'earnings', 'fncsWins'];
+const hlCategories: hl.Category[] = facts
+  ? ['age', 'earnings', 'yearEarnings', 'fncsWins', 'fncsFinals']
+  : ['age', 'earnings', 'yearEarnings', 'fncsWins'];
 /**
  * The run checks for one category over one set of players. `tag` names it in
  * the output — the category, or Placement and the event it is about.
  */
 function checkHigherLower(contenders: readonly hl.Contender[], category: hl.Category, tag: string = category) {
   // The engine's own fame order: earnings, or the count itself on a follower category.
-  const fame = (player: hl.Contender) => (hl.SOCIAL_CATEGORIES.includes(category) ? hl.valueOf(player, category) : player.earnings);
-  const ranked = [...hl.eligible(contenders, category)].sort((a, b) => fame(b) - fame(a));
+  const ranked = hl.rankFor(contenders, category);
   const rank = new Map(ranked.map((player, index) => [player.id, index + 1]));
   for (const difficulty of ['easy', 'medium', 'hard'] as const) {
     let rounds = 0;
@@ -348,12 +349,86 @@ for (const category of hlCategories) checkHigherLower(contenders, category);
   check(hl.valueOf(older, 'age') === hl.valueOf({ ...b, birthDate: '2003-03-01', age: 23 }, 'age'), 'higher-lower age: one birthday is not level with itself');
   check(hl.answerLabel('age', 'higher') === 'older' && hl.answerLabel('age', 'lower') === 'younger', 'higher-lower age: the answers do not read older and younger');
   check(
-    (['age', 'earnings', 'fncsFinals', 'placement', 'twitch', 'youtube'] as const).every((c) => !hl.hasEqualButton(c)) && hl.hasEqualButton('fncsWins'),
+    (['age', 'earnings', 'yearEarnings', 'fncsFinals', 'placement', 'twitch', 'youtube'] as const).every((c) => !hl.hasEqualButton(c)) && hl.hasEqualButton('fncsWins'),
     'higher-lower: Equal is offered somewhere other than FNCS Wins',
   );
-  const offered = hl.CATEGORIES.filter((c) => !c.hidden && !c.eventOnly).map((c) => c.id);
-  check(offered.join() === 'age,earnings,fncsWins', `higher-lower: the categories on offer are ${offered.join(', ')}`);
+  // Earnings in the year is seasonal: on offer, and in Mixed, up to its last day and gone the day after.
+  const offeredOn = (day: string) =>
+    hl.CATEGORIES.filter((c) => !c.eventOnly && hl.isOffered(c, day)).map((c) => c.id).join();
+  const last = hl.YEAR_EARNINGS_UNTIL;
+  const after = new Date(Date.parse(`${last}T12:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+  check(offeredOn(last) === 'age,earnings,yearEarnings,fncsWins', `higher-lower: on ${last} the categories on offer are ${offeredOn(last)}`);
+  check(offeredOn(after) === 'age,earnings,fncsWins', `higher-lower: on ${after} the categories on offer are ${offeredOn(after)}`);
+  check(hl.mixedCategories(after).join() === offeredOn(after), 'higher-lower: Mixed draws from other than the categories on offer');
 }
+
+// Earnings in the year: only players with money that year, compared as money.
+{
+  const year = hl.eligible(roster.players, 'yearEarnings');
+  check(year.length > 50, `higher-lower yearEarnings: only ${year.length} players earned in ${hl.EARNINGS_YEAR}`);
+  check(year.every((p) => (p.earningsByYear[hl.EARNINGS_YEAR] ?? 0) > 0), 'higher-lower yearEarnings: a $0 year is in the pool');
+  notes.push(`higher-lower yearEarnings: ${year.length} players with ${hl.EARNINGS_YEAR} prize money`);
+}
+
+// Mixed: every round a category the shown player has a value in, never the
+// one just asked; each pair dealt by its own category's rules; and a seed is
+// the same players in the same categories — what a challenge link relies on.
+{
+  const mix = hl.mixedCategories(hl.YEAR_EARNINGS_UNTIL);
+  const rankings = new Map(mix.map((category) => [category, hl.rankFor(roster.players, category)]));
+  const play = (difficulty: hl.Difficulty, seed: string, rounds = 40) => {
+    let state = hl.createGame(roster.players, 'mixed', difficulty, seed, false, mix);
+    const trail: string[] = [];
+    const where = `higher-lower mixed/${difficulty}/${seed}`;
+    check(state !== null && state.mixed !== null, `${where}: could not start`);
+    if (!state) return { trail, used: new Set<string>(), inBand: 0, total: 0 };
+    let previous: hl.Category | null = null;
+    const used = new Set<string>();
+    let inBand = 0;
+    let total = 0;
+    while (state.status === 'playing' && hl.roundOf(state) <= rounds) {
+      const { category, current, challenger } = state;
+      const round = hl.roundOf(state);
+      trail.push(`${category}:${current.id}>${challenger.id}`);
+      used.add(category);
+      total++;
+      check(category !== previous, `${where} round ${round}: ${category} twice in a row`);
+      check(mix.includes(category), `${where} round ${round}: ${category} is not one Mixed draws from`);
+      check(
+        hl.eligible([current, challenger], category).length === 2,
+        `${where} round ${round}: ${current.name} or ${challenger.name} has no ${category} value`,
+      );
+      const rank = rankings.get(category)!.findIndex((p) => p.id === challenger.id) + 1;
+      check(rank > 0 && rank <= hl.WINDOW[difficulty].cap, `${where} round ${round}: ${challenger.name} is outside ${category}'s cap`);
+      const truth = hl.correctAnswer(state);
+      check(truth !== 'equal' || hl.hasEqualButton(category), `${where} round ${round}: a tie with no Equal button`);
+      if (hl.fitsBand(current, challenger, category, hl.closenessFor(difficulty, round))) inBand++;
+      previous = category;
+      state = hl.submitAnswer(state, truth);
+      check(state.status !== 'gameover', `${where} round ${round}: perfect play lost`);
+      state = hl.nextRound(state);
+    }
+    return { trail, used, inBand, total };
+  };
+  for (const difficulty of ['easy', 'medium', 'hard'] as const) {
+    let inBand = 0;
+    let total = 0;
+    const used = new Set<string>();
+    for (let run = 0; run < 4; run++) {
+      const seed = `hl-mixed-${difficulty}-${run}`;
+      const first = play(difficulty, seed);
+      const again = play(difficulty, seed);
+      check(first.trail.join() === again.trail.join(), `higher-lower mixed/${difficulty}/${seed}: one seed dealt two runs`);
+      inBand += first.inBand;
+      total += first.total;
+      first.used.forEach((category) => used.add(category));
+    }
+    check(used.size >= Math.min(3, mix.length), `higher-lower mixed/${difficulty}: only ${[...used].join(', ')} came up`);
+    check(total > 0 && inBand / total >= 0.7, `higher-lower mixed/${difficulty}: only ${inBand} of ${total} rounds on schedule`);
+    notes.push(`higher-lower mixed/${difficulty}: ${total} rounds, ${Math.round((inBand / Math.max(1, total)) * 100)}% on schedule, categories ${[...used].join(', ')}`);
+  }
+}
+
 
 // FNCS Wins must now include players on nought.
 {

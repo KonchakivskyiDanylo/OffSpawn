@@ -5,6 +5,7 @@ import { GiveUpButton } from '@/components/GiveUpButton';
 import { LiquipediaGate, RosterNote } from '@/components/LiquipediaGate';
 import { PlayerSearch } from '@/components/PlayerSearch';
 import { DailyEnd, DailyPending } from '@/components/DailyEnd';
+import { ChallengeNote, ShareRound } from '@/components/ShareRound';
 import { useSocials } from '@/data/useSocials';
 import { Banner, OptionCard, OptionGrid, Stat, StatusDot, StatusLegend } from '@/components/ui';
 import { useDailySet } from '@/daily/client';
@@ -23,6 +24,7 @@ import type { Searchable } from '@/lib/text';
 import { useFacts } from '@/data/liquipedia/useFacts';
 import { usePools } from '@/data/liquipedia/usePools';
 import { useRoster } from '@/data/liquipedia/useRoster';
+import { option, useChallenge } from '@/lib/challenge';
 import { formatClock } from '@/lib/format';
 import { useBestScore } from '@/lib/storage';
 import { getGame } from '@/games/registry';
@@ -140,6 +142,36 @@ function Game({ roster, facts, pools }: { roster: Roster; facts: Facts; pools: P
   /** A run that was already over when the page loaded — recorded the first time, not again. */
   const [restoredOver, setRestoredOver] = useState(false);
 
+  /*
+   * A friend's challenge: their list, at their level, set up and waiting on
+   * Start the clock (the clock is the player's to start, not the link's).
+   * Looked up only once every file a list can come from is in — the
+   * organisations, the teammates, the follower counts, the pools — since an
+   * org or teammate list is not there before, and a list the pools feed would
+   * otherwise open with fewer names than the friend's. A link to a list that
+   * is not there at all opens the setup as usual. The daily, when it is on,
+   * is the shared list and takes no links.
+   */
+  const { challenge, clear } = useChallenge();
+  const allLoaded = listsReady && pools !== null;
+  const [opening, setOpening] = useState(() => challenge !== null && !dailyOn);
+  useEffect(() => {
+    if (!opening) return;
+    if (!challenge || dailyOn) {
+      setOpening(false);
+      return;
+    }
+    if (!allLoaded) return;
+    const list = criteria.find((entry) => entry.id === challenge.s);
+    if (list) {
+      setCriterion(list);
+      setDifficulty(option(challenge, 'level', ['easy', 'hard'] as const, 'easy'));
+    }
+    setOpening(false);
+  }, [opening, challenge, dailyOn, allLoaded, criteria]);
+  /** The friend's list is the one on the board — Play again on it is still their challenge. */
+  const challenged = !dailyOn && challenge !== null && criterion !== null && criterion.id === challenge.s;
+
   const persist = (patch: Partial<Snapshot>) => {
     run.current = { ...run.current, ...patch };
     if (!dailyOn || !dailyList) return;
@@ -188,7 +220,9 @@ function Game({ roster, facts, pools }: { roster: Roster; facts: Facts; pools: P
     return {
       title: `List — ${list.title}`,
       data: facts.generated,
-      setup: dailyOn ? { daily: today, level: difficulty } : { event, level: difficulty },
+      setup: dailyOn
+        ? { daily: today, level: difficulty }
+        : { event, level: difficulty, ...(challenged ? { challenge: true } : {}) },
       outcome: gaveUp ? 'gave-up' : found.length >= list.answers.length ? 'won' : 'lost',
       r: {
         list: { id: list.id, name: list.title },
@@ -337,7 +371,20 @@ function Game({ roster, facts, pools }: { roster: Roster; facts: Facts; pools: P
   }
 
   // ------------------------------------------------------------- setup --
+  if (!criterion && opening) {
+    return (
+      <GameShell {...shell}>
+        <div className="card center muted">Loading your friend’s list…</div>
+      </GameShell>
+    );
+  }
+
   if (!criterion) {
+    /** A list of their own: the friend's link, if one is still in the address, stops applying. */
+    const choose = (list: Criterion | null) => {
+      clear();
+      setCriterion(list);
+    };
     return (
       <GameShell {...shell}>
         <div className="stack">
@@ -374,7 +421,7 @@ function Game({ roster, facts, pools }: { roster: Roster; facts: Facts; pools: P
           <button
             type="button"
             className="btn btn--primary btn--lg btn--block"
-            onClick={() => setCriterion(pickFresh(criteria, statusOf))}
+            onClick={() => choose(pickFresh(criteria, statusOf))}
           >
             🎲 Random list
           </button>
@@ -383,7 +430,7 @@ function Game({ roster, facts, pools }: { roster: Roster; facts: Facts; pools: P
             criteria={criteria}
             query={query}
             onQuery={setQuery}
-            onPick={setCriterion}
+            onPick={choose}
             scope={pool?.label ?? null}
             statusOf={statusOf}
           />
@@ -403,13 +450,21 @@ function Game({ roster, facts, pools }: { roster: Roster; facts: Facts; pools: P
       {...shell}
       toolbar={
         dailyOn ? null : (
-          <button type="button" className="icon-btn" onClick={() => setCriterion(null)}>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={() => {
+              clear();
+              setCriterion(null);
+            }}
+          >
             ↺ New list
           </button>
         )
       }
     >
       <div className="stack">
+        {finished ? null : <ChallengeNote challenge={challenged ? challenge : null} />}
         <div className="stats">
           <Stat label="Score" value={found.length} />
           <Stat label="Best" value={Math.max(best, found.length)} />
@@ -537,19 +592,38 @@ function Game({ roster, facts, pools }: { roster: Roster; facts: Facts; pools: P
                 grid={shareGrid(run.current, criterion.answers.length)}
               />
             ) : (
-              <div className="row">
-                <button type="button" className="btn btn--primary btn--lg" style={{ flex: 1 }} onClick={start}>
-                  Play again
-                </button>
-                <button
-                  type="button"
-                  className="btn btn--lg"
-                  style={{ flex: 1 }}
-                  onClick={() => setCriterion(null)}
-                >
-                  New list
-                </button>
-              </div>
+              <>
+                <ChallengeNote challenge={challenged ? challenge : null} done />
+                {/* The link is the list and the level: the same list, the same clock, the same penalties. */}
+                <ShareRound
+                  game={meta}
+                  lines={[
+                    `${criterion.title}${difficulty === 'hard' ? ' · Hard' : ''} — ${found.length} of ${criterion.answers.length} named`,
+                    ...shareGrid(run.current, criterion.answers.length),
+                  ]}
+                  challenge={{
+                    s: criterion.id,
+                    o: { level: difficulty },
+                    b: `${found.length}/${criterion.answers.length}`,
+                  }}
+                />
+                <div className="row">
+                  <button type="button" className="btn btn--primary btn--lg" style={{ flex: 1 }} onClick={start}>
+                    Play again
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn--lg"
+                    style={{ flex: 1 }}
+                    onClick={() => {
+                      clear();
+                      setCriterion(null);
+                    }}
+                  >
+                    New list
+                  </button>
+                </div>
+              </>
             )}
           </div>
         ) : null}

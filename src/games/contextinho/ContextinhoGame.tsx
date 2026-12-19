@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { sendStart, useRoundRecorder } from '@/analytics/client';
 import { DailyEnd, DailyPending } from '@/components/DailyEnd';
 import { GameShell } from '@/components/GameShell';
@@ -7,11 +7,12 @@ import { LiquipediaGate, RosterNote } from '@/components/LiquipediaGate';
 import { PlayerSearch } from '@/components/PlayerSearch';
 import { LevelSetup, type LevelOption } from '@/components/PoolSetup';
 import { SecretCard } from '@/components/SecretCard';
+import { ChallengeNote, ShareRound } from '@/components/ShareRound';
 import { Banner, Stat } from '@/components/ui';
 import type { Facts } from '@/data/liquipedia/facts';
 import type { Majors } from '@/data/liquipedia/majors';
 import type { Orgs } from '@/data/liquipedia/orgs';
-import type { Roster } from '@/data/liquipedia/roster';
+import type { Roster, RosterPlayer } from '@/data/liquipedia/roster';
 import type { Teammates } from '@/data/liquipedia/teammates';
 import { useFacts } from '@/data/liquipedia/useFacts';
 import { useMajors } from '@/data/liquipedia/useMajors';
@@ -21,7 +22,8 @@ import { useRoster } from '@/data/liquipedia/useRoster';
 import { useTeammates } from '@/data/liquipedia/useTeammates';
 import { useDailyRound, usePlayMode } from '@/daily/useDailyRound';
 import { getGame } from '@/games/registry';
-import { dealFresh, LEVEL_LABEL, levelPlayers, type Level } from '@/games/shared/levels';
+import { dealFresh, LEVEL_IDS, LEVEL_LABEL, levelPlayers, type Level } from '@/games/shared/levels';
+import { option, useChallenge, type Challenge } from '@/lib/challenge';
 import { plural } from '@/lib/format';
 import {
   ATTRIBUTES,
@@ -92,11 +94,17 @@ function Game({
   majors: Majors | null;
 }) {
   const { pools } = usePools();
-  const [level, setLevel] = useState<Level>('easy');
-  const [practice, setPractice] = useState<GameState | null>(null);
   // The daily from 26 Oct 2026 (`DAILY_FROM`): one secret for everyone; unlimited before it.
   const [dailyOn, setDailyOn] = usePlayMode('contextinho');
   const byId = useMemo(() => new Map(roster.players.map((player) => [player.id, player])), [roster]);
+  const { challenge, clear } = useChallenge();
+  // A friend's link opens straight on their player, in unlimited only: the
+  // daily is already the same player for everyone.
+  const [opened] = useState(() => (dailyOn ? null : fromChallenge(challenge, byId, teammates)));
+  /** The challenge this round is, until the player deals one of their own (`clear`). */
+  const friend = opened && !dailyOn ? challenge : null;
+  const [level, setLevel] = useState<Level>(opened?.level ?? 'easy');
+  const [practice, setPractice] = useState<GameState | null>(opened?.game ?? null);
   const daily = useDailyRound('contextinho', {
     on: dailyOn,
     ready: true,
@@ -120,15 +128,24 @@ function Game({
     [game?.secret, roster, weights, events, halfLife, teammates, orgs, facts, majors],
   );
 
+  const counted = useRef(false);
+  useEffect(() => {
+    // Once: StrictMode runs a mount effect twice in development.
+    if (!opened || counted.current) return;
+    counted.current = true;
+    sendStart('contextinho', false);
+  }, [opened]);
+
   useRoundRecorder('contextinho', dailyOn ? daily.endedHere : game !== null && game.status !== 'playing', () => ({
     title: `Contextinho — ${game!.secret.name}`,
     data: teammates.generated,
-    setup: dailyOn ? { daily: daily.day } : { level },
+    setup: dailyOn ? { daily: daily.day } : { level, ...(friend ? { challenge: true } : {}) },
     ...roundRecord(game!),
   }));
   const shell = { game: meta, dataNote: <RosterNote />, daily: { on: dailyOn, number: daily.number, setOn: setDailyOn } };
 
   const start = useCallback(() => {
+    clear();
     const pick = dealFresh(meta.id, [level], levelPlayers(roster, level, eligible(teammates)));
     if (!pick) {
       setError('Nobody at this level has a teammate on record.');
@@ -137,7 +154,7 @@ function Game({
     setError(null);
     sendStart('contextinho', false);
     setPractice(createGame(pick));
-  }, [roster, teammates, level]);
+  }, [roster, teammates, level, clear]);
 
   if (dailyOn && (!game || !ranking)) {
     const played = daily.status === 'played' ? daily.answers : null;
@@ -185,7 +202,14 @@ function Game({
             <button type="button" className="icon-btn" onClick={start}>
               ↺ New player
             </button>
-            <button type="button" className="icon-btn" onClick={() => setPractice(null)}>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => {
+                clear();
+                setPractice(null);
+              }}
+            >
               ⚙ Setup
             </button>
           </>
@@ -193,6 +217,7 @@ function Game({
       }
     >
       <div className="stack cx-play">
+        <ChallengeNote challenge={finished ? null : friend} />
         <div className="stats">
           <Stat label="Guesses" value={game.guesses.length} />
           <Stat label="Best" value={best === null ? '—' : `#${best}`} />
@@ -278,9 +303,17 @@ function Game({
             grid={shareGrid(game, ranking)}
           />
         ) : finished ? (
-          <button type="button" className="btn btn--primary btn--lg btn--block" onClick={start}>
-            Next player
-          </button>
+          <div className="stack">
+            <ChallengeNote challenge={friend} done />
+            <ShareRound
+              game={meta}
+              lines={[`${LEVEL_LABEL[level]} · ${headline(game)}`, ...shareGrid(game, ranking)]}
+              challenge={{ s: game.secret.id, o: { level }, b: dailyResult(game).score }}
+            />
+            <button type="button" className="btn btn--primary btn--lg btn--block" onClick={start}>
+              Next player
+            </button>
+          </div>
         ) : null}
 
         {SHOW_LAB ? (
@@ -302,6 +335,28 @@ function Game({
       </div>
     </GameShell>
   );
+}
+
+/**
+ * The round a friend's challenge link names: their secret, looked up by page
+ * name rather than dealt, so this browser's own rotation does not move, at
+ * their level. Null when the link names nobody with a teammate on record.
+ */
+function fromChallenge(
+  challenge: Challenge | null,
+  byId: ReadonlyMap<string, RosterPlayer>,
+  teammates: Teammates,
+): { level: Level; game: GameState } | null {
+  const secret = challenge ? byId.get(challenge.s) : undefined;
+  if (!secret || eligible(teammates)([secret]).length === 0) return null;
+  return { level: option(challenge, 'level', LEVEL_IDS, 'easy'), game: createGame(secret) };
+}
+
+/** Share's headline: how many guesses it took, never who it was. */
+function headline(game: GameState): string {
+  const guesses = plural(game.guesses.length, 'guess', 'guesses');
+  const hints = game.hints ? ` (${game.hints} 💡)` : '';
+  return game.status === 'won' ? `found in ${guesses}${hints}` : `gave up after ${guesses}${hints}`;
 }
 
 function GuessRow({

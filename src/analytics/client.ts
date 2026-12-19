@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { effective, type PoolChoice } from '@/games/shared/pool';
+import { markPlayed } from '@/lib/streak';
 import {
   RECORD_VERSION,
   type ClientError,
@@ -86,6 +87,8 @@ export function sendOpen(page: FunnelHit['page'], daily?: boolean): void {
  * day's puzzle (`useDailyRound`). The finish is `useRoundRecorder`'s record.
  */
 export function sendStart(game: GameId, daily: boolean): void {
+  // Every game reports its rounds here, so the site-wide streak is kept here too.
+  markPlayed();
   const first = opened?.page === game && !opened.started;
   if (opened?.page === game) opened.started = true;
   if (SEND_ROUNDS) void post('funnel', { step: 'start', page: game, daily, first } satisfies FunnelHit);

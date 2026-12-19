@@ -48,7 +48,10 @@ export interface Finisher {
 }
 
 export type Secret = Named & { lobby: Lobby };
-export type GameState = ClueRound<Secret, Finisher>;
+export type GameState = ClueRound<Secret, Finisher> & {
+  /** What drew the finishers, kept so a challenge link can deal the same round. */
+  seed: string;
+};
 
 /** The lobbies a level can deal and the picker offers. */
 export function lobbiesFor(majors: Majors, level: Level): Lobby[] {
@@ -164,7 +167,7 @@ export function createGame(
   level: Level,
   seed: string = String(Date.now()),
 ): GameState {
-  return startRound(asNamed(lobby), cluesFor(lobby, majors, byId, level, makeRng(seed)));
+  return { ...startRound(asNamed(lobby), cluesFor(lobby, majors, byId, level, makeRng(seed))), seed };
 }
 
 /** What a wrong guess is told: when the lobby was against it, and whether the region matched. */

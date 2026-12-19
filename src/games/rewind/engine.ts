@@ -460,6 +460,8 @@ export function deal(moments: readonly Moment[], level: Level, rng: Rng): Moment
 
 export interface GameState {
   level: Level;
+  /** What dealt and shuffled the moments, kept so a challenge link can deal the same timeline. */
+  seed: string;
   /** Oldest first: the answer. */
   solution: Moment[];
   /** As the player has them, top to bottom. */
@@ -491,6 +493,7 @@ export function createGame(solution: Moment[], level: Level, seed: string = Stri
   }
   return {
     level,
+    seed,
     solution,
     order,
     locked: new Set(),

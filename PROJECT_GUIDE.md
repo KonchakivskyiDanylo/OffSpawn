@@ -320,6 +320,8 @@ A plain shuffle dealt the duo partner first one round in ten, which ended a know
 
 A clue card shows the teammate's name and country, spelled out: no organisation and no country code (13 Oct 2026).
 
+**The country hint** (19 Dec 2026): first the country appeared by itself halfway through the hand; the same day the user asked for it as a hint you choose ("maybe just add a hint?"). 🌍 shows the secret player's country once a round and is paid for like Curveball's, as a skip: the next teammate comes with it, so the round counts one more clue. With every teammate showing it is free. Not offered for a player with no country. The record carries `hints`. A saved daily does not keep it yet (the dailies are off); add it to the clue snapshot before they return.
+
 ## Tenite
 
 You get one top-10 board and ten empty slots, and name the ten. A correct answer locks into its real position, so the board fills from wherever you know it.
@@ -328,6 +330,12 @@ You get one top-10 board and ten empty slots, and name the ten. A correct answer
 - **Hard:** three lives, and every wrong guess costs one. The daily is Hard on five (`DAILY_LIVES`, 13 Oct 2026); a daily begun on three that was still going got the two new ones.
 
 **Typing is forgiving.** Names resolve regardless of case, spaces and accents, and one typo is accepted when the match is unambiguous. The guess box always searches the whole population, never just the ten answers, because a dropdown of the answers would solve the board for you.
+
+**The flag hint** (19 Dec 2026, the user: "a reveal a flag for a life hint in Tenite"): every empty slot has a 🏳️ button that shows the flag of whoever holds it (on a team row, of the members not named yet). A country or organisation board shows the first letter instead (🔤); a tournament board has no hint, because "F…" is every FNCS. On Hard and the daily a hint costs a life and is refused on the last one; on Easy it is free and counted. The record carries `hints`.
+
+**Popular categories first** (19 Dec 2026, the user: "people open it and they see a 1000 games, it's too much"): the setup screen opens on twelve boards anyone who follows the scene can answer and a Random button that draws from them. "All categories" opens the full search and its own Random. An event mode's own boards skip this and show everything, as before.
+
+The list is edited on the dashboard (the user: "Give me a possibility to add category to popular… In analytics"): Tenite's game page there has a "Popular boards" card to reorder, remove and add boards, the ones played in the chosen range offered busiest first. It is saved on the server as the setting `tenite-popular` (`GET /api/settings/tenite-popular`, anyone may read it, cached a minute; `PUT /api/admin/settings/…` to change it, `null` to reset). Until a list is saved, and whenever the server cannot be reached, the game uses the built-in one (`DEFAULT_POPULAR` in `games/tenaball/popular.ts`). Only a board someone has played can be added from the dashboard; ids that no longer exist are skipped.
 
 ### The boards
 
@@ -847,6 +855,30 @@ There are only two colours, green and red; the arrows already say which way to g
 
 **The secret is dealt** from the no-repeat bag, with the Random mix: over 3,000 test deals it came out 50% Easy, 34% Medium, 16% Hard. In event mode the field's regions are taken in turn.
 
+## Sharing, search and the home page
+
+Added 19 Dec 2026, from the user's answers to a review of the site: dailies stay off until there are more players, so the site has to spread through links and search instead.
+
+**Share on every round.** Only the daily end screen had a Share button, so with the dailies off nothing could be sent anywhere. Every unlimited round now ends with "📤 Challenge a friend" (`components/ShareRound.tsx`): the game, the result in a line or two with an emoji row, and a link. It uses the phone's share sheet where there is one and the clipboard elsewhere, and shows the text to copy by hand if both fail. Games whose point is naming a player never put the name in the text.
+
+**Challenge links** (`lib/challenge.ts`) open the same puzzle for whoever taps them: `?c=` carries a small base64url JSON payload, `s` the thing that picks the puzzle (a board id, a secret player's page name, a seed), `o` the setup (level, mode), `b` the sender's result. Base64 only so the answer is not readable in the address bar at a glance. The game skips its setup, plays that puzzle with "A friend sent you this puzzle and got 8/10" above it, and records `setup.challenge: true`. Starting a puzzle of your own drops the parameter. A seed-based link can open a slightly different puzzle after a data update; that is accepted, the link is for playing now.
+
+Watch for React running effects twice in development: an effect that clears the game on mount wipes the puzzle a link has just opened (Tenite's reset on a change of event mode now compares with the last value).
+
+**The home page** opens on six games under "Start here" (`START_HERE` in the registry: Higher or Lower, Fortnitedle, Tenite, Ready Up, Career Path, Guess the Player), then "More games". Change the list as the dashboard's "Which games get played" says.
+
+**Hints added the same day** in the games the user called difficult: Tenite's flag, Ready Up's country (both above), Curveball's country (a guess), Squads' "Reveal a connection" (a life, once), Box Fight's first letter and length of a player for a cell (two a board), Pyramid's "Place one for me" (two a round). Box Fight and Pyramid have one life on Hard, so their hint is off there; on Easy it is free. Records carry `hints` from 19 Dec 2026.
+
+**The site-wide streak** (the user: "Add streak as an overall website play… if there is no dailies"): days in a row with at least one round started, any game, kept in the browser (`lib/streak.ts`, key `play-days`, the player's own calendar day rather than Berlin's). `sendStart` marks the day, so every game counts without its own code. 🔥 and the count sit in the header once there is a streak, dimmed while today is still to play, and the home page says where it stands. Like the daily streaks it counts up to yesterday until today is played.
+
+**Higher or Lower gained 🔀 Mixed and Earnings in 2026** the same day: Mixed asks a different category each round; Earnings in 2026 is offered until 17 Jan 2027 (`YEAR_EARNINGS_UNTIL`), then disappears until the constants move to the next season. Details in `GAME_IDEAS.md`, section 6.
+
+**Four new games, the same day:** Standings, Cash Out, Link Up and Duo Match. Their design and what their checks found are in `GAME_IDEAS.md`; each has `scripts/check-<id>.ts`. Trivia with a quiz page per player is designed there and not built.
+
+**Search.** Every game has an `seo` title and description with "Fortnite" and the words people search for ("Fortnite quiz", "guess the Fortnite pro", "FNCS"); eleven had none before and showed as, for example, "Pyramid: Sort ten players into order, best at the top". The pre-rendered pages carry schema.org data: the site and its games on the home page, each game as a free web game.
+
+**Link previews.** Each game has a 1200×630 card in `public/og/<slug>.png` (plus `home.png` and `quiz.png`), used as `og:image` with `summary_large_image`. They are drawn by `npx tsx scripts/og-images.ts`, which photographs an HTML card with headless Chrome (a managed Edge refused to run headless). Run it again after adding or renaming a game and commit the pictures.
+
 ## Server, analytics and support
 
 The site has its own small server (`server/index.ts`): plain Node HTTP with one dependency, `pg`. It stores to Postgres when `DATABASE_URL` is set, and otherwise to JSON-lines files in `server/.data/`. In production it also serves the built site, gzipped.
@@ -1072,6 +1104,8 @@ My recommendation: commit this week's work and get the site live before the Glob
 | 3 | Event results by day: placements by day, points and duos into `pools.json` (final placements are already there, cell 5 of `scripts/pipeline/derived.py`), updated each evening of an event | unlocks Tenite 13–19 and List 11 and 15 | medium |
 | 4 | The daily mode: one puzzle per game per day, seeded by date, switched on and off by date | the core of limited mode | large |
 | 5 | Limited-mode dealing: no player twice across the four secret games; five balanced pools per Higher or Lower category | what the plan promises per day | medium |
+
+Ideas waiting their turn (Trivia and player quiz pages, player pages, DreamHack in the data, bringing back the dailies) are in `GAME_IDEAS.md`.
 
 ### Decisions only you can make
 

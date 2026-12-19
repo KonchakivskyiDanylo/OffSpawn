@@ -5,6 +5,7 @@ import { GiveUpButton } from '@/components/GiveUpButton';
 import { WhatCounts } from '@/components/Glossary';
 import { LiquipediaGate, RosterNote } from '@/components/LiquipediaGate';
 import { LevelSetup, type LevelOption } from '@/components/PoolSetup';
+import { ChallengeNote, ShareRound } from '@/components/ShareRound';
 import { Banner, Hearts, Stat } from '@/components/ui';
 import type { Facts } from '@/data/liquipedia/facts';
 import { loadMajors, type Majors } from '@/data/liquipedia/majors';
@@ -15,14 +16,20 @@ import { usePools } from '@/data/liquipedia/usePools';
 import { useRoster } from '@/data/liquipedia/useRoster';
 import { getGame } from '@/games/registry';
 import { termsIn } from '@/games/shared/glossary';
+import { option, useChallenge, type Challenge } from '@/lib/challenge';
 import { plural } from '@/lib/format';
 import {
+  canPlace,
   check,
   createGame,
   generatePuzzle,
   giveUp,
+  hintCost,
+  hintsAllowed,
   inPlace,
   LEVELS,
+  MAX_HINTS,
+  placeOne,
   record as roundRecord,
   rightAt,
   ROWS,
@@ -36,6 +43,54 @@ import './pyramid.css';
 import { useSocials } from '@/data/useSocials';
 
 const meta = getGame('pyramid')!;
+
+/**
+ * What a pyramid is dealt from, kept so a challenge link can deal it again:
+ * the seed (the ten and their starting order both follow from it), the
+ * category it was told to avoid, and which of the files loaded after the
+ * first paint were there — a quick Start deals without them, and the same
+ * seed with them is a different pyramid.
+ */
+interface Deal {
+  seed: string;
+  avoid: string | null;
+  rankings: boolean;
+  majors: boolean;
+  socials: boolean;
+}
+
+/** The result in words, for the share text and the friend's note. */
+function resultOf(game: GameState): string {
+  const hints = game.hints ? `, ${plural(game.hints, 'hint')}` : '';
+  return game.status === 'won'
+    ? `${SIZE}/${SIZE} in ${plural(game.checks, 'check')}${hints}`
+    : `${inPlace(game)}/${SIZE} in place${hints}`;
+}
+
+/** The final order as the pyramid's own shape, 🟩 in place and 🟥 not: where, never who. */
+function shareRows(game: GameState): string[] {
+  const marks = game.order.map((_, position) => (rightAt(game.puzzle, game.order, position) ? '🟩' : '🟥'));
+  let at = 0;
+  return ROWS.map((width) => {
+    const row = marks.slice(at, at + width).join('');
+    at += width;
+    return row;
+  });
+}
+
+function challengeOf(deal: Deal, game: GameState): Challenge {
+  return {
+    s: deal.seed,
+    o: {
+      level: game.difficulty,
+      rankings: deal.rankings,
+      majors: deal.majors,
+      socials: deal.socials,
+      ...(deal.avoid ? { avoid: deal.avoid } : {}),
+    },
+    b: resultOf(game),
+  };
+}
 
 const DIFFICULTIES: LevelOption<Difficulty>[] = [
   { id: 'easy', label: '🟢 Easy', hint: 'Famous players. Check as often as you like.' },
@@ -68,38 +123,53 @@ function Game({ roster, facts }: { roster: Roster; facts: Facts }) {
    * paint and not waited for: they only add a category, and a missing file
    * costs that category rather than the game.
    */
-  const [rankings, setRankings] = useState<Rankings | null>(null);
+  // Undefined while loading and null when it failed, so a challenge can wait for either.
+  const [rankings, setRankings] = useState<Rankings | null | undefined>(undefined);
   /**
    * Every finish at every major: tournaments past their top ten, FNCS top 10s
    * and the Globals averages. Same terms — without it those are not drawn.
    */
-  const [majors, setMajors] = useState<Majors | null>(null);
+  const [majors, setMajors] = useState<Majors | null | undefined>(undefined);
   /** Follower counts, for the follower pyramids; none is the same as no such category. */
   const socials = useSocials();
   useEffect(() => {
     let cancelled = false;
     loadRankings().then(
       (loaded) => !cancelled && setRankings(loaded),
-      () => {},
+      () => !cancelled && setRankings(null),
     );
     loadMajors().then(
       (loaded) => !cancelled && setMajors(loaded),
-      () => {},
+      () => !cancelled && setMajors(null),
     );
     return () => {
       cancelled = true;
     };
   }, []);
 
+  /** How the pyramid on screen was dealt, for its challenge link. */
+  const [dealt, setDealt] = useState<Deal | null>(null);
+  const { challenge, clear } = useChallenge();
+  /** The pyramid on screen came from a friend's link. */
+  const [challenged, setChallenged] = useState(false);
+  /** A link is waiting on the files above before it can deal; the setup stays out of the way. */
+  const [opening, setOpening] = useState(() => challenge !== null);
+  const tried = useRef(false);
+
   useRoundRecorder('pyramid', game !== null && game.status !== 'playing', () => ({
     title: `Pyramid — ${game!.puzzle.title}`,
     data: facts.generated,
-    setup: { level: game!.difficulty },
+    setup: { level: game!.difficulty, ...(challenged ? { challenge: true } : {}) },
     ...roundRecord(game!),
   }));
 
   const start = useCallback(() => {
-    const puzzle = generatePuzzle(roster, facts, rankings, difficulty, undefined, game?.puzzle.id ?? null, majors, socials);
+    // A pyramid of the player's own: the friend's link no longer applies.
+    clear();
+    setChallenged(false);
+    const seed = String(Date.now());
+    const avoid = game?.puzzle.id ?? null;
+    const puzzle = generatePuzzle(roster, facts, rankings ?? null, difficulty, seed, avoid, majors ?? null, socials);
     if (!puzzle) {
       setError('Could not build a pyramid from this data.');
       return;
@@ -108,8 +178,47 @@ function Game({ roster, facts }: { roster: Roster; facts: Facts }) {
     setFeedback(null);
     setSelected(null);
     sendStart('pyramid', false);
-    setGame(createGame(puzzle, difficulty));
-  }, [roster, facts, rankings, majors, socials, difficulty, game]);
+    setDealt({ seed, avoid, rankings: Boolean(rankings), majors: Boolean(majors), socials: socials !== null });
+    setGame(createGame(puzzle, difficulty, seed));
+  }, [roster, facts, rankings, majors, socials, difficulty, game, clear]);
+
+  /*
+   * A friend's link deals their pyramid: the same seed, level and avoided
+   * category, with each late file in or out as it was for them. It waits for
+   * all three to load or fail first — dealt early, the same seed is a
+   * different pyramid.
+   */
+  useEffect(() => {
+    if (!challenge || tried.current) return;
+    if (rankings === undefined || majors === undefined || socials === null) return;
+    tried.current = true;
+    setOpening(false);
+    const o = challenge.o ?? {};
+    const level = option(challenge, 'level', ['easy', 'medium', 'hard'] as const, 'easy');
+    const deal: Deal = {
+      seed: challenge.s,
+      avoid: typeof o.avoid === 'string' ? o.avoid : null,
+      rankings: o.rankings !== false && rankings !== null,
+      majors: o.majors !== false && majors !== null,
+      socials: o.socials !== false,
+    };
+    const puzzle = generatePuzzle(
+      roster,
+      facts,
+      deal.rankings ? rankings : null,
+      level,
+      deal.seed,
+      deal.avoid,
+      deal.majors ? majors : null,
+      deal.socials ? socials : null,
+    );
+    if (!puzzle) return;
+    sendStart('pyramid', false);
+    setDifficulty(level);
+    setDealt(deal);
+    setChallenged(true);
+    setGame(createGame(puzzle, level, deal.seed));
+  }, [challenge, rankings, majors, socials, roster, facts]);
 
   const move = (a: number, b: number) => {
     if (!game) return;
@@ -126,6 +235,16 @@ function Game({ roster, facts }: { roster: Roster; facts: Facts }) {
     else move(selected, position);
   };
 
+  const onPlaceOne = () => {
+    if (!game) return;
+    const next = placeOne(game);
+    if (next === game) return;
+    setGame(next);
+    setSelected(null);
+    const placed = next.order.findIndex((item, position) => item.id !== game.order[position].id && next.locked.has(item.id));
+    setFeedback(placed >= 0 ? `${next.order[placed].name} is number ${placed + 1} — locked in.` : null);
+  };
+
   const onCheck = () => {
     if (!game) return;
     const next = check(game);
@@ -137,6 +256,14 @@ function Game({ roster, facts }: { roster: Roster; facts: Facts }) {
       setFeedback(`${right} of ${SIZE} in place — ${right ? 'the green ones are locked. ' : ''}Swap the red ones round.`);
     }
   };
+
+  if (!game && opening) {
+    return (
+      <GameShell game={meta} dataNote={<RosterNote />}>
+        <p className="center muted">Dealing your friend’s pyramid…</p>
+      </GameShell>
+    );
+  }
 
   if (!game) {
     return (
@@ -170,12 +297,21 @@ function Game({ roster, facts }: { roster: Roster; facts: Facts }) {
       game={meta}
       dataNote={<RosterNote />}
       toolbar={
-        <button type="button" className="icon-btn" onClick={() => setGame(null)}>
+        <button
+          type="button"
+          className="icon-btn"
+          onClick={() => {
+            clear();
+            setChallenged(false);
+            setGame(null);
+          }}
+        >
           ↺ New pyramid
         </button>
       }
     >
       <div className="stack pyr-play">
+        {challenged ? <ChallengeNote challenge={challenge} done={finished} /> : null}
         <div className="stats">
           <Stat label="Locked" value={`${game.locked.size}/${SIZE}`} />
           {Number.isFinite(lives) ? (
@@ -213,6 +349,13 @@ function Game({ roster, facts }: { roster: Roster; facts: Facts }) {
                 ? `All ten in place in ${plural(game.checks, 'check')}.`
                 : `${inPlace(game)} of ${SIZE} were in the right place. The pyramid above is the right order.`}
             </Banner>
+            {dealt ? (
+              <ShareRound
+                game={meta}
+                lines={[`${puzzle.title} — ${resultOf(game)}`, ...shareRows(game)]}
+                challenge={challengeOf(dealt, game)}
+              />
+            ) : null}
             <button type="button" className="btn btn--primary btn--lg btn--block" onClick={start}>
               New pyramid
             </button>
@@ -229,6 +372,17 @@ function Game({ roster, facts }: { roster: Roster; facts: Facts }) {
               {game.lives === 1 ? 'Lock in my order' : 'Check'}
             </button>
             <div className="row" style={{ justifyContent: 'center' }}>
+              {hintsAllowed(game.difficulty) && game.hints < MAX_HINTS ? (
+                <button
+                  type="button"
+                  className="icon-btn pyr-hint"
+                  disabled={!canPlace(game)}
+                  title={canPlace(game) ? 'Moves one player to the right place and locks it' : 'Not on your last life'}
+                  onClick={onPlaceOne}
+                >
+                  💡 Place one for me{hintCost(game.difficulty) ? ' (−1 life)' : ''} · {MAX_HINTS - game.hints} left
+                </button>
+              ) : null}
               <GiveUpButton onGiveUp={() => setGame(giveUp(game))} />
             </div>
           </div>

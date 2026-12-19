@@ -455,6 +455,71 @@ export interface GameState {
   lives: number;
   status: 'playing' | 'won' | 'lost';
   gaveUp: boolean;
+  /** Items "Place one for me" put in place. */
+  hints: number;
+}
+
+/**
+ * "Place one for me": up to two a round, each moving one wrong item to its
+ * place and locking it.
+ *
+ * The user, 19 Dec 2026: "some games are actually difficult". Ten values
+ * nobody remembers to the dollar give nothing to reason from; one fixed point
+ * does. Free on Easy, where checking is free too; a life on Medium and Hard,
+ * and never the last one, which it would spend for nothing — so Hard, with a
+ * single life, has none.
+ */
+export const MAX_HINTS = 2;
+
+/** Lives a hint costs at a level: one wherever lives are counted. */
+export function hintCost(difficulty: Difficulty): number {
+  return Number.isFinite(LEVELS[difficulty].lives) ? 1 : 0;
+}
+
+/** Whether a level allows a hint at all: Hard's one life is never spare. */
+export function hintsAllowed(difficulty: Difficulty): boolean {
+  return LEVELS[difficulty].lives > hintCost(difficulty);
+}
+
+/** Whether a hint can be taken now: some left, a life to spare, and something out of place. */
+export function canPlace(state: GameState): boolean {
+  return (
+    state.status === 'playing' &&
+    state.hints < MAX_HINTS &&
+    state.lives > hintCost(state.difficulty) &&
+    state.order.some((_, position) => !rightAt(state.puzzle, state.order, position))
+  );
+}
+
+/**
+ * Puts one item where it belongs and locks it: the highest place in the
+ * pyramid that is wrong, filled by an item of its value that is itself out of
+ * place — one always exists, since that value's items outnumber its other
+ * right places — so the hint never undoes a placement the player got right.
+ * The item it displaces takes the vacated spot.
+ */
+export function placeOne(state: GameState): GameState {
+  if (!canPlace(state)) return state;
+  const { puzzle, order } = state;
+  const at = order.findIndex((_, position) => !rightAt(puzzle, order, position));
+  const from = order.findIndex(
+    (item, position) => position !== at && item.value === puzzle.items[at].value && !rightAt(puzzle, order, position),
+  );
+  if (at < 0 || from < 0) return state;
+  const next = [...order];
+  [next[at], next[from]] = [order[from], order[at]];
+  const locked = new Set(state.locked).add(order[from].id);
+  const wrong = new Set(state.wrong);
+  wrong.delete(order[from].id);
+  wrong.delete(order[at].id);
+  return {
+    ...state,
+    order: next,
+    locked,
+    wrong,
+    hints: state.hints + 1,
+    lives: state.lives - hintCost(state.difficulty),
+  };
 }
 
 /**
@@ -486,6 +551,7 @@ export function createGame(puzzle: Puzzle, difficulty: Difficulty, seed: string 
     lives: LEVELS[difficulty].lives,
     status: 'playing',
     gaveUp: false,
+    hints: 0,
   };
 }
 
@@ -544,6 +610,7 @@ export function record(state: GameState): { outcome: Outcome; r: GamePayloads['p
         placed: rightAt(state.puzzle, state.order, position),
       })),
       checks: state.checks,
+      hints: state.hints,
     },
   };
 }

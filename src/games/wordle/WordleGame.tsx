@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { EXPORT_DATE } from '@/data/liquipedia/roster';
 import { poolSetup, sendStart, useRoundRecorder } from '@/analytics/client';
 import { GameShell } from '@/components/GameShell';
@@ -6,6 +6,7 @@ import { GiveUpButton } from '@/components/GiveUpButton';
 import { LiquipediaGate, RosterNote } from '@/components/LiquipediaGate';
 import { PoolSetup } from '@/components/PoolSetup';
 import { SecretCard } from '@/components/SecretCard';
+import { ChallengeNote, ShareRound } from '@/components/ShareRound';
 import { DailyEnd, DailyPending } from '@/components/DailyEnd';
 import { Banner, OptionCard, OptionGrid } from '@/components/ui';
 import { useDailyRound, usePlayMode } from '@/daily/useDailyRound';
@@ -14,9 +15,11 @@ import { rotationKey } from '@/games/shared/rotation';
 import { useEventMode } from '@/games/shared/mode';
 import { chosenLevel, dealSecret, poolScope, resolvePool, usePoolChoice } from '@/games/shared/pool';
 import type { Pools } from '@/data/liquipedia/pools';
-import { type Roster } from '@/data/liquipedia/roster';
+import { type Roster, type RosterPlayer } from '@/data/liquipedia/roster';
 import { usePools } from '@/data/liquipedia/usePools';
 import { useRoster } from '@/data/liquipedia/useRoster';
+import { DIFFICULTIES, type Difficulty } from '@/games/shared/difficulty';
+import { useChallenge, type Challenge } from '@/lib/challenge';
 import { plural } from '@/lib/format';
 import { readLocal, useLocalState, writeLocal } from '@/lib/storage';
 import { getGame } from '@/games/registry';
@@ -129,6 +132,26 @@ export default function WordleGame() {
   );
 }
 
+/**
+ * The round a friend's challenge link names: the secret by page name, and the
+ * two settings that change its rules — the level (the digit help) and
+ * "player names only". Null for a link this game cannot deal: a player no
+ * longer on the roster, or one whose name no longer makes a fair puzzle.
+ */
+function readChallenge(
+  challenge: Challenge | null,
+  roster: Roster,
+): { secret: RosterPlayer; level: Difficulty | null; namesOnly: boolean } | null {
+  const secret = challenge ? roster.players.find((player) => player.id === challenge.s) : undefined;
+  if (!challenge || !secret || eligible([secret]).length === 0) return null;
+  const level = challenge.o?.level;
+  return {
+    secret,
+    level: DIFFICULTIES.find((known) => known === level) ?? null,
+    namesOnly: challenge.o?.names === true,
+  };
+}
+
 function Game({ roster, pools }: { roster: Roster; pools: Pools | null }) {
   const [choice, setChoice] = usePoolChoice();
   const [event] = useEventMode();
@@ -141,7 +164,24 @@ function Game({ roster, pools }: { roster: Roster; pools: Pools | null }) {
     finished: (state) => state.status !== 'playing',
     result: dailyResult,
   });
-  const [practice, setPractice] = useState<GameState | null>(null);
+  // A challenge link opens straight onto the friend's round, looked up by id
+  // rather than dealt, so it neither needs nor touches the rotation. The daily,
+  // when it is on, is the shared round and takes no links.
+  const { challenge, clear } = useChallenge();
+  const challenged = useMemo(() => (dailyOn ? null : readChallenge(challenge, roster)), [dailyOn, challenge, roster]);
+  const [practice, setPractice] = useState<GameState | null>(() =>
+    challenged ? gameFor(challenged.secret, challenged.level, challenged.namesOnly) : null,
+  );
+  // A friend's round dealt from the initial state is a round started like any
+  // other. Counted once: StrictMode runs a mount effect twice on the dev server.
+  const counted = useRef(false);
+  useEffect(() => {
+    if (counted.current) return;
+    counted.current = true;
+    if (challenged && practice) sendStart('wordle', false);
+    // Once, on arriving with the link.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const game = dailyOn ? daily.state : practice;
   const saveDaily = daily.setState;
   const setGame = useCallback(
@@ -152,7 +192,11 @@ function Game({ roster, pools }: { roster: Roster; pools: Pools | null }) {
   useRoundRecorder('wordle', dailyOn ? daily.endedHere : game !== null && game.status !== 'playing', () => ({
     title: `Fortnitedle — ${game!.secret.name}`,
     data: EXPORT_DATE,
-    setup: dailyOn ? { daily: daily.day } : poolSetup(event, choice, game!.namesOnly ? 'names-only' : undefined),
+    setup: dailyOn
+      ? { daily: daily.day }
+      : challenged
+        ? { event, mode: game!.namesOnly ? 'names-only' : undefined, challenge: true }
+        : poolSetup(event, choice, game!.namesOnly ? 'names-only' : undefined),
     ...roundRecord(game!),
   }));
   const shell = {
@@ -194,11 +238,13 @@ function Game({ roster, pools }: { roster: Roster; pools: Pools | null }) {
     const drawn = dealSecret(players, readLocal<string[]>(key, []), pools, event, choice);
     if (drawn) writeLocal(key, drawn.seen);
     if (drawn) sendStart('wordle', false);
+    // A round of their own: the friend's link stops applying.
+    clear();
     setPractice(drawn ? gameFor(drawn.pick, chosenLevel(event, choice), namesOnly) : null);
     setWrapped(drawn?.wrapped ?? false);
     setDraft('');
     setMessage(null);
-  }, [players, pools, event, choice, namesOnly]);
+  }, [players, pools, event, choice, namesOnly, clear]);
 
   const commit = useCallback(() => {
     if (!game || game.status !== 'playing') return;
@@ -332,13 +378,21 @@ function Game({ roster, pools }: { roster: Roster; pools: Pools | null }) {
       {...shell}
       toolbar={
         dailyOn ? null : (
-          <button type="button" className="icon-btn" onClick={() => setPractice(null)}>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={() => {
+              clear();
+              setPractice(null);
+            }}
+          >
             ⚙ Setup
           </button>
         )
       }
     >
       <div className="stack">
+        {finished ? null : <ChallengeNote challenge={challenged ? challenge : null} />}
         <div
           className="wordle-grid"
           style={{ '--cols': game.answer.length } as CSSProperties}
@@ -400,9 +454,33 @@ function Game({ roster, pools }: { roster: Roster; pools: Pools | null }) {
             {dailyOn ? (
               <DailyEnd game="wordle" number={daily.number} day={daily.day} result={dailyResult(game)} grid={shareGrid(game)} />
             ) : (
-              <button type="button" className="btn btn--primary btn--lg btn--block" onClick={newGame}>
-                New game
-              </button>
+              <>
+                <ChallengeNote challenge={challenged ? challenge : null} done />
+                {/*
+                  The link carries the secret and the settings that change the
+                  rules, so the friend gets the same name under the same rules.
+                  The text is the score and the tile colours, never the name.
+                */}
+                <ShareRound
+                  game={meta}
+                  lines={[
+                    `${
+                      game.status === 'won'
+                        ? `Got the player in ${dailyResult(game).score}`
+                        : `Missed the player — ${dailyResult(game).score}`
+                    }${game.namesOnly ? ' · player names only' : ''}`,
+                    ...shareGrid(game),
+                  ]}
+                  challenge={{
+                    s: game.secret.id,
+                    o: { ...(game.level ? { level: game.level } : {}), names: game.namesOnly },
+                    b: dailyResult(game).score,
+                  }}
+                />
+                <button type="button" className="btn btn--primary btn--lg btn--block" onClick={newGame}>
+                  New game
+                </button>
+              </>
             )}
           </div>
         ) : (

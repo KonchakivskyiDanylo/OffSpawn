@@ -92,6 +92,25 @@ export interface GameState {
   /** Every player submitted, right or wrong. */
   guesses: number;
   status: 'playing' | 'won' | 'lost';
+  /** Hints taken: the cell asked about ("row,col") and the player the hint describes. */
+  hints: { cell: string; player: RosterPlayer }[];
+}
+
+/**
+ * Hints a board allows: the first letter and length of one player who would
+ * fit a chosen empty cell.
+ *
+ * The user, 19 Dec 2026: "some games are actually difficult". A cell nobody
+ * can name stalls the whole board, and a letter and a length are usually
+ * enough to jog the memory without handing over the answer. Free on Easy,
+ * a life on Medium and Hard, and never with the last life, which it would end
+ * the board on — so Hard, with one life, has none.
+ */
+export const MAX_HINTS = 2;
+
+/** Lives a hint costs at a level. */
+export function hintCost(difficulty: Difficulty): number {
+  return difficulty === 'easy' ? 0 : 1;
 }
 
 export const cellKey = (row: number, col: number) => `${row},${col}`;
@@ -440,11 +459,48 @@ function canComplete(candidates: RosterPlayer[][][], filled: Map<string, RosterP
 }
 
 export function createGame(board: Board, difficulty: Difficulty): GameState {
-  return { board, difficulty, filled: new Map(), mistakes: 0, guesses: 0, status: 'playing' };
+  return { board, difficulty, filled: new Map(), mistakes: 0, guesses: 0, status: 'playing', hints: [] };
 }
 
+/** Lives left: a wrong guess spends one, and so does a hint above Easy. */
 export function livesLeft(state: GameState): number {
-  return Math.max(0, LEVELS[state.difficulty].lives - state.mistakes);
+  const spent = state.mistakes + hintCost(state.difficulty) * state.hints.length;
+  return Math.max(0, LEVELS[state.difficulty].lives - spent);
+}
+
+/** Whether a hint can be taken now: some left, and not one that would spend the last life. */
+export function canHint(state: GameState): boolean {
+  return (
+    state.status === 'playing' &&
+    state.hints.length < MAX_HINTS &&
+    livesLeft(state) > hintCost(state.difficulty)
+  );
+}
+
+/** The hint standing on an empty cell, while its player is not on the board yet. */
+export function hintAt(state: GameState, cell: Cell): RosterPlayer | null {
+  const key = cellKey(cell.row, cell.col);
+  if (state.filled.has(key)) return null;
+  const used = new Set([...state.filled.values()].map((player) => player.id));
+  const hint = [...state.hints].reverse().find((entry) => entry.cell === key);
+  return hint && !used.has(hint.player.id) ? hint.player : null;
+}
+
+/**
+ * Takes a hint on an empty cell: the player it describes is one `submit`
+ * would put there right now — fits the cell, is not on the board, and leaves
+ * every other cell fillable — the biggest earner of those, so the name is one
+ * worth knowing. Unchanged when no hint can be taken or the cell already has one.
+ */
+export function takeHint(state: GameState, cell: Cell): GameState {
+  if (!canHint(state) || hintAt(state, cell)) return state;
+  const key = cellKey(cell.row, cell.col);
+  if (state.filled.has(key)) return state;
+  const used = new Set([...state.filled.values()].map((player) => player.id));
+  const player = state.board.candidates[cell.row][cell.col].find(
+    (candidate) => !used.has(candidate.id) && keepsBoardWinnable(state, cell, candidate),
+  );
+  return player ? { ...state, hints: [...state.hints, { cell: key, player }] } : state;
 }
 
 export interface Cell {
@@ -560,7 +616,8 @@ function charge(state: GameState, correct: boolean): GameState {
   const guesses = state.guesses + 1;
   const mistakes = state.mistakes + (correct ? 0 : 1);
   const out = { ...state, guesses, mistakes };
-  return mistakes >= LEVELS[state.difficulty].lives ? { ...out, status: 'lost' } : out;
+  // Lives a hint spent count too.
+  return livesLeft(out) <= 0 ? { ...out, status: 'lost' } : out;
 }
 
 /** Ends the round unsolved, so the remaining cells can be revealed. */
@@ -598,6 +655,7 @@ export function record(state: GameState): { outcome: Outcome; r: GamePayloads['t
         return { row, col, player: ref(player) };
       }),
       mistakes: state.mistakes,
+      hints: state.hints.length,
     },
   };
 }

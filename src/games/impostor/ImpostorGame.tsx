@@ -1,9 +1,10 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { poolSetup, sendStart, useRoundRecorder } from '@/analytics/client';
 import { GameShell } from '@/components/GameShell';
 import { GiveUpButton } from '@/components/GiveUpButton';
 import { LiquipediaGate, RosterNote } from '@/components/LiquipediaGate';
 import { PoolSetup } from '@/components/PoolSetup';
+import { ChallengeNote, ShareRound } from '@/components/ShareRound';
 import { Banner, OptionCard, OptionGrid } from '@/components/ui';
 import { useFacts } from '@/data/liquipedia/useFacts';
 import { useOrgs } from '@/data/liquipedia/useOrgs';
@@ -14,9 +15,11 @@ import type { Orgs } from '@/data/liquipedia/orgs';
 import type { Pools } from '@/data/liquipedia/pools';
 import type { Roster, RosterPlayer } from '@/data/liquipedia/roster';
 import { activePool, useEventMode } from '@/games/shared/mode';
-import { everyone, resolvePool, usePoolChoice } from '@/games/shared/pool';
+import { effective, everyone, LEVELS, resolvePool, usePoolChoice, type PoolChoice } from '@/games/shared/pool';
 import { getGame } from '@/games/registry';
+import { option, useChallenge, type Challenge } from '@/lib/challenge';
 import {
+  BOARD_SIZE,
   check,
   createGame,
   createRound,
@@ -33,6 +36,61 @@ import './impostor.css';
 import { useSocials } from '@/data/useSocials';
 
 const meta = getGame('impostor')!;
+
+/**
+ * What a board is dealt from, kept so a challenge link can deal it again: the
+ * seed, the pool it was drawn from and whether follower rules were in the draw
+ * (the counts land after the first paint, so a quick Start can miss them).
+ */
+interface Deal {
+  seed: string;
+  choice: PoolChoice;
+  socials: boolean;
+}
+
+/** A deal as a challenge link carries it: the seed in `s`, the pool and mode in `o`. */
+function challengeOf(deal: Deal, mode: Mode, result: string): Challenge {
+  const { region, difficulty } = effective(deal.choice);
+  return {
+    s: deal.seed,
+    o: { mode, pick: deal.choice.mode, level: difficulty, socials: deal.socials, ...(region ? { region } : {}) },
+    b: result,
+  };
+}
+
+/** The deal and mode a friend's link names. Any seed deals a board, so every well-formed link is one. */
+function readChallenge(challenge: Challenge): { deal: Deal; mode: Mode } {
+  const region = challenge.o?.region;
+  return {
+    deal: {
+      seed: challenge.s,
+      choice: {
+        mode: option(challenge, 'pick', ['random', 'custom'] as const, 'random'),
+        region: typeof region === 'string' ? region : null,
+        difficulty: option(challenge, 'level', LEVELS, 'any'),
+        status: 'all',
+      },
+      socials: challenge.o?.socials !== false,
+    },
+    mode: option(challenge, 'mode', ['all-at-once', 'one-by-one'] as const, 'all-at-once'),
+  };
+}
+
+/**
+ * The result in words, for the share text and the friend's note.
+ *
+ * Never how many fitted: the board hides that on purpose (see the rule card),
+ * and the friend gets the same board. Cards called right out of ten says how
+ * well it went without it; one by one stops at the first griefer.
+ */
+function resultOf(game: GameState): string {
+  if (game.gaveUp) return 'stuck (gave up)';
+  if (game.mode === 'one-by-one' && game.status === 'lost') return `${game.selected.size} right, then a griefer`;
+  const right = game.round.board.filter(
+    (player) => game.round.memberIds.has(player.id) === game.selected.has(player.id),
+  ).length;
+  return `${right}/${BOARD_SIZE} cards right`;
+}
 
 const MODES: { id: Mode; label: string; hint: string }[] = [
   {
@@ -81,11 +139,22 @@ function Game({
   const socials = useSocials();
   const [mode, setMode] = useState<Mode>('all-at-once');
   const [game, setGame] = useState<GameState | null>(null);
+  /** How the board on screen was dealt, for its challenge link. */
+  const [dealt, setDealt] = useState<Deal | null>(null);
+  const { challenge, clear } = useChallenge();
+  /** The board on screen came from a friend's link. */
+  const [challenged, setChallenged] = useState(false);
+  /** A link is waiting on the follower counts before it can deal; the setup stays out of the way. */
+  const [opening, setOpening] = useState(() => challenge !== null);
+  const tried = useRef(false);
 
   useRoundRecorder('impostor', game !== null && game.status !== 'playing', () => ({
     title: `Griefer — ${game!.round.criterion.label}`,
     data: facts.generated,
-    setup: poolSetup(event, choice, game!.mode),
+    setup: {
+      ...poolSetup(event, challenged && dealt ? dealt.choice : choice, game!.mode),
+      ...(challenged ? { challenge: true } : {}),
+    },
     ...roundRecord(game!),
   }));
   const [error, setError] = useState<string | null>(null);
@@ -103,7 +172,11 @@ function Game({
   );
 
   const start = useCallback(() => {
-    const round = createRound({ players, facts, orgs, socials });
+    // A board of the player's own: the friend's link no longer applies.
+    clear();
+    setChallenged(false);
+    const seed = String(Date.now());
+    const round = createRound({ players, facts, orgs, socials }, seed);
     if (!round) {
       setError('Not enough players in this pool to build a fair board. Try a wider one.');
       return;
@@ -111,8 +184,44 @@ function Game({
     setError(null);
     setPending(null);
     sendStart('impostor', false);
+    setDealt({ seed, choice, socials: socials !== null });
     setGame(createGame(round, mode));
-  }, [players, facts, orgs, socials, mode]);
+  }, [players, facts, orgs, socials, mode, choice, clear]);
+
+  /*
+   * A friend's link deals their board: the same seed over the same pool, with
+   * or without the follower rules as they had it. It waits for the counts to
+   * land (or fail), since a board dealt without them can differ.
+   */
+  useEffect(() => {
+    if (!challenge || tried.current || socials === null) return;
+    tried.current = true;
+    setOpening(false);
+    const link = readChallenge(challenge);
+    const round = createRound(
+      {
+        players: resolvePool(roster, pools, event, link.deal.choice, eligible, 40),
+        facts,
+        orgs,
+        socials: link.deal.socials ? socials : null,
+      },
+      link.deal.seed,
+    );
+    if (!round) return;
+    sendStart('impostor', false);
+    setMode(link.mode);
+    setDealt(link.deal);
+    setChallenged(true);
+    setGame(createGame(round, link.mode));
+  }, [challenge, socials, roster, pools, event, eligible, facts, orgs]);
+
+  if (!game && opening) {
+    return (
+      <GameShell game={meta} dataNote={<RosterNote />}>
+        <p className="center muted">Dealing your friend’s board…</p>
+      </GameShell>
+    );
+  }
 
   if (!game) {
     return (
@@ -173,12 +282,21 @@ function Game({
       game={meta}
       dataNote={<RosterNote />}
       toolbar={
-        <button type="button" className="icon-btn" onClick={() => setGame(null)}>
+        <button
+          type="button"
+          className="icon-btn"
+          onClick={() => {
+            clear();
+            setChallenged(false);
+            setGame(null);
+          }}
+        >
           ↺ New round
         </button>
       }
     >
       <div className="stack">
+        {challenged ? <ChallengeNote challenge={challenge} done={finished} /> : null}
         <section className="card">
           <div className="card__title">The rule</div>
           <h2>
@@ -250,6 +368,13 @@ function Game({
                   ? 'Exactly the right selection.'
                   : 'That selection was not the right set.'}
             </Banner>
+            {dealt ? (
+              <ShareRound
+                game={meta}
+                lines={[`Every player who ${round.criterion.label} — ${resultOf(game)}`]}
+                challenge={challengeOf(dealt, game.mode, resultOf(game))}
+              />
+            ) : null}
             <button type="button" className="btn btn--primary btn--lg btn--block" onClick={start}>
               Next round
             </button>

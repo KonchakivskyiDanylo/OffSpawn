@@ -906,3 +906,44 @@ button.an-tab[aria-pressed='true'] {
   border-color: color-mix(in srgb, var(--danger) 55%, var(--border));
   background: var(--danger-soft);
 }
+
+/* Tenite's popular boards (TenitePopular.tsx): a short ordered list with small tools. */
+.an-popular {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+ol.an-popular {
+  counter-reset: popular;
+}
+.an-popular__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+ol.an-popular .an-popular__row::before {
+  counter-increment: popular;
+  content: counter(popular);
+  min-width: 1.5em;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.an-popular__name {
+  flex: 1;
+  min-width: 0;
+}
+.an-popular__tools {
+  display: flex;
+  gap: 4px;
+}
+.an-popular .btn {
+  padding: 4px 10px;
+  min-height: 0;
+  font-size: 0.85rem;
+}

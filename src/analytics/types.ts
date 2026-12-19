@@ -43,6 +43,11 @@ export const GAME_IDS = [
   'irl',
   'transfer-window',
   'which-lobby',
+  // The four below from 19 Dec 2026.
+  'standings',
+  'cash-out',
+  'link-up',
+  'duo-match',
 ] as const;
 
 export type GameId = (typeof GAME_IDS)[number];
@@ -78,6 +83,8 @@ export interface Setup {
   mode?: string;
   /** Higher or Lower's category. */
   category?: string;
+  /** Opened from a friend's challenge link (`lib/challenge.ts`). From 19 Dec 2026. */
+  challenge?: boolean;
 }
 
 export type Outcome = 'won' | 'lost' | 'gave-up' | 'cleared';
@@ -109,12 +116,15 @@ export interface GamePayloads {
   'guess-the-player': { secret: Ref; guesses: Ref[] };
   /** `hints`: the clues, by index, whose teammates a hint showed. Absent from rounds recorded before 31 Oct 2026. */
   'career-path': { secret: Ref; clues: Ref[]; steps: Step[]; hints?: number[] };
-  'who-are-ya': { secret: Ref; clues: Ref[]; steps: Step[] };
+  /** `hints`: 1 when the country hint was taken (from 19 Dec 2026; absent before). It also shows as a skip in `steps`. */
+  'who-are-ya': { secret: Ref; clues: Ref[]; steps: Step[]; hints?: number };
   tenaball: {
     board: Ref;
     /** Every answer on the board, found or not — per-answer hit rates need both. */
     answers: { name: string; found: boolean }[];
     wrong: string[];
+    /** Slots whose flag (or first letter) was shown. From 19 Dec 2026. */
+    hints?: number;
   };
   /** `missed` is names only, to keep a 300-answer list inside the size limit. */
   list: { list: Ref; total: number; found: Ref[]; missed: string[] };
@@ -128,18 +138,29 @@ export interface GamePayloads {
     cols: Ref[];
     placed: { row: number; col: number; player: Ref }[];
     mistakes: number;
+    /** Hints taken (from 19 Dec 2026; absent before). */
+    hints?: number;
   };
   connections: {
     groups: { rule: Ref; players: Ref[] }[];
     /** Every submitted four, in order. */
     attempts: { players: string[]; correct: boolean }[];
+    /** Connections revealed by the hint (from 19 Dec 2026; absent before). */
+    hints?: number;
   };
   'higher-lower': {
     score: number;
-    pairs: { shown: Ref; hidden: Ref; answer: string; correct: boolean }[];
+    /** `category`: the pair's own category (from 19 Dec 2026; absent before). Mixed changes it every round. */
+    pairs: { shown: Ref; hidden: Ref; answer: string; correct: boolean; category?: string }[];
   };
   /** The final arrangement: each item and whether it ended in its place. */
-  pyramid: { puzzle: Ref; items: { id: string; name: string; placed: boolean }[]; checks: number };
+  pyramid: {
+    puzzle: Ref;
+    items: { id: string; name: string; placed: boolean }[];
+    checks: number;
+    /** Players placed by "Place one for me" (from 19 Dec 2026; absent before). */
+    hints?: number;
+  };
   /** The sixteen squares, who went where, who was put on a square they did not fit, and how far through the deck. */
   bingo: {
     squares: Ref[];
@@ -151,7 +172,8 @@ export interface GamePayloads {
     lines: number;
   };
   /** The clues are the years of the curve, as they were shown: "2019 — $3.1M". */
-  curveball: ClueRoundPayload;
+  /** `hints`: 1 when the country hint was taken (from 19 Dec 2026; absent before). It is also recorded as a skip in `steps`. */
+  curveball: ClueRoundPayload & { hints?: number };
   /** The secret is an organisation; the clues its players and facts. */
   'org-chart': ClueRoundPayload;
   /** Every guess in order and how many hints were taken. */
@@ -162,6 +184,31 @@ export interface GamePayloads {
   'transfer-window': ClueRoundPayload;
   /** The secret is a tournament; the clues are its finishers. */
   'which-lobby': ClueRoundPayload;
+  /**
+   * The four below from 19 Dec 2026.
+   *
+   * Standings: a tournament's top ten put back in order — each item a team and
+   * whether it ended in its place — or in Head to Head (`puzzle.id` starting
+   * "h2h:") ten pairs, each item one pair and `placed` whether it was called right.
+   */
+  standings: {
+    puzzle: Ref;
+    items: { id: string; name: string; placed: boolean }[];
+    checks: number;
+    hints: number;
+    score: number;
+  };
+  /** Each thing priced, the real number, the guess and the points it scored. */
+  'cash-out': {
+    category: Ref;
+    answers: { item: Ref; actual: number; guess: number; points: number }[];
+    score: number;
+    hints: number;
+  };
+  /** The two ends, the shortest chain there is (links), the chain played and the names that were not a teammate. */
+  'link-up': { from: Ref; to: Ref; par: number; chain: Ref[]; wrong: Ref[]; hints: number };
+  /** The event, every pair on the board and whether it was found. */
+  'duo-match': { event: Ref; duos: { players: Ref[]; found: boolean }[]; mistakes: number; hints: number };
 }
 
 export interface RoundRecord<G extends GameId = GameId> {

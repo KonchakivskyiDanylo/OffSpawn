@@ -190,3 +190,9 @@ button.pyr-tile:focus-visible {
     transform: none;
   }
 }
+
+/* "Place one for me" beside Give up, greyed out when it would spend the last life. */
+.pyr-hint:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}

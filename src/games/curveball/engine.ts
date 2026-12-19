@@ -1,7 +1,7 @@
 import type { ClueRoundPayload, Outcome } from '@/analytics/types';
 import type { RosterPlayer } from '@/data/liquipedia/roster';
 import { moneyShort } from '@/lib/format';
-import { recordRound, startRound, type ClueRound } from '@/games/shared/clue-round';
+import { cluesLeft, recordRound, skip, startRound, type ClueRound } from '@/games/shared/clue-round';
 
 /**
  * Pure logic for Curveball: a player's prize money drawn as a curve, one year
@@ -53,10 +53,33 @@ export function eligible(players: readonly RosterPlayer[]): RosterPlayer[] {
   return players.filter((player) => moneyYears(player).length >= MIN_YEARS);
 }
 
-export type GameState = ClueRound<RosterPlayer, Point>;
+export type GameState = ClueRound<RosterPlayer, Point> & {
+  /** Whether the country hint has been taken this round (`takeCountryHint`). */
+  countryHint: boolean;
+};
 
 export function createGame(secret: RosterPlayer): GameState {
-  return startRound(secret, curveOf(secret), MIN_GUESSES);
+  return { ...startRound(secret, curveOf(secret), MIN_GUESSES), countryHint: false };
+}
+
+/** Whether the country hint can be taken now: once a round, while a year is left to draw. */
+export function canHintCountry(state: GameState): boolean {
+  return state.status === 'playing' && !state.countryHint && state.secret.countryName !== null && cluesLeft(state) > 0;
+}
+
+/**
+ * The country hint: the secret's flag and country, once a round.
+ *
+ * Curveball is the site's hardest game — 13% of rounds won by 19 Dec 2026 —
+ * because hundreds of careers draw much the same curve (the user, that day:
+ * "some games are actually difficult"). A nationality splits them without
+ * naming anyone. It is paid for as a skip, so it costs one guess and the next
+ * year is drawn as well; with every year showing there is nothing left to pay
+ * with, so it is no longer offered.
+ */
+export function takeCountryHint(state: GameState): GameState {
+  if (!canHintCountry(state)) return state;
+  return { ...skip(state), countryHint: true };
 }
 
 /**
@@ -105,6 +128,7 @@ export function pointLabel(point: Point): string {
   return point.earnings > 0 ? moneyShort(point.earnings) : '$0';
 }
 
-export function record(state: GameState): { outcome: Outcome; r: ClueRoundPayload } {
-  return recordRound(state, (point) => ({ id: String(point.year), name: `${point.year} — ${pointLabel(point)}` }));
+export function record(state: GameState): { outcome: Outcome; r: ClueRoundPayload & { hints: number } } {
+  const { outcome, r } = recordRound(state, (point) => ({ id: String(point.year), name: `${point.year} — ${pointLabel(point)}` }));
+  return { outcome, r: { ...r, hints: state.countryHint ? 1 : 0 } };
 }

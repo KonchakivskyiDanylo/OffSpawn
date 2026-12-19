@@ -20,6 +20,11 @@ export interface PageMeta {
   description: string;
   /** The canonical path, or null for a page that should not claim one. */
   path: string | null;
+  /**
+   * The 1200×630 card a shared link shows (`scripts/og-images.ts` draws them
+   * into `public/og/`). Without one, the logo as a small square.
+   */
+  image?: string;
 }
 
 export const HOME_META: PageMeta = {
@@ -27,6 +32,7 @@ export const HOME_META: PageMeta = {
   description:
     'Puzzle games about competitive Fortnite — guess pro players from their career results, teammates, earnings and FNCS titles. Play as many rounds as you like. Player data from Liquipedia.',
   path: '/',
+  image: '/og/home.png',
 };
 
 export const PRIVACY_META: PageMeta = {
@@ -55,6 +61,7 @@ export function gameMeta(game: GameMeta): PageMeta {
     title: `${game.seo?.title ?? `${game.title}: ${game.tagline.replace(/\.$/, '')}`} | ${SITE_NAME}`,
     description: game.seo?.description ?? game.tagline,
     path: `/game/${game.slug}`,
+    image: `/og/${game.slug}.png`,
   };
 }
 
@@ -66,18 +73,24 @@ export function metaTags(meta: PageMeta): { attr: 'name' | 'property'; key: stri
     { attr: 'property', key: 'og:type', content: 'website' },
     { attr: 'property', key: 'og:title', content: meta.title },
     { attr: 'property', key: 'og:description', content: meta.description },
-    { attr: 'property', key: 'og:image', content: `${SITE_URL}/logo.jpg` },
+    { attr: 'property', key: 'og:image', content: SITE_URL + (meta.image ?? '/logo.jpg') },
+    ...(meta.image
+      ? [
+          { attr: 'property' as const, key: 'og:image:width', content: '1200' },
+          { attr: 'property' as const, key: 'og:image:height', content: '630' },
+        ]
+      : []),
     ...(meta.path === null ? [] : [{ attr: 'property' as const, key: 'og:url', content: SITE_URL + meta.path }]),
-    { attr: 'name', key: 'twitter:card', content: 'summary' },
+    { attr: 'name', key: 'twitter:card', content: meta.image ? 'summary_large_image' : 'summary' },
   ];
 }
 
 /** Sets the page's title, description, canonical link and share tags while it is open. */
 export function usePageMeta(meta: PageMeta): void {
-  const { title, description, path } = meta;
+  const { title, description, path, image } = meta;
   useEffect(() => {
     document.title = title;
-    const tags = metaTags({ title, description, path });
+    const tags = metaTags({ title, description, path, image });
     for (const { attr, key, content } of tags) {
       let tag = document.head.querySelector<HTMLMetaElement>(`meta[${attr}="${key}"]`);
       if (!tag) {
@@ -88,6 +101,9 @@ export function usePageMeta(meta: PageMeta): void {
       tag.content = content;
     }
     if (path === null) document.head.querySelector('meta[property="og:url"]')?.remove();
+    if (!image) {
+      for (const key of ['og:image:width', 'og:image:height']) document.head.querySelector(`meta[property="${key}"]`)?.remove();
+    }
 
     let canonical = document.head.querySelector<HTMLLinkElement>('link[rel="canonical"]');
     if (path === null) {
@@ -100,5 +116,5 @@ export function usePageMeta(meta: PageMeta): void {
       }
       canonical.href = SITE_URL + path;
     }
-  }, [title, description, path]);
+  }, [title, description, path, image]);
 }

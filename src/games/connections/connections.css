@@ -162,3 +162,9 @@
     transform: none;
   }
 }
+
+/* "Reveal a connection": a quiet control beside Give up, greyed out once it would spend the last life. */
+.cx-hint:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}

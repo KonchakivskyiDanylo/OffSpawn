@@ -1,9 +1,10 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { poolSetup, sendStart, useRoundRecorder } from '@/analytics/client';
 import { GameShell } from '@/components/GameShell';
 import { GiveUpButton } from '@/components/GiveUpButton';
 import { LiquipediaGate, RosterNote } from '@/components/LiquipediaGate';
 import { PoolSetup } from '@/components/PoolSetup';
+import { ChallengeNote, ShareRound } from '@/components/ShareRound';
 import { Banner, Hearts, Stat } from '@/components/ui';
 import type { Facts } from '@/data/liquipedia/facts';
 import type { Orgs } from '@/data/liquipedia/orgs';
@@ -14,15 +15,20 @@ import { useOrgs } from '@/data/liquipedia/useOrgs';
 import { usePools } from '@/data/liquipedia/usePools';
 import { useRoster } from '@/data/liquipedia/useRoster';
 import { activePool, useEventMode } from '@/games/shared/mode';
-import { everyone, RANDOM_MIX, resolvePool, usePoolChoice } from '@/games/shared/pool';
+import { effective, everyone, LEVELS, RANDOM_MIX, resolvePool, usePoolChoice, type PoolChoice } from '@/games/shared/pool';
 import { getGame } from '@/games/registry';
+import { option, useChallenge, type Challenge } from '@/lib/challenge';
+import { plural } from '@/lib/format';
 import {
+  canReveal,
   createGame,
   generatePuzzle,
   giveUp,
   GROUP_SIZE,
   livesLeft,
   MAX_MISTAKES,
+  revealConnection,
+  shareRows,
   submit,
   toggle,
   unsolvedGroups,
@@ -36,6 +42,51 @@ import { useSocials } from '@/data/useSocials';
 const meta = getGame('connections')!;
 
 const GROUP_TONES = ['a', 'b', 'c', 'd'];
+
+/**
+ * What a board is dealt from, kept so a challenge link can deal it again: the
+ * seed, the pool (Random's fame mix comes with it) and whether follower
+ * connections were in the draw — the counts land after the first paint, so a
+ * quick Start can miss them.
+ */
+interface Deal {
+  seed: string;
+  choice: PoolChoice;
+  socials: boolean;
+}
+
+/** A deal as a challenge link carries it: the seed in `s`, the pool in `o`. */
+function challengeOf(deal: Deal, result: string): Challenge {
+  const { region, difficulty } = effective(deal.choice);
+  return {
+    s: deal.seed,
+    o: { pick: deal.choice.mode, level: difficulty, socials: deal.socials, ...(region ? { region } : {}) },
+    b: result,
+  };
+}
+
+/** The deal a friend's link names. Any seed deals a board, so every well-formed link is one. */
+function readChallenge(challenge: Challenge): Deal {
+  const region = challenge.o?.region;
+  return {
+    seed: challenge.s,
+    choice: {
+      mode: option(challenge, 'pick', ['random', 'custom'] as const, 'random'),
+      region: typeof region === 'string' ? region : null,
+      difficulty: option(challenge, 'level', LEVELS, 'any'),
+      status: 'all',
+    },
+    socials: challenge.o?.socials !== false,
+  };
+}
+
+/** The result in words, for the share text and the friend's note. */
+function resultOf(game: GameState): string {
+  const revealed = game.hints ? ', a connection revealed' : '';
+  return game.status === 'won'
+    ? `4/4 groups, ${plural(game.mistakes, 'mistake')}${revealed}`
+    : `${game.solved.length}/4 groups${revealed}`;
+}
 
 export default function ConnectionsGame() {
   const { roster, error: rosterError } = useRoster();
@@ -70,11 +121,22 @@ function Game({
   const [event] = useEventMode();
   const socials = useSocials();
   const [game, setGame] = useState<GameState | null>(null);
+  /** How the board on screen was dealt, for its challenge link. */
+  const [dealt, setDealt] = useState<Deal | null>(null);
+  const { challenge, clear } = useChallenge();
+  /** The board on screen came from a friend's link. */
+  const [challenged, setChallenged] = useState(false);
+  /** A link is waiting on the follower counts before it can deal; the setup stays out of the way. */
+  const [opening, setOpening] = useState(() => challenge !== null);
+  const tried = useRef(false);
 
   useRoundRecorder('connections', game !== null && game.status !== 'playing', () => ({
     title: meta.title,
     data: facts.generated,
-    setup: poolSetup(event, choice),
+    setup: {
+      ...poolSetup(event, challenged && dealt ? dealt.choice : choice),
+      ...(challenged ? { challenge: true } : {}),
+    },
     ...roundRecord(game!),
   }));
   const [error, setError] = useState<string | null>(null);
@@ -89,19 +151,63 @@ function Game({
     [roster, pools, event, choice, eligible],
   );
 
+  // Random leans towards names people know, as every game's Random does; a
+  // chosen tier or an event field is dealt evenly.
+  const mixFor = useCallback(
+    (pick: PoolChoice) => (!pools?.get(event) && pick.mode === 'random' ? RANDOM_MIX : undefined),
+    [pools, event],
+  );
+
   const start = useCallback(() => {
-    // Random leans towards names people know, as every game's Random does; a
-    // chosen tier or an event field is dealt evenly.
-    const mix = !pools?.get(event) && choice.mode === 'random' ? RANDOM_MIX : undefined;
-    const puzzle = generatePuzzle({ players, facts, orgs, socials }, undefined, mix);
+    // A board of the player's own: the friend's link no longer applies.
+    clear();
+    setChallenged(false);
+    const seed = String(Date.now());
+    const puzzle = generatePuzzle({ players, facts, orgs, socials }, seed, mixFor(choice));
     if (!puzzle) {
       setError('Could not find four clean groups of four in this pool. Try a wider one.');
       return;
     }
     setError(null);
     sendStart('connections', false);
+    setDealt({ seed, choice, socials: socials !== null });
     setGame(createGame(puzzle));
-  }, [players, facts, orgs, socials, pools, event, choice.mode]);
+  }, [players, facts, orgs, socials, choice, mixFor, clear]);
+
+  /*
+   * A friend's link deals their board: the same seed over the same pool, with
+   * or without the follower connections as they had it. It waits for the
+   * counts to land (or fail), since a board dealt without them can differ.
+   */
+  useEffect(() => {
+    if (!challenge || tried.current || socials === null) return;
+    tried.current = true;
+    setOpening(false);
+    const deal = readChallenge(challenge);
+    const puzzle = generatePuzzle(
+      {
+        players: resolvePool(roster, pools, event, deal.choice, eligible, 80),
+        facts,
+        orgs,
+        socials: deal.socials ? socials : null,
+      },
+      deal.seed,
+      mixFor(deal.choice),
+    );
+    if (!puzzle) return;
+    sendStart('connections', false);
+    setDealt(deal);
+    setChallenged(true);
+    setGame(createGame(puzzle));
+  }, [challenge, socials, roster, pools, event, eligible, facts, orgs, mixFor]);
+
+  if (!game && opening) {
+    return (
+      <GameShell game={meta} dataNote={<RosterNote />}>
+        <p className="center muted">Dealing your friend’s board…</p>
+      </GameShell>
+    );
+  }
 
   if (!game) {
     return (
@@ -135,18 +241,29 @@ function Game({
     GROUP_TONES[game.puzzle.groups.findIndex((candidate) => candidate.id === group.id)] ?? 'a';
 
   const onTile = (player: RosterPlayer) => setGame((prev) => (prev ? toggle(prev, player) : prev));
+  /** The connection the hint revealed, while its group is still to find. */
+  const revealed = finished ? undefined : unsolvedGroups(game).find((group) => group.id === game.revealed);
 
   return (
     <GameShell
       game={meta}
       dataNote={<RosterNote />}
       toolbar={
-        <button type="button" className="icon-btn" onClick={() => setGame(null)}>
+        <button
+          type="button"
+          className="icon-btn"
+          onClick={() => {
+            clear();
+            setChallenged(false);
+            setGame(null);
+          }}
+        >
           ↺ New board
         </button>
       }
     >
       <div className="stack cx-board">
+        {challenged ? <ChallengeNote challenge={challenge} done={finished} /> : null}
         <div className="stats">
           <Stat label="Groups" value={`${game.solved.length}/4`} />
           <Stat label="Lives" value={<Hearts left={livesLeft(game)} total={MAX_MISTAKES} />} />
@@ -196,6 +313,13 @@ function Game({
           </Banner>
         ) : null}
 
+        {/* The title only: who is in the group is still the puzzle. */}
+        {revealed ? (
+          <Banner tone="info">
+            💡 One connection: <strong>{revealed.label.charAt(0).toUpperCase() + revealed.label.slice(1)}</strong>
+          </Banner>
+        ) : null}
+
         {finished ? (
           <div className="stack">
             <Banner
@@ -206,6 +330,13 @@ function Game({
                 ? `Four groups with ${game.mistakes} ${game.mistakes === 1 ? 'mistake' : 'mistakes'}.`
                 : 'The remaining connections are revealed above.'}
             </Banner>
+            {dealt ? (
+              <ShareRound
+                game={meta}
+                lines={[resultOf(game), ...shareRows(game)]}
+                challenge={challengeOf(dealt, resultOf(game))}
+              />
+            ) : null}
             <button type="button" className="btn btn--primary btn--lg btn--block" onClick={start}>
               New board
             </button>
@@ -231,6 +362,17 @@ function Game({
               </button>
             </div>
             <div className="row" style={{ justifyContent: 'center' }}>
+              {game.hints === 0 ? (
+                <button
+                  type="button"
+                  className="icon-btn cx-hint"
+                  disabled={!canReveal(game)}
+                  title={canReveal(game) ? 'Shows one group’s connection, not who is in it' : 'Not on your last life'}
+                  onClick={() => setGame((prev) => (prev ? revealConnection(prev) : prev))}
+                >
+                  💡 Reveal a connection (−1 life)
+                </button>
+              ) : null}
               <GiveUpButton onGiveUp={() => setGame(giveUp(game))} />
             </div>
           </div>

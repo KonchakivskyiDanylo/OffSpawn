@@ -1,0 +1,21 @@
+/* Share and challenge: the button under every finished round, and the note a challenged player sees. */
+
+.share-round {
+  border-color: color-mix(in srgb, var(--primary) 45%, var(--border));
+}
+
+.share-round__fallback {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  resize: vertical;
+}
+
+.challenge-note {
+  margin: 0;
+  padding: 10px 14px;
+  border: 1px solid color-mix(in srgb, var(--primary) 40%, var(--border));
+  border-radius: 12px;
+  background: var(--primary-soft);
+  font-size: 14px;
+  text-align: center;
+}

@@ -7,6 +7,7 @@ import type { DailyStatus } from '@/daily/useDailyRound';
 import { puzzleLabel, puzzleNumber, shortDate } from '@/daily/day';
 import { getGame, type GameMeta } from '@/games/registry';
 import { SITE_URL } from '@/lib/seo';
+import { shareText as sendShare } from '@/lib/share';
 import { readLocal } from '@/lib/storage';
 import './daily.css';
 import { MissedPuzzles } from './PastPuzzles';
@@ -27,27 +28,8 @@ export function shareText(game: GameMeta, number: number, result: DailyResult, g
   );
 }
 
-/**
- * Copies, or hands to the phone's share sheet where there is one — a phone is
- * where most results get posted from, and its sheet goes straight to the apps.
- */
-async function share(text: string): Promise<'shared' | 'copied' | 'failed'> {
-  const phone = typeof navigator.share === 'function' && window.matchMedia?.('(pointer: coarse)').matches;
-  if (phone) {
-    try {
-      await navigator.share({ text });
-      return 'shared';
-    } catch (error) {
-      if ((error as Error)?.name === 'AbortError') return 'shared';
-    }
-  }
-  try {
-    await navigator.clipboard.writeText(text);
-    return 'copied';
-  } catch {
-    return 'failed';
-  }
-}
+/** Moved to `lib/share.ts` on 19 Dec 2026, when every round got a Share button. */
+const share = sendShare;
 
 /**
  * The end of a daily puzzle: how it went, Share, the streak, and when the next

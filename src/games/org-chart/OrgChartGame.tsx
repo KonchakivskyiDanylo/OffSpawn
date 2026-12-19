@@ -1,11 +1,13 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { sendStart, useRoundRecorder } from '@/analytics/client';
 import { ClueActions, GuessChips } from '@/components/ClueControls';
 import { GameShell } from '@/components/GameShell';
 import { LiquipediaGate, RosterNote } from '@/components/LiquipediaGate';
 import { PlayerSearch } from '@/components/PlayerSearch';
 import { LevelSetup, type LevelOption } from '@/components/PoolSetup';
+import { ChallengeNote, ShareRound } from '@/components/ShareRound';
 import { Banner, OptionCard, OptionGrid, Stat } from '@/components/ui';
+import { clueGrid } from '@/daily/clue-round';
 import type { Bios } from '@/data/liquipedia/bios';
 import type { Org, Orgs } from '@/data/liquipedia/orgs';
 import type { Roster } from '@/data/liquipedia/roster';
@@ -15,7 +17,8 @@ import { usePools } from '@/data/liquipedia/usePools';
 import { useRoster } from '@/data/liquipedia/useRoster';
 import { getGame } from '@/games/registry';
 import { giveUp, guess, skip } from '@/games/shared/clue-round';
-import { dealFresh, LEVEL_LABEL, type Level } from '@/games/shared/levels';
+import { dealFresh, LEVEL_IDS, LEVEL_LABEL, type Level } from '@/games/shared/levels';
+import { option, useChallenge, type Challenge } from '@/lib/challenge';
 import { avatarColors, initials } from '@/lib/text';
 import { moneyShort, plural } from '@/lib/format';
 import {
@@ -57,23 +60,60 @@ export default function OrgChartGame() {
   );
 }
 
+/**
+ * The round a friend's challenge link names: their org, clue style and seed,
+ * so the same players come up in the same order. The org is looked up by id
+ * rather than dealt, so this browser's own rotation does not move. Null when
+ * the link names no org that can be a round here.
+ */
+function fromChallenge(
+  challenge: Challenge | null,
+  orgs: Orgs,
+  roster: Roster,
+  bios: Bios,
+): { level: Level; style: ClueStyle; game: GameState } | null {
+  if (!challenge) return null;
+  const org = orgPool(orgs, roster, 'hard').find((candidate) => candidate.id === challenge.s);
+  if (!org) return null;
+  const style = option(challenge, 'style', STYLES.map((entry) => entry.id), 'dates');
+  return {
+    level: option(challenge, 'level', LEVEL_IDS, 'easy'),
+    style,
+    game: createGame(org, roster, bios, style, String(challenge.o?.seed ?? '')),
+  };
+}
+
 function Game({ roster, orgs, bios }: { roster: Roster; orgs: Orgs; bios: Bios }) {
   const { pools } = usePools();
-  const [level, setLevel] = useState<Level>('easy');
-  const [style, setStyle] = useState<ClueStyle>('dates');
-  const [game, setGame] = useState<GameState | null>(null);
+  const { challenge, clear } = useChallenge();
+  // A friend's link opens straight on their org; a link to one we cannot deal opens the setup.
+  const [opened] = useState(() => fromChallenge(challenge, orgs, roster, bios));
+  /** The challenge this round is, until the player deals one of their own (`clear`). */
+  const friend = opened ? challenge : null;
+  const [level, setLevel] = useState<Level>(opened?.level ?? 'easy');
+  const [style, setStyle] = useState<ClueStyle>(opened?.style ?? 'dates');
+  const [game, setGame] = useState<GameState | null>(opened?.game ?? null);
   const [error, setError] = useState<string | null>(null);
   /** Every org with a page is a guess, not just the level's: the box must not narrow it for you. */
   const guessable = useMemo(() => orgs.orgs.filter((org) => org.hasPage), [orgs]);
 
+  const counted = useRef(false);
+  useEffect(() => {
+    // Once: StrictMode runs a mount effect twice in development.
+    if (!opened || counted.current) return;
+    counted.current = true;
+    sendStart('org-chart', false);
+  }, [opened]);
+
   useRoundRecorder('org-chart', game !== null && game.status !== 'playing', () => ({
     title: `Org Chart — ${game!.secret.name}`,
     data: orgs.generated,
-    setup: { level, mode: game!.style },
+    setup: { level, mode: game!.style, ...(friend ? { challenge: true } : {}) },
     ...roundRecord(game!),
   }));
 
   const start = useCallback(() => {
+    clear();
     const org = dealFresh(meta.id, [level], orgPool(orgs, roster, level));
     if (!org) {
       setError('No organisation at this level has enough players on record.');
@@ -82,7 +122,7 @@ function Game({ roster, orgs, bios }: { roster: Roster; orgs: Orgs; bios: Bios }
     setError(null);
     sendStart('org-chart', false);
     setGame(createGame(org, roster, bios, style));
-  }, [orgs, roster, bios, level, style]);
+  }, [orgs, roster, bios, level, style, clear]);
 
   if (!game) {
     return (
@@ -141,13 +181,21 @@ function Game({ roster, orgs, bios }: { roster: Roster; orgs: Orgs; bios: Bios }
           <button type="button" className="icon-btn" onClick={start}>
             ↺ New org
           </button>
-          <button type="button" className="icon-btn" onClick={() => setGame(null)}>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={() => {
+              clear();
+              setGame(null);
+            }}
+          >
             ⚙ Setup
           </button>
         </>
       }
     >
       <div className="stack">
+        <ChallengeNote challenge={finished ? null : friend} />
         <div className="stats">
           <Stat label="Clues" value={`${finished ? game.earned : game.revealed}/${game.clues.length}`} />
           <Stat label="Guesses" value={game.guesses.length} />
@@ -206,6 +254,12 @@ function Game({ roster, orgs, bios }: { roster: Roster; orgs: Orgs; bios: Bios }
               {game.secret.region ? `, ${game.secret.region}` : ''} — {moneyShort(game.secret.earnings)} in prize money,{' '}
               {plural(game.secret.ever.length, 'player')} on record.
             </Banner>
+            <ChallengeNote challenge={friend} done />
+            <ShareRound
+              game={meta}
+              lines={shareLines(game, level)}
+              challenge={{ s: game.secret.id, o: { level, style: game.style, seed: game.seed }, b: `${score(game)} clues` }}
+            />
             <button type="button" className="btn btn--primary btn--lg btn--block" onClick={start}>
               Next org
             </button>
@@ -227,6 +281,21 @@ function Game({ roster, orgs, bios }: { roster: Roster; orgs: Orgs; bios: Bios }
       </div>
     </GameShell>
   );
+}
+
+/** "4/11" — the clues it took, X for a miss, as the daily clue games score. */
+function score(game: GameState): string {
+  return `${game.status === 'won' ? game.earned : 'X'}/${game.clues.length}`;
+}
+
+/** What Share sends: how many clues it took, never which org it was. */
+function shareLines(game: GameState, level: Level): string[] {
+  const result = game.status === 'won' ? `got it in ${score(game)} clues` : `missed it: ${score(game)} clues`;
+  // `clueGrid` reads only ids off the steps, which an org has as well as a player.
+  return [
+    `${LEVEL_LABEL[level]} · ${STYLE_LABEL[game.style]} · ${result}`,
+    ...clueGrid(game as unknown as Parameters<typeof clueGrid>[0]),
+  ];
 }
 
 const FACTS: { id: 'region' | 'founded' | 'earnings'; label: string }[] = [

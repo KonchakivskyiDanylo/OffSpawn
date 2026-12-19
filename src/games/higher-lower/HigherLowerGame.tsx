@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { sendStart, useRoundRecorder } from '@/analytics/client';
 import { DailyEnd, DailyPending } from '@/components/DailyEnd';
+import { ChallengeNote, ShareRound } from '@/components/ShareRound';
 import { GameShell } from '@/components/GameShell';
 import { useDailyRound, usePlayMode } from '@/daily/useDailyRound';
+import { useToday } from '@/daily/useDay';
 import { RosterNote } from '@/components/LiquipediaGate';
 import { GiveUpButton } from '@/components/GiveUpButton';
 import { PlayerAvatar } from '@/components/PlayerAvatar';
@@ -14,25 +16,32 @@ import { usePools } from '@/data/liquipedia/usePools';
 import { useRoster } from '@/data/liquipedia/useRoster';
 import type { Pools } from '@/data/liquipedia/pools';
 import { EXPORT_DATE, type Roster, type RosterPlayer } from '@/data/liquipedia/roster';
+import { DIFFICULTIES, DIFFICULTY_META } from '@/games/shared/difficulty';
 import { activePool, useEventMode } from '@/games/shared/mode';
 import { poolPlayers } from '@/games/shared/pool';
+import { option, useChallenge, type Challenge } from '@/lib/challenge';
 import { money, ordinal, playerMoney, plural } from '@/lib/format';
 import { CountryBadge } from '@/components/CountryBadge';
 import { useBestScore, useLocalState } from '@/lib/storage';
 import { getGame } from '@/games/registry';
 import {
   CATEGORIES,
+  EARNINGS_YEAR,
   SOCIAL_CATEGORIES,
   answerLabel,
   correctAnswer,
   createGame,
   giveUp,
   hasEqualButton,
+  isOffered,
+  mixedCategories,
   nextRound,
   submitAnswer,
+  valueOf,
   withPlacements,
   type Answer,
   type Category,
+  type Choice,
   type Contender,
   type Difficulty,
   type GameState,
@@ -74,6 +83,7 @@ function displayValue(player: Contender, category: Category): string {
   if (category === 'placement') return `${ordinal(player.placement?.place ?? 0)} place`;
   if (category === 'twitch') return `${(player.twitch ?? 0).toLocaleString('en-US')} followers`;
   if (category === 'youtube') return `${(player.youtube ?? 0).toLocaleString('en-US')} subscribers`;
+  if (category === 'yearEarnings') return `${money(valueOf(player, category))} in ${EARNINGS_YEAR}`;
   return playerMoney(player);
 }
 
@@ -88,9 +98,49 @@ const BORN = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', y
  */
 function secondaryFact(player: Contender, category: Category): string {
   if (category === 'age' && player.birthDate) return `born ${BORN.format(new Date(player.birthDate))}`;
+  if (category === 'yearEarnings') return `${playerMoney(player)} in their career`;
   return category === 'fncsWins' || category === 'fncsFinals' || category === 'placement' || SOCIAL_CATEGORIES.includes(category)
     ? playerMoney(player)
     : plural(player.fncsWins, 'FNCS win');
+}
+
+/**
+ * What a challenge link may name on `today`: Mixed, or a category the setup
+ * offers on the whole scene — the same list Mixed draws from. Placement is a
+ * question about an event field the link does not carry, the hidden ones need
+ * data a link cannot promise is there, and a seasonal one is gone once its
+ * season is over.
+ */
+function linkable(today: string): Choice[] {
+  return ['mixed', ...mixedCategories(today)];
+}
+
+/**
+ * The run a friend's challenge link names: its seed, category (or Mixed) and
+ * level.
+ *
+ * Each round's challenger — and in Mixed its category — is drawn from the seed
+ * and the streak alone (`nextRound`), never from which button was pressed, so
+ * the same three deal the same players in the same order for as long as the
+ * friend keeps answering right. Null for a link this page cannot deal.
+ */
+function readChallenge(
+  challenge: Challenge | null,
+  today: string,
+): { seed: string; category: Choice; level: Difficulty } | null {
+  const category = linkable(today).find((id) => id === challenge?.o?.category);
+  if (!challenge || !category) return null;
+  return { seed: challenge.s, category, level: option(challenge, 'level', DIFFICULTIES, 'easy') };
+}
+
+/** A finished run as its Share button sends it: category, level and streak, then the answers as squares. */
+function shareLines(game: GameState): string[] {
+  const title = game.mixed ? 'Mixed' : CATEGORIES.find((item) => item.id === game.category)!.title;
+  const streak = `streak of ${game.score}${game.status === 'cleared' ? ', every pair cleared' : ''}`;
+  // Up to twenty squares; past that the number says it and a wall of green does not.
+  const row = game.history.map((pair) => (pair.correct ? '🟩' : '🟥')).join('');
+  const short = game.history.length > 0 && game.history.length <= 20;
+  return [`${title} · ${DIFFICULTY_META[game.difficulty].label} — ${streak}`, ...(short ? [row] : [])];
 }
 
 export default function HigherLowerGame() {
@@ -115,21 +165,59 @@ function Game({ roster, pools }: { roster: Roster; pools: Pools | null }) {
   const [event] = useEventMode();
   const pool = activePool(pools, event);
   const socials = useSocials();
-  const [picked, setCategory] = useState<Category>('earnings');
+  const [dailyOn, setDailyOn] = usePlayMode('higher-lower');
+  /** The day, for the seasonal category: offered until its `until`, in the setup and in Mixed. */
+  const today = useToday();
+  const mix = useMemo(() => mixedCategories(today), [today]);
+  // A challenge link opens straight onto the friend's run. Not in event mode,
+  // whose runs are over a field the link does not carry, and not while the
+  // daily is on, which is the shared round.
+  const { challenge, clear } = useChallenge();
+  const challenged = useMemo(
+    () => (dailyOn || event ? null : readChallenge(challenge, today)),
+    [dailyOn, event, challenge, today],
+  );
+  // The friend's category and level become this page's setup (the level once
+  // mounted, further down), so Play again carries on in them and the run
+  // counts toward the best score it belongs to.
+  const [picked, setCategory] = useState<Choice>(() => challenged?.category ?? 'earnings');
   // Placement is a question about the event's results. With no mode, or a mode
   // whose results are not in yet, it falls back to the default rather than
   // leaving the setup on a card that is not there.
   const hasResults = Object.keys(pool?.placements ?? {}).length > 0;
   // A follower category whose platform the server has nothing fresh for is not offered either.
   const offline = (id: Category) => (id === 'twitch' || id === 'youtube') && !socials?.has(id);
-  const hidden = (id: Category) => CATEGORIES.find((item) => item.id === id)?.hidden === true;
-  const category: Category =
-    (picked === 'placement' && !hasResults) || offline(picked) || hidden(picked) ? 'earnings' : picked;
+  // Hidden, or a seasonal one past its season.
+  const closed = (id: Category) => !isOffered(CATEGORIES.find((item) => item.id === id)!, today);
+  const category: Choice =
+    picked === 'mixed'
+      ? 'mixed'
+      : (picked === 'placement' && !hasResults) || offline(picked) || closed(picked)
+        ? 'earnings'
+        : picked;
   const [difficulty, setDifficulty] = useLocalState<Difficulty>('higher-lower:level', 'easy');
-  const [game, setGame] = useState<GameState | null>(null);
+  /*
+   * A friend's run is dealt from the initial state. Over the whole roster
+   * as it is, without the follower counts and FNCS finals the page attaches
+   * later: no category a link may name reads them, and the ranking is the
+   * same either way, so the seed gives the sender's players.
+   */
+  const [game, setGame] = useState<GameState | null>(() =>
+    challenged ? createGame(roster.players, challenged.category, challenged.level, challenged.seed, false, mix) : null,
+  );
+  // Once: StrictMode runs a mount effect twice on the dev server.
+  const adopted = useRef(false);
+  useEffect(() => {
+    if (!challenged || adopted.current) return;
+    adopted.current = true;
+    setDifficulty(challenged.level);
+    // Dealt from the initial state, it is a round started like any other.
+    if (game) sendStart('higher-lower', false);
+    // Once, on arriving with the link.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // The daily: ten fixed pairs, every one played (`daily.ts`).
-  const [dailyOn, setDailyOn] = usePlayMode('higher-lower');
   const byId = useMemo(() => new Map(roster.players.map((player) => [player.id, player])), [roster]);
   const daily = useDailyRound('higher-lower', {
     on: dailyOn,
@@ -150,9 +238,14 @@ function Game({ roster, pools }: { roster: Roster; pools: Pools | null }) {
     'higher-lower',
     !dailyOn && game !== null && (game.status === 'gameover' || game.status === 'cleared'),
     () => ({
-      title: `Higher or Lower — ${game!.category}, ${game!.score} in a row`,
+      title: `Higher or Lower — ${game!.mixed ? 'mixed' : game!.category}, ${game!.score} in a row`,
       data: EXPORT_DATE,
-      setup: { event, level: game!.difficulty, category: game!.category },
+      setup: {
+        event,
+        level: game!.difficulty,
+        category: game!.mixed ? 'mixed' : game!.category,
+        ...(challenged ? { challenge: true } : {}),
+      },
       ...roundRecord(game!),
     }),
   );
@@ -209,15 +302,17 @@ function Game({ roster, pools }: { roster: Roster; pools: Pools | null }) {
       return;
     }
     // A field takes its regions in turn; the whole scene has no such promise.
-    const created = createGame(players, category, difficulty, undefined, Boolean(pools?.get(event)));
+    const created = createGame(players, category, difficulty, undefined, Boolean(pools?.get(event)), mix);
     if (!created) {
       setError('Not enough players in this field have that value on record.');
       return;
     }
     setError(null);
+    // A run of their own: the friend's link stops applying.
+    clear();
     sendStart('higher-lower', false);
     setGame(created);
-  }, [players, category, difficulty, pools, event, facts, factsFailed]);
+  }, [players, category, difficulty, pools, event, facts, factsFailed, clear, mix]);
 
   // Reveal the answer for a beat, then slide to the next pair.
   useEffect(() => {
@@ -270,7 +365,14 @@ function Game({ roster, pools }: { roster: Roster; pools: Pools | null }) {
       daily={dailyShell}
       toolbar={
         game ? (
-          <button type="button" className="icon-btn" onClick={() => setGame(null)}>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={() => {
+              clear();
+              setGame(null);
+            }}
+          >
             ⚙ Setup
           </button>
         ) : null
@@ -290,7 +392,7 @@ function Game({ roster, pools }: { roster: Roster; pools: Pools | null }) {
               <section className="card stack">
                 <div className="card__title">Category</div>
                 <OptionGrid>
-                  {CATEGORIES.filter((item) => !item.hidden && (!item.eventOnly || pool) && !offline(item.id)).map((item) => {
+                  {CATEGORIES.filter((item) => isOffered(item, today) && (!item.eventOnly || pool) && !offline(item.id)).map((item) => {
                     const waiting = item.id === 'placement' && !hasResults;
                     return (
                       <OptionCard
@@ -303,6 +405,16 @@ function Game({ roster, pools }: { roster: Roster; pools: Pools | null }) {
                       />
                     );
                   })}
+                  <OptionCard
+                    label={
+                      <>
+                        <span aria-hidden="true">🔀</span> Mixed
+                      </>
+                    }
+                    hint="A different category every round. Each pair says what it asks."
+                    selected={category === 'mixed'}
+                    onClick={() => setCategory('mixed')}
+                  />
                 </OptionGrid>
               </section>
             }
@@ -319,6 +431,8 @@ function Game({ roster, pools }: { roster: Roster; pools: Pools | null }) {
           game={game}
           best={best}
           eventLabel={pool?.label ?? null}
+          challenge={challenged ? challenge : null}
+          linkable={!event && linkable(today).includes(game.mixed ? 'mixed' : game.category)}
           onAnswer={answer}
           onRestart={start}
           onGiveUp={() => setGame(giveUp(game))}
@@ -332,6 +446,8 @@ function Board({
   game,
   best,
   eventLabel,
+  challenge,
+  linkable,
   onAnswer,
   onRestart,
   onGiveUp,
@@ -340,6 +456,10 @@ function Board({
   best: number;
   /** The event in force, named in the Placement prompt. */
   eventLabel: string | null;
+  /** The friend's challenge this run was opened from, if it was. */
+  challenge: Challenge | null;
+  /** Whether a link can deal this run again: not one over an event field, which the link does not carry. */
+  linkable: boolean;
   onAnswer: (answer: Answer) => void;
   onRestart: () => void;
   onGiveUp: () => void;
@@ -351,14 +471,26 @@ function Board({
 
   return (
     <div className="stack">
+      {finished ? null : <ChallengeNote challenge={challenge} />}
       <div className="stats">
         <Stat label="Score" value={game.score} />
         <Stat label="Best" value={Math.max(best, game.score)} />
       </div>
 
-      <div className="hl-prompt">
-        <span className="chip chip--primary">{categoryMeta.title}</span>
-      </div>
+      {/*
+        Mixed asks a different category every round, so the round's question
+        is said big, above the pair, before anyone answers it.
+      */}
+      {game.mixed ? (
+        <div className="hl-mixed" aria-live="polite">
+          <span className="chip">🔀 Mixed · {categoryMeta.title}</span>
+          <h2 className="hl-mixed__question">{categoryMeta.question}</h2>
+        </div>
+      ) : (
+        <div className="hl-prompt">
+          <span className="chip chip--primary">{categoryMeta.title}</span>
+        </div>
+      )}
 
       <div className="hl-board">
         <PlayerPanel
@@ -395,6 +527,22 @@ function Board({
               <strong>{answerLabel(game.category, truth)}</strong>. Final score: {game.score}.
             </Banner>
           )}
+          <ChallengeNote challenge={challenge} done />
+          {/* The link is the seed, category and level: the friend gets the same players in the same order. */}
+          <ShareRound
+            game={meta}
+            lines={shareLines(game)}
+            challenge={
+              linkable
+                ? {
+                    s: game.seed,
+                    // In Mixed the seed draws the categories too.
+                    o: { category: game.mixed ? 'mixed' : game.category, level: game.difficulty },
+                    b: `a streak of ${game.score}`,
+                  }
+                : null
+            }
+          />
           <button type="button" className="btn btn--primary btn--lg btn--block" onClick={onRestart}>
             Play again
           </button>
@@ -589,6 +737,8 @@ function promptFor(game: Pick<GameState, 'current' | 'challenger' | 'category'>,
   switch (game.category) {
     case 'age':
       return `Is ${hidden} older or younger than ${shown}?`;
+    case 'yearEarnings':
+      return `Did ${hidden} win more or less prize money than ${shown} in ${EARNINGS_YEAR}?`;
     case 'earnings':
       return `Are ${hidden}’s career earnings higher or lower than ${shown}’s?`;
     case 'fncsWins':
@@ -611,6 +761,9 @@ function promptFor(game: Pick<GameState, 'current' | 'challenger' | 'category'>,
  */
 function countUpFor(player: Contender, category: Category): { to: number; format: (n: number) => string } | null {
   if (category === 'earnings' && player.earningsKnown) return { to: player.earnings, format: money };
+  if (category === 'yearEarnings') {
+    return { to: valueOf(player, category), format: (n) => `${money(n)} in ${EARNINGS_YEAR}` };
+  }
   if (category === 'twitch') return { to: player.twitch ?? 0, format: (n) => `${n.toLocaleString('en-US')} followers` };
   if (category === 'youtube') return { to: player.youtube ?? 0, format: (n) => `${n.toLocaleString('en-US')} subscribers` };
   return null;

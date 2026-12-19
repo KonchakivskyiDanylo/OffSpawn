@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { sendStart, useRoundRecorder } from '@/analytics/client';
 import { ClueActions, GuessChips } from '@/components/ClueControls';
 import { GameShell } from '@/components/GameShell';
@@ -6,20 +6,23 @@ import { LiquipediaGate, RosterNote } from '@/components/LiquipediaGate';
 import { PlayerSearch } from '@/components/PlayerSearch';
 import { LevelSetup, type LevelOption } from '@/components/PoolSetup';
 import { SecretCard } from '@/components/SecretCard';
+import { ChallengeNote, ShareRound } from '@/components/ShareRound';
 import { Banner, Stat } from '@/components/ui';
+import { clueGrid } from '@/daily/clue-round';
 import type { Bios } from '@/data/liquipedia/bios';
-import { loadMajors, type Majors } from '@/data/liquipedia/majors';
-import { loadOrgs, type Orgs } from '@/data/liquipedia/orgs';
-import { EXPORT_DATE, type Roster } from '@/data/liquipedia/roster';
-import { loadTeammates, type Teammates } from '@/data/liquipedia/teammates';
+import { EXPORT_DATE, type Roster, type RosterPlayer } from '@/data/liquipedia/roster';
 import { useBios } from '@/data/liquipedia/useBios';
+import { useMajors } from '@/data/liquipedia/useMajors';
+import { useOrgs } from '@/data/liquipedia/useOrgs';
 import { usePools } from '@/data/liquipedia/usePools';
 import { useRoster } from '@/data/liquipedia/useRoster';
+import { useTeammates } from '@/data/liquipedia/useTeammates';
 import { getGame } from '@/games/registry';
 import { giveUp, guess, skip } from '@/games/shared/clue-round';
-import { dealFresh, LEVEL_LABEL, levelPlayers, type Level } from '@/games/shared/levels';
+import { dealFresh, LEVEL_IDS, LEVEL_LABEL, levelPlayers, type Level } from '@/games/shared/levels';
+import { option, useChallenge, type Challenge } from '@/lib/challenge';
 import { plural } from '@/lib/format';
-import { createGame, eligible, record as roundRecord, type GameState } from './engine';
+import { createGame, eligible, record as roundRecord, type GameState, type Sources } from './engine';
 import './irl.css';
 import { useSocials } from '@/data/useSocials';
 
@@ -34,46 +37,72 @@ const LEVELS: LevelOption<Level>[] = [
 export default function IrlGame() {
   const { roster, error } = useRoster();
   const { bios } = useBios();
+  /*
+   * Four sources that each add a line to the dossier, loaded behind the setup
+   * screen and not waited for: a missing one costs its line, not the game.
+   * A friend's challenge link does wait for them, because a line one of them
+   * adds was part of the file the friend played.
+   */
+  const { orgs, error: orgsError } = useOrgs();
+  const { teammates, error: matesError } = useTeammates();
+  const { majors, error: majorsError } = useMajors();
+  const socials = useSocials();
+  const sources = useMemo<Sources>(() => ({ orgs, teammates, majors, socials }), [orgs, teammates, majors, socials]);
+  const { challenge } = useChallenge();
+  const settled = Boolean((orgs || orgsError) && (teammates || matesError) && (majors || majorsError) && socials);
+  const ready = Boolean(roster && bios && (settled || !challenge));
   return (
-    <LiquipediaGate error={error} ready={Boolean(roster && bios)}>
-      {roster && bios ? <Game roster={roster} bios={bios} /> : null}
+    <LiquipediaGate error={error} ready={ready}>
+      {roster && bios && ready ? <Game roster={roster} bios={bios} sources={sources} /> : null}
     </LiquipediaGate>
   );
 }
 
-function Game({ roster, bios }: { roster: Roster; bios: Bios }) {
-  const { pools } = usePools();
-  const [level, setLevel] = useState<Level>('easy');
-  const [game, setGame] = useState<GameState | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const byId = useMemo(() => new Map(roster.players.map((player) => [player.id, player])), [roster]);
+/**
+ * The round a friend's challenge link names, at their level. The secret is
+ * looked up by page name rather than dealt, so this browser's own rotation
+ * does not move. Null when the link names nobody with a real name on record.
+ */
+function fromChallenge(
+  challenge: Challenge | null,
+  bios: Bios,
+  sources: Sources,
+  byId: ReadonlyMap<string, RosterPlayer>,
+): { level: Level; game: GameState } | null {
+  const secret = challenge ? byId.get(challenge.s) : undefined;
+  if (!secret || eligible(bios)([secret]).length === 0) return null;
+  return { level: option(challenge, 'level', LEVEL_IDS, 'easy'), game: createGame(secret, bios, sources, byId) };
+}
 
-  /*
-   * Three files that each add a line to the dossier, loaded behind the setup
-   * screen and not waited for: a missing one costs its line, not the game.
-   */
-  const [orgs, setOrgs] = useState<Orgs | null>(null);
-  const [teammates, setTeammates] = useState<Teammates | null>(null);
-  const [majors, setMajors] = useState<Majors | null>(null);
-  const socials = useSocials();
+function Game({ roster, bios, sources }: { roster: Roster; bios: Bios; sources: Sources }) {
+  const { pools } = usePools();
+  const byId = useMemo(() => new Map(roster.players.map((player) => [player.id, player])), [roster]);
+  const { challenge, clear } = useChallenge();
+  // A friend's link opens straight on their file; a link to nobody we know opens the setup.
+  const [opened] = useState(() => fromChallenge(challenge, bios, sources, byId));
+  /** The challenge this round is, until the player deals one of their own (`clear`). */
+  const friend = opened ? challenge : null;
+  const [level, setLevel] = useState<Level>(opened?.level ?? 'easy');
+  const [game, setGame] = useState<GameState | null>(opened?.game ?? null);
+  const [error, setError] = useState<string | null>(null);
+
+  const counted = useRef(false);
   useEffect(() => {
-    let cancelled = false;
-    loadOrgs().then((value) => !cancelled && setOrgs(value), () => {});
-    loadTeammates().then((value) => !cancelled && setTeammates(value), () => {});
-    loadMajors().then((value) => !cancelled && setMajors(value), () => {});
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+    // Once: StrictMode runs a mount effect twice in development.
+    if (!opened || counted.current) return;
+    counted.current = true;
+    sendStart('irl', false);
+  }, [opened]);
 
   useRoundRecorder('irl', game !== null && game.status !== 'playing', () => ({
     title: `IRL — ${game!.secret.name}`,
     data: bios.generated ?? EXPORT_DATE,
-    setup: { level },
+    setup: { level, ...(friend ? { challenge: true } : {}) },
     ...roundRecord(game!),
   }));
 
   const start = useCallback(() => {
+    clear();
     const pick = dealFresh(meta.id, [level], levelPlayers(roster, level, eligible(bios)));
     if (!pick) {
       setError('Nobody at this level publishes a real name.');
@@ -81,8 +110,8 @@ function Game({ roster, bios }: { roster: Roster; bios: Bios }) {
     }
     setError(null);
     sendStart('irl', false);
-    setGame(createGame(pick, bios, { orgs, teammates, majors, socials }, byId));
-  }, [roster, bios, level, orgs, teammates, majors, socials, byId]);
+    setGame(createGame(pick, bios, sources, byId));
+  }, [roster, bios, level, sources, byId, clear]);
 
   if (!game) {
     return (
@@ -111,13 +140,21 @@ function Game({ roster, bios }: { roster: Roster; bios: Bios }) {
           <button type="button" className="icon-btn" onClick={start}>
             ↺ New file
           </button>
-          <button type="button" className="icon-btn" onClick={() => setGame(null)}>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={() => {
+              clear();
+              setGame(null);
+            }}
+          >
             ⚙ Setup
           </button>
         </>
       }
     >
       <div className="stack irl-play">
+        <ChallengeNote challenge={finished ? null : friend} />
         <div className="stats">
           <Stat label="Lines" value={`${finished ? game.earned : game.revealed}/${game.clues.length}`} />
           <Stat label="Guesses" value={game.guesses.length} />
@@ -191,6 +228,12 @@ function Game({ roster, bios }: { roster: Roster; bios: Bios }) {
               {name.value} is <strong>{game.secret.name}</strong>.
             </Banner>
             <SecretCard player={game.secret} />
+            <ChallengeNote challenge={friend} done />
+            <ShareRound
+              game={meta}
+              lines={shareLines(game, level)}
+              challenge={{ s: game.secret.id, o: { level }, b: `${score(game)} lines` }}
+            />
             <button type="button" className="btn btn--primary btn--lg btn--block" onClick={start}>
               Next file
             </button>
@@ -211,4 +254,16 @@ function Game({ roster, bios }: { roster: Roster; bios: Bios }) {
       </div>
     </GameShell>
   );
+}
+
+/** "4/11" — the lines it took, X for a miss, as the daily clue games score. */
+function score(game: GameState): string {
+  return `${game.status === 'won' ? game.earned : 'X'}/${game.clues.length}`;
+}
+
+/** What Share sends: how many lines it took, never the name or the handle. */
+function shareLines(game: GameState, level: Level): string[] {
+  const result = game.status === 'won' ? `identified in ${score(game)} lines` : `missed it: ${score(game)} lines`;
+  // `clueGrid` reads only ids off the steps, which every guess here has.
+  return [`${LEVEL_LABEL[level]} · ${result}`, ...clueGrid(game as unknown as Parameters<typeof clueGrid>[0])];
 }

@@ -159,3 +159,12 @@
 .cb-year--late {
   opacity: 0.45;
 }
+
+/* ------------------------------------------------------- the country hint -- */
+
+.cb-hint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}

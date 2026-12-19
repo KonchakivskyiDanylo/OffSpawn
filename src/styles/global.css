@@ -1298,3 +1298,20 @@ textarea {
   height: 1px;
   opacity: 0;
 }
+
+/* Home: "Start here" and "More games" (19 Dec 2026). */
+.home-section__title {
+  font-size: 1.05rem;
+  margin: 0 0 2px;
+}
+.game-card--featured {
+  border-color: color-mix(in srgb, var(--primary) 40%, var(--border));
+  background:
+    radial-gradient(360px 140px at 0% 0%, var(--primary-soft), transparent 70%),
+    var(--surface);
+}
+.game-card--featured .game-card__icon {
+  width: 52px;
+  height: 52px;
+  font-size: 1.55rem;
+}

@@ -1,0 +1,26 @@
+/* The site-wide streak (Streak.tsx). */
+.streak-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-weight: 700;
+  font-size: 0.9rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+/* Today still to play: the flame is out until a round starts. */
+.streak-chip--due {
+  opacity: 0.6;
+  filter: grayscale(0.7);
+}
+.streak-line {
+  margin: 0;
+  color: var(--muted);
+}
+.streak-line strong {
+  color: var(--text);
+}

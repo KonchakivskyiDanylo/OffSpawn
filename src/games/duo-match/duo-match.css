@@ -1,0 +1,239 @@
+/*
+ * Duo Match: the event on top, the duos found so far, then the players still
+ * to pair as a grid of tiles — three across on a phone, four from 520px.
+ */
+
+.dm-play {
+  max-width: 640px;
+  margin: 0 auto;
+  width: 100%;
+}
+
+.dm-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  text-align: center;
+}
+.dm-head__kind {
+  font-size: 0.72rem;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.dm-head__title {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.dm-head__sub {
+  margin: 0;
+}
+
+/* --------------------------------------------------------------- the grid -- */
+
+.dm-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+@media (min-width: 520px) {
+  .dm-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.dm-tile {
+  min-height: 72px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 8px 4px;
+  border-radius: 12px;
+  border: 2px solid var(--border-strong);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    transform 0.14s ease,
+    border-color 0.12s ease,
+    background 0.12s ease,
+    box-shadow 0.12s ease;
+}
+.dm-tile:hover {
+  border-color: var(--primary);
+}
+.dm-tile:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.dm-tile__flag {
+  min-height: 1.1em;
+  line-height: 1;
+}
+.dm-tile__name {
+  font-size: 0.86rem;
+  font-weight: 700;
+  line-height: 1.2;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.dm-tile__hint {
+  font-size: 0.68rem;
+  color: var(--warning);
+  white-space: nowrap;
+}
+
+.dm-tile--selected {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  transform: translateY(-3px);
+  box-shadow: var(--shadow-sm);
+}
+
+.dm-tile--hinted {
+  border-color: var(--warning);
+}
+.dm-tile--hinted.dm-tile--selected {
+  border-color: var(--primary);
+}
+
+.dm-tile--wrong {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+  animation: dm-shake 0.4s ease;
+}
+
+@keyframes dm-shake {
+  0%,
+  100% {
+    translate: 0;
+  }
+  20%,
+  60% {
+    translate: -5px 0;
+  }
+  40%,
+  80% {
+    translate: 5px 0;
+  }
+}
+
+/* --------------------------------------------------------- the duos found -- */
+
+.dm-duos {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dm-duo {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+}
+.dm-duo--found {
+  background: var(--success-soft);
+  border-color: var(--success);
+}
+.dm-duo--missed {
+  background: var(--danger-soft);
+  border-color: var(--danger);
+}
+.dm-duo--fresh {
+  animation: dm-land 0.35s ease;
+}
+
+@keyframes dm-land {
+  from {
+    transform: scale(0.96);
+    opacity: 0.4;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+.dm-duo__place {
+  flex: 0 0 auto;
+  min-width: 3.2em;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.dm-duo__players {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+}
+.dm-duo__player {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.dm-duo__and {
+  color: var(--text-faint);
+}
+
+/* ------------------------------------------------------------- the rest -- */
+
+.dm-feedback {
+  margin: 0;
+  min-height: 1.5em;
+}
+
+.dm-actions {
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* Read out, never shown: whether a duo in the answer was found or missed. */
+.dm-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+@media (max-width: 480px) {
+  .dm-grid {
+    gap: 6px;
+  }
+  .dm-tile {
+    min-height: 64px;
+    border-radius: 10px;
+  }
+  .dm-tile__name {
+    font-size: 0.78rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dm-tile {
+    transition: none;
+  }
+  .dm-tile--selected {
+    transform: none;
+  }
+  .dm-tile--wrong,
+  .dm-duo--fresh {
+    animation: none;
+  }
+}

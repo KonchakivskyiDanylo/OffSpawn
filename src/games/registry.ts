@@ -1,4 +1,8 @@
 import { lazy, type ComponentType, type LazyExoticComponent } from 'react';
+import { CASH_OUT_RULES } from './cash-out/meta';
+import { DUO_MATCH_RULES } from './duo-match/meta';
+import { LINK_UP_RULES } from './link-up/meta';
+import { STANDINGS_RULES } from './standings/meta';
 import type { TermId } from './shared/glossary';
 import { SHOW_STATUS } from './shared/pool';
 
@@ -119,6 +123,8 @@ export const GAMES: GameMeta[] = [
           'Age — older or younger, by birthday.',
           'Career Earnings — all tournament prize money on record.',
           'FNCS Wins — regional FNCS grand finals won. Players with none come up too.',
+          'Earnings in 2026 (until mid-January) — prize money won in 2026 alone. Players who won nothing that year are left out.',
+          '🔀 Mixed — every round asks a different category. The question is shown above the pair.',
         ],
       },
       {
@@ -237,12 +243,14 @@ export const GAMES: GameMeta[] = [
     rules: [
       'Teammates are ranked by tournaments entered together.',
       'A clue is a teammate with three or more tournaments together. The answer has at least three such teammates and five majors.',
+      'Stuck? 🌍 shows the player’s country, once a round. It costs a clue: the next teammate is revealed with it (free once every teammate is showing).',
       'When the round ends, the full list is shown with the counts.',
     ],
     daily: {
       rules: [
         'Teammates come fewest shared tournaments first, each with its count. Equal counts can come in either order.',
         'A clue is a teammate with three or more tournaments together. The answer has at least three such teammates and five majors.',
+        'Stuck? 🌍 shows the player’s country, once a round, and reveals the next teammate with it.',
         'When the round ends, the full list is shown.',
       ],
     },
@@ -284,6 +292,7 @@ export const GAMES: GameMeta[] = [
       'Easy: unlimited guesses.',
       'Hard: 3 lives; every wrong guess costs one, 11th place included.',
       'On a duos or trios board a slot is a whole team, filled once everyone on it is named.',
+      'Stuck? 🏳️ beside a slot shows its flag on a player board, 🔤 its first letter on a country or organisation board. On Hard it costs a life, and never your last.',
       '“What counts here” under the board explains its terms.',
     ],
     daily: {
@@ -291,6 +300,7 @@ export const GAMES: GameMeta[] = [
         '5 lives; every wrong guess costs one, 11th place included.',
         'On a duos or trios board a slot is a whole team, filled once everyone on it is named.',
         'The numbers are as of the date beside the title, and a day’s board never changes.',
+        '🏳️ beside a slot shows its flag (🔤 its first letter on a country or organisation board) for a life, never your last.',
         '“What counts here” under the board explains its terms.',
       ],
     },
@@ -299,7 +309,7 @@ export const GAMES: GameMeta[] = [
         title: 'Categories',
         practiceOnly: true,
         items: [
-          'About nine hundred boards: players, regions, countries, tournaments, FNCS finals, season averages, Div Cups, organisations, paydays. Pick one or hit Random.',
+          'About nine hundred boards: players, regions, countries, tournaments, FNCS finals, season averages, Div Cups, organisations, paydays. The popular ones come first; “All categories” opens the rest. Pick one or hit Random.',
           'Some boards want an organisation, a country or a tournament — the input says which.',
         ],
       },
@@ -394,6 +404,11 @@ export const GAMES: GameMeta[] = [
     slug: 'griefer',
     title: 'Griefer',
     tagline: 'Spot the players who actually belong.',
+    seo: {
+      title: 'Griefer: spot the Fortnite pros who really fit the rule',
+      description:
+        'A rule like “has played for NRG” or “has won a major LAN” and ten competitive Fortnite players. Find the ones who fit and leave the griefers.',
+    },
     icon: '🕵️',
     intro: [
       'A rule — "has played for NRG", "has won a major LAN" — and ten players. Four to six fit; the rest are griefers. Find the ones who fit.',
@@ -450,6 +465,7 @@ export const GAMES: GameMeta[] = [
       'Each player can be used once.',
       'No player fits more than 4 cells on Easy, 3 on Medium, 2 on Hard.',
       'You are only offered cells that keep the rest of the grid fillable.',
+      'Hint: pick an empty cell to see the first letter and length of a player who fits it. Two a board; free on Easy, a life on Medium, none on Hard.',
     ],
     daily: {
       rules: [
@@ -495,6 +511,11 @@ export const GAMES: GameMeta[] = [
     slug: 'squads',
     title: 'Squads',
     tagline: 'Sort 16 players into the 4 squads they belong to.',
+    seo: {
+      title: 'Squads: Fortnite connections with pro players',
+      description:
+        'Sixteen competitive Fortnite pros, four hidden groups: a country, an organisation, an FNCS title, an earnings bracket. Sort them into their squads.',
+    },
     icon: '🧩',
     intro: [
       '16 players, 4 hidden groups of 4. Select four and submit; a right group locks in and shows its connection.',
@@ -504,6 +525,7 @@ export const GAMES: GameMeta[] = [
       'A group is a country, a region, an organisation, a title (FNCS, major, major LAN) or an earnings threshold.',
       'Each connection fits exactly its four: if the group is Poland, there is no fifth Pole.',
       'A wrong guess with three of one group says so.',
+      'Stuck? Reveal a connection shows one unsolved group’s title, not who is in it. It costs a life, once a round, never on your last life.',
     ],
     sections: [POOL_SECTION],
     terms: ['nationality', 'region', 'org', 'fncs-title', 'lan', 'major', 'earnings'],
@@ -515,6 +537,11 @@ export const GAMES: GameMeta[] = [
     slug: 'guess-the-player',
     title: 'Guess the Player',
     tagline: 'Narrow down the secret player attribute by attribute.',
+    seo: {
+      title: 'Guess the Fortnite Player: find the pro by region, age and earnings',
+      description:
+        'Guess any competitive Fortnite player and see how they compare with the secret one: region, country, age, earnings, FNCS wins. Close in on the pro.',
+    },
     icon: '🎯',
     intro: [
       'Guess any player to see how they compare with the secret one, column by column. Close in from there.',
@@ -548,6 +575,11 @@ export const GAMES: GameMeta[] = [
     slug: 'pyramid',
     title: 'Pyramid',
     tagline: 'Sort ten players into order, best at the top.',
+    seo: {
+      title: 'Fortnite Pyramid: rank ten pros by earnings, FNCS wins and age',
+      description:
+        'Ten competitive Fortnite players and one category: career earnings, FNCS titles, finals played, age or one tournament’s finishers. Sort them into the pyramid.',
+    },
     icon: '🔺',
     intro: [
       'Ten players, one category — FNCS finals or titles, earnings, age, or ten finishers at one tournament. Sort them into the pyramid in the order the card asks, then check.',
@@ -557,6 +589,7 @@ export const GAMES: GameMeta[] = [
       'Tap two players to swap them, or drag one onto another.',
       'Players level on the value can go either way round.',
       'Age goes by birth date, youngest at the top.',
+      'Place one for me moves one wrong player into the right spot and locks it. Two a round; free on Easy, a life on Medium, none on Hard.',
     ],
     sections: [
       {
@@ -577,6 +610,11 @@ export const GAMES: GameMeta[] = [
     slug: 'bingo',
     title: 'Bingo',
     tagline: 'Players are dealt one by one — put each on a square or skip, and fill all 16.',
+    seo: {
+      title: 'Fortnite Bingo: fill the card with competitive Fortnite pros',
+      description:
+        'Pro players are dealt one at a time. Put each on a square they fit (country, organisation, FNCS winner, LAN player) or skip them, and fill all sixteen.',
+    },
     icon: '🎱',
     intro: [
       'Every square is a category. Players are dealt one at a time: tap a square they fit, or skip them. Fill the whole card to win.',
@@ -616,6 +654,11 @@ export const GAMES: GameMeta[] = [
     slug: 'curveball',
     title: 'Curveball',
     tagline: 'A career’s prize money drawn as a curve, one year at a time. Whose is it?',
+    seo: {
+      title: 'Curveball: guess the Fortnite pro from their earnings curve',
+      description:
+        'A competitive Fortnite player’s prize money drawn year by year. Name the pro from the shape of their career before the curve runs out.',
+    },
     icon: '📉',
     intro: [
       'A player’s prize money is drawn year by year. Name the player.',
@@ -625,6 +668,7 @@ export const GAMES: GameMeta[] = [
       'The curve runs from the player’s first paid year to the last, empty years included.',
       'A curve under five years still gets five guesses.',
       'Every curve shares one scale, squeezed above $1M.',
+      'Once a round, the country hint shows the player’s flag and country; it costs a guess, so the next year is drawn too.',
     ],
     sections: [
       {
@@ -644,6 +688,11 @@ export const GAMES: GameMeta[] = [
     slug: 'org-chart',
     title: 'Org Chart',
     tagline: 'Name the organisation from the players who wore its jersey.',
+    seo: {
+      title: 'Org Chart: guess the Fortnite organisation from its players',
+      description:
+        'An esports organisation’s competitive Fortnite players revealed one at a time. Name the org: FaZe, NRG, Guild, Falcons and hundreds more.',
+    },
     icon: '🏢',
     intro: [
       'An organisation’s players are revealed one at a time, up to eight. Name the org.',
@@ -713,6 +762,11 @@ export const GAMES: GameMeta[] = [
     slug: 'rewind',
     title: 'Rewind',
     tagline: 'Put competitive Fortnite history back in order.',
+    seo: {
+      title: 'Rewind: put competitive Fortnite history in order',
+      description:
+        'World Cup wins, first FNCS finals, signings, record years: moments from competitive Fortnite history. Put them back in order, oldest first.',
+    },
     icon: '⏪',
     intro: [
       'Moments from competitive Fortnite — a World Cup win, a first FNCS final, a signing, a best year for prize money. Put them in order, oldest at the top, then check.',
@@ -741,6 +795,11 @@ export const GAMES: GameMeta[] = [
     slug: 'irl',
     title: 'IRL',
     tagline: 'A real name. Which player is behind it?',
+    seo: {
+      title: 'IRL: guess the Fortnite pro from their real name',
+      description:
+        'A real name from the competitive Fortnite scene. Which pro player is behind it? Clues follow: nationality, age, organisations, titles.',
+    },
     icon: '🪪',
     intro: [
       'You get a real name. Name the player behind it.',
@@ -765,6 +824,11 @@ export const GAMES: GameMeta[] = [
     slug: 'transfer-window',
     title: 'Transfer Window',
     tagline: 'Every org a player signed for. Who made the moves?',
+    seo: {
+      title: 'Transfer Window: guess the Fortnite pro from their organisations',
+      description:
+        'Every organisation a competitive Fortnite player signed for, one at a time. Name the pro who made the moves.',
+    },
     icon: '🔁',
     intro: [
       'A player’s organisations are revealed one at a time. Name the player.',
@@ -796,6 +860,11 @@ export const GAMES: GameMeta[] = [
     slug: 'which-lobby',
     title: 'Which Lobby?',
     tagline: 'The leaderboard fills from the bottom up. Name the tournament.',
+    seo: {
+      title: 'Which Lobby? Guess the Fortnite tournament from its leaderboard',
+      description:
+        'An FNCS or LAN leaderboard revealed from the bottom up, the winner last. Name the competitive Fortnite tournament: the round and the region.',
+    },
     icon: '🏟️',
     intro: [
       'A tournament’s leaderboard is revealed from the bottom up, the winner last. Name the tournament.',
@@ -815,7 +884,76 @@ export const GAMES: GameMeta[] = [
     terms: ['major', 'lan', 'global'],
     Component: lazy(() => import('./which-lobby/WhichLobbyGame')),
   },
+  // The four below were added on 19 Dec 2026 (the user: "Add standings… Price is
+  // right I like as well, but better name… Link up… only through FNCS players…
+  // Duo match… for a specific tournament"). Their rules live in each game's
+  // meta.ts. GAME_IDEAS.md has the thinking behind them.
+  {
+    id: 'standings',
+    slug: 'standings',
+    title: 'Standings',
+    tagline: 'A tournament’s top 10, shuffled. Put it back in order.',
+    seo: {
+      title: 'Standings: sort the FNCS and World Cup top 10 | Fortnite quiz',
+      description:
+        'The top ten of an FNCS grand final, the Globals or the World Cup, shuffled. Put the competitive Fortnite teams back in the order they finished.',
+    },
+    icon: '🏆',
+    ...STANDINGS_RULES,
+    Component: lazy(() => import('./standings/StandingsGame')),
+  },
+  {
+    id: 'cash-out',
+    slug: 'cash-out',
+    title: 'Cash Out',
+    tagline: 'How much prize money has this pro won? Guess close.',
+    seo: {
+      title: 'Cash Out: guess how much Fortnite pros have earned',
+      description:
+        'Five competitive Fortnite pros, one question each: how much prize money have they won, in their career or in one year? The closer your guess, the more you score.',
+    },
+    icon: '💰',
+    ...CASH_OUT_RULES,
+    Component: lazy(() => import('./cash-out/CashOutGame')),
+  },
+  {
+    id: 'link-up',
+    slug: 'link-up',
+    title: 'Link Up',
+    tagline: 'Connect two pros through the teammates they played majors with.',
+    seo: {
+      title: 'Link Up: connect two Fortnite pros through their FNCS teammates',
+      description:
+        'Two competitive Fortnite pros who never played together. Link them through teammates from FNCS grand finals, the Globals and the World Cup, in as few steps as you can.',
+    },
+    icon: '🔗',
+    ...LINK_UP_RULES,
+    Component: lazy(() => import('./link-up/LinkUpGame')),
+  },
+  {
+    id: 'duo-match',
+    slug: 'duo-match',
+    title: 'Duo Match',
+    tagline: 'Twelve players from one tournament. Pair them into their duos.',
+    seo: {
+      title: 'Duo Match: pair the Fortnite pros into their FNCS duos',
+      description:
+        'Twelve players from one FNCS grand final, the Globals or the Duo World Cup. Pair the competitive Fortnite pros back into the six duos that played it.',
+    },
+    icon: '👯',
+    ...DUO_MATCH_RULES,
+    Component: lazy(() => import('./duo-match/DuoMatchGame')),
+  },
 ];
+
+/**
+ * The games a newcomer sees first on the home page, in this order (the user,
+ * 19 Dec 2026: "the most popular are higher lower, fortnitedle… I like tenite").
+ * The other three are the quickest to learn of the rest: one secret player,
+ * clues one at a time. The rest follow under "More games". Ids, so a rename
+ * does not lose a place; a hidden game is skipped.
+ */
+export const START_HERE: readonly string[] = ['higher-lower', 'wordle', 'tenaball', 'who-are-ya', 'career-path', 'guess-the-player'];
 
 /** The line every daily puzzle's rules open with. */
 export const DAILY_LINE =

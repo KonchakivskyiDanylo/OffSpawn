@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { poolSetup, sendStart, useRoundRecorder } from '@/analytics/client';
 import { GameShell } from '@/components/GameShell';
 import { GiveUpButton } from '@/components/GiveUpButton';
@@ -6,6 +6,7 @@ import { LiquipediaGate, RosterNote } from '@/components/LiquipediaGate';
 import { PlayerSearch } from '@/components/PlayerSearch';
 import { PoolSetup } from '@/components/PoolSetup';
 import { SecretCard } from '@/components/SecretCard';
+import { ChallengeNote, ShareRound } from '@/components/ShareRound';
 import { DailyEnd, DailyPending } from '@/components/DailyEnd';
 import { Banner, OptionCard, OptionGrid, Stat } from '@/components/ui';
 import { clueGrid, clueResult, snapClues } from '@/daily/clue-round';
@@ -13,13 +14,14 @@ import { useDailyRound, usePlayMode } from '@/daily/useDailyRound';
 import { restoreDaily } from './daily';
 import type { MajorResult, Majors } from '@/data/liquipedia/majors';
 import type { Pools } from '@/data/liquipedia/pools';
-import type { Roster } from '@/data/liquipedia/roster';
+import type { Roster, RosterPlayer } from '@/data/liquipedia/roster';
 import { useMajors } from '@/data/liquipedia/useMajors';
 import { usePools } from '@/data/liquipedia/usePools';
 import { useRoster } from '@/data/liquipedia/useRoster';
 import { rotationKey } from '@/games/shared/rotation';
 import { activePool, useEventMode } from '@/games/shared/mode';
 import { dealSecret, poolPlayers, poolScope, resolvePool, usePoolChoice } from '@/games/shared/pool';
+import { option, useChallenge, type Challenge } from '@/lib/challenge';
 import { moneyShort, ordinal, plural } from '@/lib/format';
 import { readLocal, writeLocal } from '@/lib/storage';
 import { getGame } from '@/games/registry';
@@ -71,12 +73,41 @@ export default function CareerPathGame() {
   );
 }
 
+/**
+ * The round a friend's challenge link names: the secret by page name, the
+ * clue order, and the seed the clues were drawn with — the same three give the
+ * same ten clues in the same order (`createGame`). Null for a link this game
+ * cannot deal: a player no longer on the roster, or one with no major.
+ */
+function readChallenge(
+  challenge: Challenge | null,
+  byId: ReadonlyMap<string, RosterPlayer>,
+  majors: Majors,
+): { secret: RosterPlayer; mode: Mode; seed: string } | null {
+  const secret = challenge ? byId.get(challenge.s) : undefined;
+  if (!challenge || !secret || majors.resultsFor(secret.id).length === 0) return null;
+  const seed = challenge.o?.seed;
+  return {
+    secret,
+    mode: option(challenge, 'mode', ['order', 'random'] as const, 'random'),
+    seed: typeof seed === 'string' && seed ? seed : secret.id,
+  };
+}
+
 function Game({ roster, majors, pools }: { roster: Roster; majors: Majors; pools: Pools | null }) {
   const [choice, setChoice] = usePoolChoice();
   const [event] = useEventMode();
-  const [mode, setMode] = useState<Mode>('random');
   const byId = useMemo(() => new Map(roster.players.map((player) => [player.id, player])), [roster]);
   const [dailyOn, setDailyOn] = usePlayMode('career-path');
+  // A challenge link opens straight onto the friend's round; the daily, when
+  // it is on, is the shared round and takes no links.
+  const { challenge, clear } = useChallenge();
+  const challenged = useMemo(
+    () => (dailyOn ? null : readChallenge(challenge, byId, majors)),
+    [dailyOn, challenge, byId, majors],
+  );
+  // The friend's clue order becomes this page's, so Next player carries on in it.
+  const [mode, setMode] = useState<Mode>(() => challenged?.mode ?? 'random');
   const daily = useDailyRound('career-path', {
     on: dailyOn,
     ready: true,
@@ -85,7 +116,27 @@ function Game({ roster, majors, pools }: { roster: Roster; majors: Majors; pools
     finished: (state) => state.status !== 'playing',
     result: clueResult,
   });
-  const [practice, setPractice] = useState<GameState | null>(null);
+  /**
+   * The seed the unlimited round's clues were drawn with, kept so its
+   * challenge link can draw the same ten. A friend's round starts from the
+   * initial state, with the link's seed.
+   */
+  const [seed, setSeed] = useState(() => challenged?.seed ?? '');
+  const [practice, setPractice] = useState<GameState | null>(() =>
+    challenged
+      ? createGame(challenged.secret, majors.resultsFor(challenged.secret.id), challenged.mode, majors, challenged.seed)
+      : null,
+  );
+  // A friend's round dealt from the initial state is a round started like any
+  // other. Counted once: StrictMode runs a mount effect twice on the dev server.
+  const counted = useRef(false);
+  useEffect(() => {
+    if (counted.current) return;
+    counted.current = true;
+    if (challenged && practice) sendStart('career-path', false);
+    // Once, on arriving with the link.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   /** Choosing which result's teammates the hint shows. */
   const [picking, setPicking] = useState(false);
   const game = dailyOn ? daily.state : practice;
@@ -94,7 +145,11 @@ function Game({ roster, majors, pools }: { roster: Roster; majors: Majors; pools
   useRoundRecorder('career-path', dailyOn ? daily.endedHere : game !== null && game.status !== 'playing', () => ({
     title: `Career Path — ${game!.secret.name}`,
     data: majors.generated,
-    setup: dailyOn ? { daily: daily.day, mode: game!.mode } : poolSetup(event, choice, game!.mode),
+    setup: dailyOn
+      ? { daily: daily.day, mode: game!.mode }
+      : challenged
+        ? { event, mode: game!.mode, challenge: true }
+        : poolSetup(event, choice, game!.mode),
     ...roundRecord(game!),
   }));
   const shell = { game: meta, dataNote: <RosterNote />, daily: { on: dailyOn, number: daily.number, setOn: setDailyOn } };
@@ -108,13 +163,14 @@ function Game({ roster, majors, pools }: { roster: Roster; majors: Majors; pools
   /** Who the guess box takes: every usual answer, plus the field's own when one is in force. */
   const answerable = useMemo(() => {
     const usual = majors.eligible(roster.players);
-    if (!field) return usual;
     const known = new Set(usual.map((player) => player.id));
-    return [
-      ...usual,
-      ...majors.inField(poolPlayers(roster, pools, event)).filter((player) => !known.has(player.id)),
-    ];
-  }, [roster, majors, field, pools, event]);
+    const listed = field
+      ? [...usual, ...majors.inField(poolPlayers(roster, pools, event)).filter((player) => !known.has(player.id))]
+      : usual;
+    // A friend's secret may come from a field this page is not in.
+    const friend = challenged?.secret;
+    return friend && !listed.some((player) => player.id === friend.id) ? [...listed, friend] : listed;
+  }, [roster, majors, field, pools, event, challenged]);
 
   const players = useMemo(
     () => resolvePool(roster, pools, event, choice, eligible, 10),
@@ -135,9 +191,13 @@ function Game({ roster, majors, pools }: { roster: Roster; majors: Majors; pools
     writeLocal(key, drawn.seen);
     setError(null);
     setPicking(false);
+    // A round of their own: the friend's link stops applying.
+    clear();
     sendStart('career-path', false);
-    setPractice(createGame(drawn.pick, majors.resultsFor(drawn.pick.id), mode, majors));
-  }, [players, pools, event, choice, majors, mode, field]);
+    const next = String(Date.now());
+    setSeed(next);
+    setPractice(createGame(drawn.pick, majors.resultsFor(drawn.pick.id), mode, majors, next));
+  }, [players, pools, event, choice, majors, mode, field, clear]);
 
   if (!game && dailyOn) {
     return (
@@ -219,7 +279,14 @@ function Game({ roster, majors, pools }: { roster: Roster; majors: Majors; pools
             <button type="button" className="icon-btn" onClick={start}>
               ↺ New player
             </button>
-            <button type="button" className="icon-btn" onClick={() => setPractice(null)}>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => {
+                clear();
+                setPractice(null);
+              }}
+            >
               ⚙ Setup
             </button>
           </>
@@ -227,6 +294,7 @@ function Game({ roster, majors, pools }: { roster: Roster; majors: Majors; pools
       }
     >
       <div className="stack">
+        {finished ? null : <ChallengeNote challenge={challenged ? challenge : null} />}
         <div className="stats">
           <Stat label="Clues used" value={`${finished ? game.earned : game.revealed}/${game.clues.length}`} />
           <Stat label="Guesses" value={short ? `${game.guesses.length}/${MIN_GUESSES}` : game.guesses.length} />
@@ -348,9 +416,35 @@ function Game({ roster, majors, pools }: { roster: Roster; majors: Majors; pools
                 grid={clueGrid(game)}
               />
             ) : (
-              <button type="button" className="btn btn--primary btn--lg btn--block" onClick={start}>
-                Next player
-              </button>
+              <>
+                <ChallengeNote challenge={challenged ? challenge : null} done />
+                {/*
+                  The link carries the secret, the clue order and the seed, so
+                  the friend reads the same ten results in the same order. The
+                  text says how many clues it took, never who it was.
+                */}
+                <ShareRound
+                  game={meta}
+                  lines={[
+                    `${game.mode === 'order' ? 'Order' : 'Random'} · ${
+                      game.status === 'won'
+                        ? `got it on ${game.earned} of ${plural(game.clues.length, 'clue')}`
+                        : game.gaveUp
+                          ? `gave up after ${game.earned} of ${plural(game.clues.length, 'clue')}`
+                          : `missed it with all ${plural(game.clues.length, 'clue')} out`
+                    }`,
+                    ...clueGrid(game),
+                  ]}
+                  challenge={{
+                    s: game.secret.id,
+                    o: { mode: game.mode, seed },
+                    b: clueResult(game).score,
+                  }}
+                />
+                <button type="button" className="btn btn--primary btn--lg btn--block" onClick={start}>
+                  Next player
+                </button>
+              </>
             )}
           </div>
         ) : (

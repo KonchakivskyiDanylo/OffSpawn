@@ -1,6 +1,8 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { poolSetup, sendStart, useRoundRecorder } from '@/analytics/client';
+import { CountryBadge } from '@/components/CountryBadge';
 import { GameShell } from '@/components/GameShell';
+import { ChallengeNote, ShareRound } from '@/components/ShareRound';
 import { GiveUpButton } from '@/components/GiveUpButton';
 import { LiquipediaGate, RosterNote } from '@/components/LiquipediaGate';
 import { PlayerAvatar } from '@/components/PlayerAvatar';
@@ -10,6 +12,7 @@ import { SecretCard } from '@/components/SecretCard';
 import { DailyEnd, DailyPending } from '@/components/DailyEnd';
 import { Banner, OptionCard, OptionGrid, Stat } from '@/components/ui';
 import { clueGrid, clueResult, snapClues } from '@/daily/clue-round';
+import { option, useChallenge } from '@/lib/challenge';
 import { useDailyRound, usePlayMode } from '@/daily/useDailyRound';
 import { restoreDaily } from './daily';
 import type { Facts } from '@/data/liquipedia/facts';
@@ -34,7 +37,9 @@ import {
   MIN_CLUES,
   MIN_TOURNAMENTS,
   revealNext,
+  takeCountryHint,
   showsMatches,
+  canHintCountry,
   submitGuess,
   type GameState,
   type Mode,
@@ -104,13 +109,21 @@ function Game({
     result: clueResult,
   });
   const [practice, setPractice] = useState<GameState | null>(null);
+  /** The seed the round on screen was dealt with, so a challenge link can deal it again. */
+  const [seed, setSeed] = useState('');
+  const { challenge, clear: clearChallenge } = useChallenge();
+  const [challenged, setChallenged] = useState(false);
   const game = dailyOn ? daily.state : practice;
   const setGame = (next: GameState) => (dailyOn ? daily.setState(next) : setPractice(next));
 
   useRoundRecorder('who-are-ya', dailyOn ? daily.endedHere : game !== null && game.status !== 'playing', () => ({
     title: `${meta.title} — ${game!.secret.name}`,
     data: teammates.generated,
-    setup: dailyOn ? { daily: daily.day, mode: game!.mode } : poolSetup(event, choice, game!.mode),
+    setup: dailyOn
+      ? { daily: daily.day, mode: game!.mode }
+      : challenged
+        ? { mode: game!.mode, challenge: true }
+        : poolSetup(event, choice, game!.mode),
     ...roundRecord(game!),
   }));
   const [error, setError] = useState<string | null>(null);
@@ -170,9 +183,35 @@ function Game({
     }
     writeLocal(key, drawn.seen);
     setError(null);
+    clearChallenge();
+    setChallenged(false);
     sendStart('who-are-ya', false);
-    setPractice(createGame(drawn.pick, cluesFor(drawn.pick.id), mode));
-  }, [players, pools, event, choice, cluesFor, mode, field]);
+    const dealt = String(Date.now());
+    setSeed(dealt);
+    setPractice(createGame(drawn.pick, cluesFor(drawn.pick.id), mode, dealt));
+  }, [players, pools, event, choice, cluesFor, mode, field, clearChallenge]);
+
+  /**
+   * A challenge link deals the friend's round: the same player, clue order and
+   * seed, so the same teammates come in the same order. Looked up by page
+   * name rather than drawn, so the rotation is left alone. A player this data
+   * no longer has teammates for is ignored, and the setup shows.
+   */
+  const tried = useRef(false);
+  useEffect(() => {
+    if (!challenge || dailyOn || tried.current) return;
+    tried.current = true;
+    const secret = byId.get(challenge.s);
+    const linkMode = option(challenge, 'mode', ['easy', 'hard', 'random'] as const, 'easy');
+    const linkSeed = typeof challenge.o?.seed === 'string' ? challenge.o.seed : challenge.s;
+    const round = secret ? createGame(secret, cluesFor(secret.id), linkMode, linkSeed) : null;
+    if (!round) return;
+    setMode(linkMode);
+    setSeed(linkSeed);
+    setChallenged(true);
+    sendStart('who-are-ya', false);
+    setPractice(round);
+  }, [challenge, dailyOn, byId, cluesFor]);
 
   if (!game && dailyOn) {
     return (
@@ -246,7 +285,14 @@ function Game({
             <button type="button" className="icon-btn" onClick={start}>
               ↺ New player
             </button>
-            <button type="button" className="icon-btn" onClick={() => setPractice(null)}>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => {
+                clearChallenge();
+                setPractice(null);
+              }}
+            >
               ⚙ Setup
             </button>
           </>
@@ -254,6 +300,7 @@ function Game({
       }
     >
       <div className="stack">
+        {!dailyOn && challenged ? <ChallengeNote challenge={challenge} done={finished} /> : null}
         <div className="stats">
           <Stat label="Clues used" value={`${finished ? game.earned : game.revealed}/${game.clues.length}`} />
           <Stat label="Guesses" value={short ? `${game.guesses.length}/${MIN_GUESSES}` : game.guesses.length} />
@@ -313,6 +360,13 @@ function Game({
               {game.clues.length - game.earned === 1 ? 'was' : 'were'} still to come.
             </p>
           ) : null}
+          {game.countryHint ? (
+            <p className="wy-country" aria-live="polite">
+              🌍 Hint: the player represents{' '}
+              {game.secret.country ? <CountryBadge code={game.secret.country} name={game.secret.countryName} /> : null}{' '}
+              <strong>{game.secret.countryName ?? 'no country on record'}</strong>.
+            </p>
+          ) : null}
           {short && !finished ? (
             <p className="tiny faint" style={{ margin: 0 }}>
               A short list: {plural(game.clues.length, 'teammate')} on record. You still get {MIN_GUESSES}{' '}
@@ -352,9 +406,29 @@ function Game({
                 grid={clueGrid(game)}
               />
             ) : (
-              <button type="button" className="btn btn--primary btn--lg btn--block" onClick={start}>
-                Next player
-              </button>
+              <>
+                {/* Never the name: the friend is about to guess it. */}
+                <ShareRound
+                  game={meta}
+                  lines={[
+                    game.status === 'won'
+                      ? `Got the player on ${game.earned} of ${game.clues.length} teammates`
+                      : game.gaveUp
+                        ? `Gave up after ${game.earned} of ${game.clues.length} teammates`
+                        : `Missed the player after all ${game.clues.length} teammates`,
+                    ...(game.countryHint ? ['🌍 with the country hint'] : []),
+                    ...clueGrid(game),
+                  ]}
+                  challenge={{
+                    s: game.secret.id,
+                    o: { mode: game.mode, seed: seed || game.secret.id },
+                    b: game.status === 'won' ? `the player on ${game.earned} of ${game.clues.length} clues` : 'a miss',
+                  }}
+                />
+                <button type="button" className="btn btn--primary btn--lg btn--block" onClick={start}>
+                  Next player
+                </button>
+              </>
             )}
           </div>
         ) : (
@@ -381,6 +455,11 @@ function Game({
               </button>
               <GiveUpButton onGiveUp={() => setGame(giveUp(game))} variant="danger" />
             </div>
+            {canHintCountry(game) ? (
+              <button type="button" className="btn btn--ghost" onClick={() => setGame(takeCountryHint(game))}>
+                🌍 Hint: their country{cluesLeft(game) > 0 ? ' (reveals the next teammate too)' : ''}
+              </button>
+            ) : null}
           </div>
         )}
 

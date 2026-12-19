@@ -9,8 +9,9 @@ import { isDailyOn, type DailyGame } from '@/daily/types';
 import { useCountdown, useToday } from '@/daily/useDay';
 import { usePlayMode } from '@/daily/useDailyRound';
 import { loadRoster } from '@/data/liquipedia/roster';
-import { VISIBLE_GAMES, type GameMeta } from '@/games/registry';
+import { getGame, START_HERE, VISIBLE_GAMES, type GameMeta } from '@/games/registry';
 import { HOME_META, usePageMeta } from '@/lib/seo';
+import { StreakLine } from '@/components/Streak';
 import '@/components/daily.css';
 
 /**
@@ -61,6 +62,10 @@ export function Home() {
   const daily = siteDaily && dailies.length > 0;
   usePrefetch(today, daily);
   const countdown = useCountdown();
+  const starters = START_HERE.map((id) => getGame(id)).filter(
+    (game): game is GameMeta => Boolean(game) && VISIBLE_GAMES.includes(game!),
+  );
+  const others = VISIBLE_GAMES.filter((game) => !starters.includes(game));
 
   // Read through the shared store, so finishing a puzzle in another tab ticks it here too.
   const all = useDailyLogs();
@@ -82,14 +87,37 @@ export function Home() {
               📅 Daily puzzles start on {LAUNCH}: one a day in every game, the same for everyone.
             </p>
           ) : null}
+          <StreakLine />
         </section>
 
         <ModePicker />
 
-        <section className="game-grid">
-          {VISIBLE_GAMES.map((game) => (
-            <GameCard key={game.id} game={game} />
-          ))}
+        {/*
+          Six to start with, then the rest (the user, 19 Dec 2026: "19 equal
+          cards is a lot for a newcomer… the most popular are higher lower,
+          fortnitedle… I like tenite"). `START_HERE` in the registry picks them.
+        */}
+        <section className="stack">
+          <div>
+            <h2 className="home-section__title">Start here</h2>
+            <p className="small muted" style={{ margin: 0 }}>
+              The quickest to pick up. Each round takes a minute or two.
+            </p>
+          </div>
+          <div className="game-grid game-grid--start">
+            {starters.map((game) => (
+              <GameCard key={game.id} game={game} featured />
+            ))}
+          </div>
+        </section>
+
+        <section className="stack">
+          <h2 className="home-section__title">More games</h2>
+          <div className="game-grid">
+            {others.map((game) => (
+              <GameCard key={game.id} game={game} />
+            ))}
+          </div>
         </section>
       </div>
     );
@@ -185,9 +213,9 @@ export function Home() {
 }
 
 /** A game's card, for the games that are not a daily puzzle. */
-function GameCard({ game }: { game: GameMeta }) {
+function GameCard({ game, featured = false }: { game: GameMeta; featured?: boolean }) {
   return (
-    <Link to={`/game/${game.slug}`} className="game-card">
+    <Link to={`/game/${game.slug}`} className={`game-card${featured ? ' game-card--featured' : ''}`}>
       <span className="game-card__icon" aria-hidden="true">
         {game.icon}
       </span>

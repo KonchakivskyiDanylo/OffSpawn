@@ -1,0 +1,343 @@
+/*
+ * Cash Out: one player card, a guess on a log-scale slider, then the real
+ * number against the guess on the same scale.
+ *
+ * Capped at 560px: a slider wider than that is a long way to drag a thumb for
+ * no extra precision, and the end table reads best narrow.
+ */
+
+.cash-play {
+  max-width: 560px;
+  margin: 0 auto;
+  width: 100%;
+}
+
+/* For the live region: read out, not shown — the same words are on screen already. */
+.cash-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.cash-label {
+  font-size: 0.68rem;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+  font-weight: 700;
+}
+
+/* ---------------------------------------------------------------- player -- */
+
+.cash-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+}
+.cash-card__ask {
+  font-size: 0.72rem;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  font-weight: 700;
+  color: var(--primary);
+}
+.cash-card__name {
+  margin: 0;
+  font-size: 1.6rem;
+  overflow-wrap: anywhere;
+}
+.cash-card__facts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+.cash-card__facts .chip {
+  white-space: normal;
+}
+.cash-card__question {
+  margin: 4px 0 0;
+  font-size: 0.92rem;
+  color: var(--text-muted);
+}
+.cash-card__question strong {
+  color: var(--text);
+}
+
+/* ----------------------------------------------------------------- guess -- */
+
+.cash-guess__value {
+  text-align: center;
+  font-size: 2.4rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+}
+
+.cash-slider {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  gap: 10px;
+  align-items: start;
+}
+.cash-slider__step {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 1.4rem;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+.cash-slider__step:hover:not(:disabled) {
+  border-color: var(--primary);
+}
+.cash-slider__step:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.cash-slider__track {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+/* Tall, so a thumb is easy to catch with a finger; the native track keeps it working everywhere. */
+.cash-slider__input {
+  width: 100%;
+  height: 44px;
+  margin: 0;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+/* The thumb's centre never reaches the input's edges, so the ticks under it are inset to match. */
+.cash-slider .cash-scale {
+  margin: 0 8px;
+}
+
+.cash-scale {
+  position: relative;
+  height: 1.1rem;
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+.cash-scale__tick {
+  position: absolute;
+  top: 0;
+  white-space: nowrap;
+}
+
+.cash-guess__warn {
+  margin: 0;
+  color: var(--danger);
+}
+
+.cash-hint {
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--warning) 40%, var(--border));
+  background: var(--warning-soft);
+  font-size: 0.9rem;
+}
+
+/* ---------------------------------------------------------------- reveal -- */
+
+.cash-reveal--good {
+  border-color: color-mix(in srgb, var(--success) 50%, var(--border));
+}
+.cash-reveal--near {
+  border-color: color-mix(in srgb, var(--warning) 50%, var(--border));
+}
+.cash-reveal--far {
+  border-color: color-mix(in srgb, var(--danger) 50%, var(--border));
+}
+
+.cash-reveal__numbers {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: end;
+}
+.cash-reveal__real,
+.cash-reveal__guess {
+  font-size: 1.3rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+.cash-reveal__real {
+  color: var(--success);
+}
+.cash-reveal__guess {
+  color: var(--primary);
+}
+.cash-reveal__points {
+  text-align: right;
+  font-size: 1.3rem;
+  font-weight: 800;
+}
+
+.cash-reveal__line {
+  margin: 0;
+  text-align: center;
+}
+.cash-reveal__fact {
+  margin: 0;
+  text-align: center;
+}
+
+.cash-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 2px;
+}
+.cash-bar__labels {
+  position: relative;
+  height: 1.1rem;
+}
+.cash-bar__label {
+  position: absolute;
+  top: 0;
+  font-size: 0.72rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.cash-bar__label--real {
+  color: var(--success);
+}
+.cash-bar__label--you {
+  color: var(--primary);
+}
+.cash-bar__track {
+  position: relative;
+  height: 10px;
+  margin: 4px 0;
+  border-radius: 999px;
+  background: var(--surface-3);
+}
+.cash-bar__zone,
+.cash-bar__gap {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+}
+/* Within 10% of the real number: where a guess scores the lot. */
+.cash-bar__zone {
+  min-width: 3px;
+  background: var(--success-soft);
+}
+.cash-bar__gap--good {
+  background: color-mix(in srgb, var(--success) 35%, transparent);
+}
+.cash-bar__gap--near {
+  background: color-mix(in srgb, var(--warning) 35%, transparent);
+}
+.cash-bar__gap--far {
+  background: color-mix(in srgb, var(--danger) 35%, transparent);
+}
+.cash-bar__mark {
+  position: absolute;
+  top: -5px;
+  bottom: -5px;
+  width: 4px;
+  margin-left: -2px;
+  border-radius: 2px;
+}
+.cash-bar__mark--real {
+  background: var(--success);
+}
+.cash-bar__mark--you {
+  background: var(--primary);
+}
+
+/* ------------------------------------------------------------------- end -- */
+
+.cash-total {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  text-align: center;
+}
+.cash-total__value {
+  font-size: 3rem;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1.05;
+}
+.cash-total__max {
+  font-size: 1.4rem;
+  color: var(--text-faint);
+}
+.cash-total__row {
+  font-size: 1.3rem;
+  letter-spacing: 0.12em;
+}
+
+.cash-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+.cash-table th {
+  padding: 10px 12px;
+  text-align: left;
+  font-size: 0.68rem;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+  border-bottom: 1px solid var(--border);
+}
+.cash-table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+}
+.cash-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+.cash-table th.cash-table__num,
+.cash-table__num {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.cash-table__name {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.cash-table__pts {
+  font-weight: 800;
+}
+
+@media (max-width: 480px) {
+  .cash-guess__value {
+    font-size: 2rem;
+  }
+  .cash-reveal__real,
+  .cash-reveal__guess,
+  .cash-reveal__points {
+    font-size: 1.1rem;
+  }
+  .cash-table th,
+  .cash-table td {
+    padding: 9px 8px;
+  }
+  .cash-table {
+    font-size: 0.84rem;
+  }
+}

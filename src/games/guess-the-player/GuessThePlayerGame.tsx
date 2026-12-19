@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { EXPORT_DATE } from '@/data/liquipedia/roster';
 import { poolSetup, sendStart, useRoundRecorder } from '@/analytics/client';
 import { GameShell } from '@/components/GameShell';
@@ -8,6 +8,7 @@ import { LiquipediaGate, RosterNote } from '@/components/LiquipediaGate';
 import { PlayerAvatar } from '@/components/PlayerAvatar';
 import { PlayerSearch } from '@/components/PlayerSearch';
 import { PoolSetup } from '@/components/PoolSetup';
+import { ChallengeNote, ShareRound } from '@/components/ShareRound';
 import { Banner, Hearts, OptionCard, OptionGrid, Stat } from '@/components/ui';
 import type { Facts } from '@/data/liquipedia/facts';
 import type { Pools } from '@/data/liquipedia/pools';
@@ -22,7 +23,8 @@ import { useSocials } from '@/data/useSocials';
 import { rotationKey } from '@/games/shared/rotation';
 import { activePool, useEventMode } from '@/games/shared/mode';
 import { dealSecret, poolPlayers, poolScope, resolvePool, usePoolChoice } from '@/games/shared/pool';
-import { playerMoney } from '@/lib/format';
+import { option, useChallenge } from '@/lib/challenge';
+import { playerMoney, plural } from '@/lib/format';
 import { readLocal, writeLocal } from '@/lib/storage';
 import { getGame } from '@/games/registry';
 import {
@@ -71,6 +73,23 @@ const MODES: { id: FeedbackMode; label: string; hint: string }[] = [
 ];
 
 /** The optional columns, for whichever of their files have arrived. */
+/**
+ * The round as a share line and a grid: one square a guess, the right one
+ * green. Never the player's name — the friend is about to guess them.
+ */
+function shareLines(game: GameState): string[] {
+  const guesses = plural(game.rows.length, 'guess', 'guesses');
+  return [
+    game.status === 'won'
+      ? `Found the player in ${guesses}`
+      : livesLeft(game) === 0
+        ? `Missed the player in ${guesses}`
+        : `Gave up after ${guesses}`,
+    // No row for a round given up before the first guess.
+    ...(game.rows.length ? [game.rows.map((row) => (row.correct ? '🟩' : '🟥')).join('')] : []),
+  ];
+}
+
 function extrasFrom(facts: Facts | null, teammates: Teammates | null, socials: Socials | null): Extras {
   return {
     fncsFinals: facts ? (id) => facts.of(id).fncsApps : undefined,
@@ -123,11 +142,18 @@ function Game({
   const [event] = useEventMode();
   const [mode, setMode] = useState<FeedbackMode>('direction');
   const [game, setGame] = useState<GameState | null>(null);
+  const { challenge, clear } = useChallenge();
+  /** The round on screen came from a friend's link. */
+  const [challenged, setChallenged] = useState(false);
+  /** A link is waiting on the optional files before it can deal; the setup stays out of the way. */
+  const [opening, setOpening] = useState(() => challenge !== null);
+  const tried = useRef(false);
 
   useRoundRecorder('guess-the-player', game !== null && game.status !== 'playing', () => ({
     title: `Guess the Player — ${game!.secret.name}`,
     data: EXPORT_DATE,
-    setup: poolSetup(event, choice, game!.mode),
+    // A friend's round was not drawn from this player's pool: only the mode applies.
+    setup: challenged ? { mode: game!.mode, challenge: true } : poolSetup(event, choice, game!.mode),
     ...roundRecord(game!),
   }));
   const [error, setError] = useState<string | null>(null);
@@ -150,6 +176,9 @@ function Game({
   }, [roster, pools, event]);
 
   const start = useCallback(() => {
+    // A round of the player's own: the friend's link no longer applies.
+    clear();
+    setChallenged(false);
     // A no-repeat cycle per pool, so the same secret does not come round twice
     // in an evening. See `games/shared/rotation.ts`.
     const key = rotationKey(meta.id, ...poolScope(event, choice));
@@ -162,7 +191,34 @@ function Game({
     setError(null);
     sendStart('guess-the-player', false);
     setGame(gameFor(drawn.pick, mode, extras));
-  }, [players, pools, event, choice, mode, extras]);
+  }, [players, pools, event, choice, mode, extras, clear]);
+
+  /*
+   * A friend's link names the secret player by page name and the feedback
+   * style: that round is dealt directly, outside the rotation (which is this
+   * player's own and is left alone). It waits for the optional files, as Start
+   * does, so the friend gets the same columns.
+   */
+  useEffect(() => {
+    if (!challenge || tried.current || !settled) return;
+    tried.current = true;
+    setOpening(false);
+    const secret = roster.players.find((player) => player.id === challenge.s);
+    if (!secret) return;
+    const linkMode = option(challenge, 'mode', ['exact', 'direction'] as const, 'direction');
+    sendStart('guess-the-player', false);
+    setMode(linkMode);
+    setChallenged(true);
+    setGame(gameFor(secret, linkMode, extras));
+  }, [challenge, settled, roster, extras]);
+
+  if (!game && opening) {
+    return (
+      <GameShell game={meta} dataNote={<RosterNote />}>
+        <p className="center muted">Loading your friend’s player…</p>
+      </GameShell>
+    );
+  }
 
   if (!game) {
     return (
@@ -221,12 +277,21 @@ function Game({
       game={meta}
       dataNote={<RosterNote />}
       toolbar={
-        <button type="button" className="icon-btn" onClick={() => setGame(null)}>
+        <button
+          type="button"
+          className="icon-btn"
+          onClick={() => {
+            clear();
+            setChallenged(false);
+            setGame(null);
+          }}
+        >
           ↺ New player
         </button>
       }
     >
       <div className="stack">
+        {challenged ? <ChallengeNote challenge={challenge} done={finished} /> : null}
         <div className="stats">
           <Stat label="Lives" value={<Hearts left={livesLeft(game)} total={MAX_GUESSES} />} />
           <Stat label="Mode" value={game.mode === 'exact' ? 'Exact' : 'Direction'} />
@@ -292,6 +357,15 @@ function Game({
                 </div>
               </div>
             </div>
+            <ShareRound
+              game={meta}
+              lines={shareLines(game)}
+              challenge={{
+                s: game.secret.id,
+                o: { mode: game.mode },
+                b: game.status === 'won' ? `it in ${plural(game.rows.length, 'guess', 'guesses')}` : 'a miss',
+              }}
+            />
             <button type="button" className="btn btn--primary btn--lg btn--block" onClick={start}>
               Next player
             </button>

@@ -113,3 +113,17 @@
   .ttt-cell--offered { animation: none; }
   .ttt-cell--filled { animation: none; }
 }
+
+/* A hint standing on an empty cell: the first letter and the length of a player who fits it. */
+.ttt-cell__hint {
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+/* The Hint button beside Give up, greyed out when it would spend the last life. */
+.ttt-hint:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}

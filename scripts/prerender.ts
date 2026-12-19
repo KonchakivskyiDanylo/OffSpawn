@@ -90,10 +90,54 @@ function privacyBody(): string {
   ].join('');
 }
 
+/**
+ * What the page is, for search engines that read schema.org: the site on the
+ * home page (its name in results, and the games it holds), each game as a free
+ * web game. `<` is escaped so no text can close the script tag.
+ */
+function jsonLd(data: unknown): string {
+  return `<script type="application/ld+json">${JSON.stringify(data).replace(/</g, '\\u003c')}</script>`;
+}
+
+function homeLd(): unknown {
+  return [
+    { '@context': 'https://schema.org', '@type': 'WebSite', name: 'OffSpawn', url: `${SITE_URL}/`, description: HOME_META.description },
+    {
+      '@context': 'https://schema.org',
+      '@type': 'ItemList',
+      name: 'Competitive Fortnite puzzle games',
+      itemListElement: VISIBLE_GAMES.map((game, index) => ({
+        '@type': 'ListItem',
+        position: index + 1,
+        name: game.title,
+        url: `${SITE_URL}/game/${game.slug}`,
+      })),
+    },
+  ];
+}
+
+function gameLd(game: GameMeta): unknown {
+  const meta = gameMeta(game);
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'WebApplication',
+    name: game.title,
+    description: meta.description,
+    url: SITE_URL + meta.path,
+    image: meta.image ? SITE_URL + meta.image : undefined,
+    applicationCategory: 'GameApplication',
+    operatingSystem: 'Any',
+    isAccessibleForFree: true,
+    offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+    publisher: { '@type': 'Organization', name: 'OffSpawn', url: SITE_URL },
+  };
+}
+
 /** The built page with this page's head and words. */
-function page(shell: string, meta: PageMeta, body: string): string {
+function page(shell: string, meta: PageMeta, body: string, ld?: unknown): string {
   const head = [
     ...(meta.path === null ? [] : [`<link rel="canonical" href="${esc(SITE_URL + meta.path)}" />`]),
+    ...(ld ? [jsonLd(ld)] : []),
     ...metaTags(meta)
       .filter((tag) => tag.key !== 'description')
       .map((tag) => `<meta ${tag.attr}="${tag.key}" content="${esc(tag.content)}" />`),
@@ -128,21 +172,22 @@ if (!shell.includes('<div id="root"></div>')) {
   throw new Error('prerender: dist/index.html is not a fresh build — run vite build first');
 }
 
-const pages: { file: string; meta: PageMeta; body: string; priority: string; changefreq: string }[] = [
-  { file: 'index.html', meta: HOME_META, body: homeBody(), priority: '1.0', changefreq: 'daily' },
+const pages: { file: string; meta: PageMeta; body: string; priority: string; changefreq: string; ld?: unknown }[] = [
+  { file: 'index.html', meta: HOME_META, body: homeBody(), priority: '1.0', changefreq: 'daily', ld: homeLd() },
   ...VISIBLE_GAMES.map((game) => ({
     file: `game/${game.slug}/index.html`,
     meta: gameMeta(game),
     body: gameBody(game),
     priority: '0.8',
     changefreq: 'weekly',
+    ld: gameLd(game),
   })),
   { file: 'credits/index.html', meta: CREDITS_META, body: creditsBody(), priority: '0.3', changefreq: 'monthly' },
   { file: 'privacy/index.html', meta: PRIVACY_META, body: privacyBody(), priority: '0.2', changefreq: 'yearly' },
 ];
 
-for (const { file, meta, body } of pages) {
-  await write(path.join(DIST, file), page(shell, meta, body));
+for (const { file, meta, body, ld } of pages) {
+  await write(path.join(DIST, file), page(shell, meta, body, ld));
 }
 
 const today = new Date().toISOString().slice(0, 10);

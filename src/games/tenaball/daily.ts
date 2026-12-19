@@ -192,6 +192,8 @@ export interface Snapshot {
   /** Absent from a round saved while the daily had `HARD_LIVES` (before 13 Oct 2026). */
   maxLives?: number;
   status: GameState['status'];
+  /** Ranks hinted (flag or first letter). Absent before 19 Dec 2026. */
+  hinted?: number[];
 }
 
 export function restoreDaily(
@@ -222,6 +224,7 @@ export function restoreDaily(
     lives: playing ? saved.lives + DAILY_LIVES - was : saved.lives,
     maxLives: playing ? DAILY_LIVES : was,
     status: saved.status,
+    hinted: new Set(saved.hinted ?? []),
   };
 }
 
@@ -233,6 +236,7 @@ export function snapshot(state: GameState): Snapshot {
     lives: state.lives,
     maxLives: state.maxLives,
     status: state.status,
+    hinted: [...state.hinted],
   };
 }
 

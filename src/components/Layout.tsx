@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useLocalState } from '@/lib/storage';
 import { ModeChip } from './EventMode';
+import { StreakChip } from './Streak';
 import { Footer } from './Footer';
 import { SideNav } from './SideNav';
 import { SupportButton } from './Support';
@@ -92,6 +93,7 @@ export function Layout({ children }: { children: ReactNode }) {
           <div className="spacer" />
           {/* Only renders when an event mode is in force — see `EventMode`. */}
           <ModeChip />
+          <StreakChip />
           <SupportButton />
           <button
             type="button"
