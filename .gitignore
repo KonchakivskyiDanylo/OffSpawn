@@ -27,6 +27,8 @@ liquipedia_data/clean_data/fortnite/*
 !liquipedia_data/clean_data/fortnite/rankings.json
 !liquipedia_data/clean_data/fortnite/pools.json
 !liquipedia_data/clean_data/fortnite/bios.json
+# DreamHack, Gamers8 and the big LANs Epic did not run (Standings, Pyramid).
+!liquipedia_data/clean_data/fortnite/side_events.json
 # Each player's YouTube and Twitch links (Liquipedia's). Never the counts:
 # socials.json stays out of git, see server/socials.ts.
 !liquipedia_data/clean_data/fortnite/links.json

@@ -180,6 +180,55 @@ button.std-card:focus-visible {
   cursor: default;
 }
 
+/*
+ * Locked by the player: their guess, held in place until they unlock it or a
+ * check rules on it. Dashed and blue, so it never reads as the green "a check
+ * said this is right".
+ */
+.std-card--pinned {
+  border-style: dashed;
+  border-color: var(--primary);
+  cursor: default;
+}
+.std-card__grip--off {
+  visibility: hidden;
+}
+
+/* The player's own lock, between the card and the ▲ ▼ column. */
+.std-pin {
+  flex: 0 0 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  font-size: 0.95rem;
+  line-height: 1;
+  cursor: pointer;
+  /* Faint while off: ten of them should not shout over the teams. */
+  opacity: 0.55;
+}
+.std-pin:hover,
+.std-pin--on {
+  opacity: 1;
+}
+.std-pin--on {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+.std-pin:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+/* A green row keeps the column's width so the cards line up. */
+.std-pin--none {
+  border-color: transparent;
+  background: none;
+  cursor: default;
+}
+
 /* Where a dragged team will land: a bar above or below the row. */
 .std-row--drop-before::before,
 .std-row--drop-after::after {
@@ -235,6 +284,22 @@ button.std-card:focus-visible {
 }
 .std-card--static {
   cursor: default;
+}
+/* Right, but only on a later check: green, paler. */
+.std-row--later .std-card {
+  border-color: rgba(34, 197, 94, 0.35);
+  background: var(--success-soft);
+  border-style: dashed;
+}
+.std-row--hinted .std-card {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+.std-breakdown {
+  line-height: 1.6;
+}
+.std-breakdown__item {
+  white-space: nowrap;
 }
 .std-row--near .std-card {
   border-color: rgba(234, 179, 8, 0.55);
@@ -391,7 +456,11 @@ button.std-card:focus-visible {
     font-size: 0.68rem;
   }
   .std-row__moves {
-    flex-basis: 36px;
+    flex-basis: 32px;
+  }
+  .std-pin {
+    flex-basis: 32px;
+    font-size: 0.85rem;
   }
   .std-duel__team {
     padding: 12px 6px;

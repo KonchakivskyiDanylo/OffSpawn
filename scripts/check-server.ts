@@ -14,14 +14,104 @@ import { request as httpRequest } from 'node:http';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { RECORD_VERSION, type RoundRecord } from '@/analytics/types';
-import { dayKey } from '@/daily/day';
+import { aggregate } from '@/analytics/aggregate';
+import { RECORD_VERSION, type GameId, type Outcome, type RoundRecord, type Setup, type Stored } from '@/analytics/types';
+import { addDays, dayKey } from '@/daily/day';
 import { gamesOn, LIVE_DAILY, type DailySet } from '@/daily/types';
 
 const problems: string[] = [];
 const check = (ok: boolean, message: string) => {
   if (!ok) problems.push(message);
 };
+
+// ---- the dashboard's tables for the newest games, from made-up rounds
+// No server needed: `aggregate` is what the dashboard route runs. A few
+// rounds per game with numbers easy to work out by hand, plus records with
+// fields missing, which must cost themselves and nothing else.
+{
+  const rounds: Stored<RoundRecord>[] = [];
+  const add = (game: GameId, outcome: Outcome, r: unknown, setup: Setup = {}) =>
+    rounds.push({
+      id: rounds.length + 1,
+      at: new Date().toISOString(),
+      body: { v: RECORD_VERSION, game, app: 'check', data: 'check', setup, outcome, r } as RoundRecord,
+    });
+  const ref = (id: string) => ({ id, name: id });
+  const team = (id: string, placed: boolean) => ({ id, name: id.replace('|', ' & '), placed });
+
+  // Standings: one tournament twice, and two Head to Head runs.
+  add('standings', 'won', { puzzle: ref('Cup'), items: [team('a|b', true), team('c|d', true)], checks: 1, hints: 0, score: 100 }, { level: 'easy', mode: 'sort' });
+  add('standings', 'lost', { puzzle: ref('Cup'), items: [team('c|d', false), team('a|b', true)], checks: 3, hints: 2, score: 60 }, { level: 'easy', mode: 'sort' });
+  add('standings', 'cleared', { puzzle: ref('h2h:1'), items: [{ id: 'Cup|1|2', name: 'Cup: x vs y', placed: true }], score: 7 }, { level: 'hard', mode: 'h2h' });
+  add('standings', 'cleared', { puzzle: ref('h2h:2'), items: [{ id: 'Cup|2|1', name: 'Cup: y vs x', placed: false }], score: 9 }, { level: 'hard', mode: 'h2h' });
+  // Cash Out: Bugha guessed at 2× and 4× his real $1M, Mongraal bang on.
+  const priced = (id: string, actual: number, guess: number, points: number) => ({ item: ref(id), actual, guess, points });
+  add('cash-out', 'cleared', { category: ref('career'), answers: [priced('Bugha', 1_000_000, 2_000_000, 57), priced('Mongraal', 500_000, 500_000, 100)], score: 157, hints: 1 }, { level: 'easy', category: 'career' });
+  add('cash-out', 'cleared', { category: ref('career'), answers: [priced('Bugha', 1_000_000, 4_000_000, 14)], score: 14, hints: 0 }, { level: 'easy', category: 'career' });
+  // Link Up: par 2, won in 3 links through m1 and m2, then lost with a wrong name.
+  add('link-up', 'won', { from: ref('A'), to: ref('Z'), par: 2, chain: [ref('A'), ref('m1'), ref('m2'), ref('Z')], wrong: [], hints: 1 }, { level: 'medium' });
+  add('link-up', 'lost', { from: ref('A'), to: ref('Z'), par: 2, chain: [ref('A'), ref('m1')], wrong: [ref('Bugha'), ref('Bugha')], hints: 0 }, { level: 'medium' });
+  // Duo Match: an old duos board, and a trios board that says its mode.
+  add('duo-match', 'won', { event: ref('Duo Cup'), duos: [{ players: [ref('a'), ref('b')], found: true }, { players: [ref('c'), ref('d')], found: true }], mistakes: 1, hints: 0 }, { level: 'easy' });
+  add('duo-match', 'lost', { event: ref('Trio Cup'), mode: 'trios', duos: [{ players: [ref('a'), ref('b'), ref('e')], found: false }], mistakes: 3, hints: 1 }, { level: 'hard' });
+  // Trivia: the same "who won" question asked three times, right once.
+  const q = (kind: string, text: string, correct: boolean) => ({ kind, text, correct });
+  for (const right of [true, false, false]) {
+    add('trivia', 'cleared', { theme: ref('fncs'), questions: [q('fncs-winner', 'Who won FNCS?', right), q('earnings', 'Who earned most?', true)], score: right ? 2 : 1 });
+  }
+  // Fields missing or the wrong type: none of these may throw or count.
+  add('standings', 'lost', { items: 'no' });
+  add('cash-out', 'cleared', { answers: [null, { item: null }] });
+  add('link-up', 'lost', { from: null });
+  add('duo-match', 'lost', { event: ref('Duo Cup'), duos: null });
+  add('trivia', 'cleared', { questions: 'nope' });
+  add('trivia', 'cleared', null);
+
+  const dash = aggregate(rounds);
+  const cup = dash.standings.events.find((e) => e.id === 'Cup');
+  check(
+    cup?.plays === 2 && cup.solved === 1 && cup.avgScore === 80 && cup.avgChecks === 2 && cup.avgHints === 1,
+    `dashboard: standings tournament row reads ${JSON.stringify(cup)}`,
+  );
+  check(cup?.teams[0]?.id === 'c|d' && cup.teams[0].hit === 1 && cup.teams[0].seen === 2, 'dashboard: standings teams are not worst first');
+  check(dash.standings.events.length === 1, `dashboard: ${dash.standings.events.length} standings tournaments, Head to Head must stay apart`);
+  const h2h = dash.standings.h2h[0];
+  check(h2h?.level === 'hard' && h2h.plays === 2 && h2h.avgScore === 8 && h2h.best === 9, `dashboard: head to head reads ${JSON.stringify(h2h)}`);
+  check(dash.standings.pairs.length === 1 && dash.standings.pairs[0].seen === 2, 'dashboard: a pair dealt the other way round is a second row');
+
+  const career = dash.cashOut.runs[0];
+  check(career?.plays === 2 && career.avgScore === 85.5 && career.best === 157 && career.hinted === 1, `dashboard: cash out run reads ${JSON.stringify(career)}`);
+  const bugha = dash.cashOut.items.find((i) => i.id === 'Bugha');
+  check(
+    bugha?.seen === 2 && bugha.avgPoints === 35.5 && bugha.medianGuess === 3_000_000 && bugha.actual === 1_000_000 && bugha.ratio === 3,
+    `dashboard: cash out Bugha reads ${JSON.stringify(bugha)}`,
+  );
+  check(dash.cashOut.items.length === 2 && dash.cashOut.runs.length === 1, `dashboard: cash out has ${dash.cashOut.items.length} items, a broken answer was counted`);
+
+  const level = dash.linkUp.levels[0];
+  check(
+    dash.linkUp.levels.length === 1 && level.plays === 2 && level.won === 1 && level.avgOver === 1 && level.avgWrong === 1 && level.avgHints === 0.5,
+    `dashboard: link up level reads ${JSON.stringify(dash.linkUp.levels)}`,
+  );
+  check(dash.linkUp.middles[0]?.label === 'm1' && dash.linkUp.middles[0].count === 2 && dash.linkUp.middles.length === 2, 'dashboard: link up middles are wrong (the ends must not count)');
+  check(dash.linkUp.wrong[0]?.label === 'Bugha' && dash.linkUp.wrong[0].count === 2, 'dashboard: link up wrong names are wrong');
+  check(dash.linkUp.puzzles[0]?.plays === 2 && dash.linkUp.puzzles[0].won === 1, 'dashboard: link up puzzle row is wrong');
+
+  const modes = Object.fromEntries(dash.duoMatch.modes.map((m) => [m.mode, m]));
+  check(modes.duos?.plays === 1 && modes.duos.won === 1 && dash.duoMatch.modes.length === 2 && modes.trios?.plays === 1, `dashboard: duo match modes read ${JSON.stringify(dash.duoMatch.modes)}`);
+  const duoCup = dash.duoMatch.events.find((e) => e.name === 'Duo Cup');
+  check(duoCup?.plays === 1 && duoCup.avgMistakes === 1 && duoCup.teams.length === 2, `dashboard: duo match event reads ${JSON.stringify(duoCup)}`);
+  const trio = dash.duoMatch.teams.find((t) => t.id === 'a|b|e');
+  check(trio?.name === 'a, b & e' && trio.seen === 1 && trio.hit === 0, `dashboard: duo match trio reads ${JSON.stringify(trio)}`);
+
+  const kinds = dash.trivia.kinds;
+  check(kinds.length === 2 && dash.trivia.themes.length === 1 && kinds[0]?.kind === 'fncs-winner' && kinds[0].asked === 3 && kinds[0].right === 1 && kinds[1]?.right === 3, `dashboard: trivia kinds read ${JSON.stringify(kinds)}`);
+  const fncs = dash.trivia.themes.find((t) => t.id === 'fncs');
+  check(fncs?.plays === 3 && fncs.avgScore === 1.33 && fncs.asked === 6 && fncs.right === 4, `dashboard: trivia theme reads ${JSON.stringify(fncs)}`);
+  check(dash.trivia.hardest[0]?.text === 'Who won FNCS?' && dash.trivia.hardest.length === 2, `dashboard: trivia hardest reads ${JSON.stringify(dash.trivia.hardest)}`);
+  // A filter narrows these tables like every other.
+  check(aggregate(rounds, { filter: { level: 'hard' } }).duoMatch.events.length === 1, 'dashboard: the level filter did not narrow duo match');
+}
 
 const PORT = 3100 + Math.floor(Math.random() * 800);
 const BASE = `http://localhost:${PORT}`;
@@ -119,6 +209,44 @@ try {
   check(JSON.stringify(again.body) === JSON.stringify(set), 'asking for the same day twice gave two different sets');
   check((await request('/api/daily/2026-02-30')).status === 400, 'a day that does not exist was answered');
   check((await request('/api/daily/today')).status === 400, 'a non-day was answered');
+
+  // ---- Deep Cut's picks: one more per pick, the same read back, today and
+  // yesterday only, and nothing but a player id taken.
+  {
+    type Counts = { total: number; picks: Record<string, number> };
+    const route = (day: string) => `/api/deep-cut/${day}`;
+    const yesterday = addDays(today, -1);
+    const empty = await request(route(today));
+    check(empty.status === 200 && (empty.body as Counts)?.total === 0, `deep cut: a new day reads ${JSON.stringify(empty.body)}`);
+    const first = await post(route(today), { pick: 'Peterbot' });
+    const firstBody = first.body as Counts;
+    check(first.status === 200 && firstBody?.total === 1 && firstBody.picks.Peterbot === 1, `deep cut: the first pick came back as ${first.status} ${JSON.stringify(first.body)}`);
+    await post(route(today), { pick: 'Peterbot' });
+    await post(route(today), { pick: 'Bugha' });
+    check((await post(route(yesterday), { pick: 'Bugha' })).status === 200, "deep cut: a pick for yesterday's question was refused");
+    const read = await fetch(`${BASE}${route(today)}`);
+    const counts = (await read.json()) as Counts;
+    check(
+      counts.total === 3 && counts.picks.Peterbot === 2 && counts.picks.Bugha === 1,
+      `deep cut: today's counts read ${JSON.stringify(counts)}, expected Peterbot 2 and Bugha 1`,
+    );
+    check(/max-age=30/.test(read.headers.get('cache-control') ?? ''), 'deep cut: the counts are not cached for 30 seconds');
+    const before = (await request(route(yesterday))).body as Counts;
+    check(before?.total === 1 && before.picks.Bugha === 1, `deep cut: yesterday's counts read ${JSON.stringify(before)}`);
+    for (const day of [addDays(today, -2), addDays(today, 1), '2026-02-30', 'today']) {
+      check((await post(route(day), { pick: 'Bugha' })).status === 400, `deep cut: a pick for ${day} was accepted`);
+    }
+    check((await request(route('2026-02-30'))).status === 400, 'deep cut: counts for a day that does not exist were answered');
+    for (const pick of ['', 'x'.repeat(81), '<script>', '__proto__', 42, null, 'a/b']) {
+      check((await post(route(today), { pick })).status === 400, `deep cut: the pick ${JSON.stringify(pick)} was accepted`);
+    }
+    check((await post(route(today), 'not json')).status === 400, 'deep cut: a non-JSON pick was accepted');
+    check((await post(route(today), { pick: 'Bugha', padding: 'x'.repeat(2_000) })).status === 413, 'deep cut: an oversized pick was accepted');
+    // Liquipedia names in any script, with spaces and brackets.
+    check((await post(route(today), { pick: 'Kris (Norwegian player)' })).status === 200, 'deep cut: a name with brackets was refused');
+    const after = (await request(route(today))).body as Counts;
+    check(after?.total === 4, `deep cut: refused picks were counted (${JSON.stringify(after)})`);
+  }
 
   // ---- LiquipediaDB's webhook: the secret is the path, and only the Fortnite
   // wiki's main namespace is kept (a move out of it counts).
@@ -368,6 +496,9 @@ try {
       );
     }
     check(status === 503, `ADMIN_OPEN opened the dashboard in production (status ${status})`);
+    // The same folder, read by a fresh process: Deep Cut's counts survived the restart.
+    const kept = (await fetch(`http://localhost:${port}/api/deep-cut/${dayKey()}`).then((res) => res.json())) as { total: number };
+    check(kept?.total === 4, `deep cut: the counts did not survive a restart (${JSON.stringify(kept)})`);
   } finally {
     prod.kill();
   }

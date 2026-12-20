@@ -9,15 +9,24 @@
  * order, a shuffle with no more than two already in place, and a challenge
  * link that deals the identical board again. Plays boards through the engine
  * — checks, arrows, drags, hints, scoring, running out of checks — and deals
- * Head to Head runs, none of whose pairs may be level.
+ * Head to Head runs, none of whose pairs may be level. Then the player's own
+ * locks, the check-by-check scoring, and a simulation of four kinds of player
+ * at every level that prints how the scores spread.
  */
-import { loadMajors } from '@/data/liquipedia/majors';
+import { loadMajors, loadSideEvents } from '@/data/liquipedia/majors';
 import { loadRoster } from '@/data/liquipedia/roster';
 import { decodeChallenge, encodeChallenge } from '@/lib/challenge';
+import { makeRng, shuffle } from '@/lib/rng';
 import {
   answered,
+  breakdown,
   buildEvents,
+  buildSideEvents,
+  inLanLevel,
   check,
+  CHECK_POINTS,
+  checkPointsText,
+  DISTANCE_POINTS,
   choose,
   createH2H,
   createSort,
@@ -30,8 +39,10 @@ import {
   h2hRecord,
   h2hScore,
   hint,
+  HINT_POINTS,
   inLevel,
   inPlace,
+  isFixed,
   LEVELS,
   MAX_HINTS,
   MAX_START_IN_PLACE,
@@ -46,6 +57,7 @@ import {
   sortRecord,
   swap,
   todayIso,
+  togglePin,
   type Difficulty,
   type SortState,
 } from '@/games/standings/engine';
@@ -243,7 +255,7 @@ for (let n = 0; n < 200; n++) {
     assert(swap(checked, position, other) === checked, `${label}: a swap moved a locked team`);
   }
 
-  // Hints: each locks one more team in place, at most three, and costs 5 of its 10.
+  // Hints: each locks one more team in place, at most three, and scores HINT_POINTS rather than 10.
   let hinted = createSort(event, 'hard', `h${n}`);
   for (let k = 0; k < MAX_HINTS + 1; k++) {
     const before = hinted.locked.size;
@@ -257,8 +269,9 @@ for (let n = 0; n < 200; n++) {
     hinted = next;
   }
   const solvedWithHints = check(solve(hinted));
-  if (solvedWithHints.status === 'won') {
-    assert(score(solvedWithHints) === 100 - 5 * solvedWithHints.hinted.size, `${label}: ${solvedWithHints.hinted.size} hints scored ${score(solvedWithHints)}`);
+  if (solvedWithHints.status === 'won' && solvedWithHints.checks === 1) {
+    const expected = 100 - (10 - HINT_POINTS) * solvedWithHints.hinted.size;
+    assert(score(solvedWithHints) === expected, `${label}: ${solvedWithHints.hinted.size} hints scored ${score(solvedWithHints)}, not ${expected}`);
   }
 
   // Out of checks: Hard's one check, on a board that is still shuffled.
@@ -274,13 +287,182 @@ for (let n = 0; n < 200; n++) {
 }
 console.log(`\nPlayed ${played} boards through checks, drags, hints and scoring.`);
 
-// Scoring by distance: 10, 6, 3, 1, 0.
+// ----------------------------------------------------------- your locks --
+
+{
+  let lockTests = 0;
+  for (let n = 0; n < 200; n++) {
+    const event = sample[n % sample.length];
+    const label = `locks ${event.title} #${n}`;
+    const start = createSort(event, 'medium', `pin${n}`);
+    // Lock row 3 (a 4th-place row), then try every way of moving it or past it.
+    const pinnedAt = 3;
+    const pinnedTeam = start.order[pinnedAt];
+    const pinned = togglePin(start, pinnedAt);
+    assert(pinned.pinned.has(pinnedTeam.id) && pinned.pins === 1, `${label}: lock did not take`);
+    assert(isFixed(pinned, pinnedAt), `${label}: a locked row is not fixed`);
+    assert(swap(pinned, pinnedAt, 0) === pinned && swap(pinned, 0, pinnedAt) === pinned, `${label}: a swap moved a locked row`);
+    assert(moveTo(pinned, pinnedAt, 0) === pinned, `${label}: a drag moved a locked row`);
+    assert(nudge(pinned, pinnedAt, -1) === pinned, `${label}: ▲ moved a locked row`);
+    const dragged = moveTo(pinned, 0, 9);
+    assert(dragged.order[pinnedAt].id === pinnedTeam.id, `${label}: a drag past a locked row moved it`);
+    assert(dragged.order[9].id === start.order[0].id, `${label}: the drag past a lock did not land`);
+    const up = nudge(pinned, pinnedAt + 1, -1);
+    assert(up.order[pinnedAt - 1].id === start.order[pinnedAt + 1].id && up.order[pinnedAt].id === pinnedTeam.id, `${label}: ▲ did not jump the locked row`);
+    // Unlocking is free and gives the row back.
+    const unpinned = togglePin(pinned, pinnedAt);
+    assert(!unpinned.pinned.has(pinnedTeam.id) && unpinned.pins === 1 && !isFixed(unpinned, pinnedAt), `${label}: unlock`);
+    // A check rules on every lock: right ones go green with their check number, wrong ones are let go.
+    const solved = solve(start);
+    const twoPins = togglePin(togglePin(moveTo(solved, 0, 1), 5), 0); // row 0 now wrong, row 5 right
+    const checked = check(twoPins);
+    assert(checked.pinned.size === 0, `${label}: locks survived a check`);
+    assert(checked.locked.has(solved.order[5].id) && checked.rightOn.get(solved.order[5].id) === 1, `${label}: a right lock did not turn green on check 1`);
+    assert(!checked.locked.has(twoPins.order[0].id) && checked.clues.get(twoPins.order[0].id)?.dir === 'down', `${label}: a wrong lock was not unlocked with an arrow`);
+    // Green rows cannot be locked or unlocked.
+    assert(togglePin(checked, 5) === checked, `${label}: a green row toggled`);
+    // A hint that moves a locked team unlocks it.
+    const far = createSort(event, 'hard', `pinhint${n}`);
+    let pinnedAll = far;
+    for (let position = 0; position < SIZE; position++) pinnedAll = togglePin(pinnedAll, position);
+    const hinted = hint(pinnedAll);
+    const moved = hinted.order.filter((team, position) => far.order[position].id !== team.id);
+    assert(moved.length === 2 && moved.every((team) => !hinted.pinned.has(team.id)), `${label}: a hint left a moved team locked`);
+    assert(togglePin(giveUp(far), 0).pinned.size === 0, `${label}: locked a row after the round ended`);
+    lockTests++;
+  }
+  console.log(`Locks: ${lockTests} boards locked, dragged past, swapped against, checked and hinted.`);
+}
+
+// --------------------------------------------------------------- scoring --
+
 {
   const event = sample[0];
-  const solved = solve(createSort(event, 'easy', 'score'));
-  const shifted = moveTo(solved, 0, 3); // 1st down three, 2nd-4th up one.
-  assert(score(shifted) === 1 + 6 * 3 + 10 * 6, `scoring: expected 79, got ${score(shifted)}`);
-  assert(emojiRow(shifted) === '⬛🟨🟨🟨🟩🟩🟩🟩🟩🟩', `scoring: row ${emojiRow(shifted)}`);
+  // Hard, one check: 1st three rows down, 2nd-4th up one; six right on the first check.
+  const solved = solve(createSort(event, 'hard', 'score'));
+  const shifted = check(moveTo(solved, 0, 3));
+  const want = 6 * CHECK_POINTS[0] + 3 * DISTANCE_POINTS[1] + DISTANCE_POINTS[3];
+  assert(shifted.status === 'lost' && score(shifted) === want, `scoring: expected ${want}, got ${score(shifted)}`);
+  assert(emojiRow(shifted) === '⬛🟧🟧🟧🟩🟩🟩🟩🟩🟩', `scoring: row ${emojiRow(shifted)}`);
+  const lines = breakdown(shifted).map((line) => `${line.label}: ${line.points}`).join(' · ');
+  assert(lines === `6 right on the first check: 60 · 3 one off: ${3 * DISTANCE_POINTS[1]} · 1 three off: ${DISTANCE_POINTS[3]}`, `breakdown: ${lines}`);
+
+  // Easy: the same board, then fixed for the second check — the rest score 8.
+  const easyFirst = check(moveTo(solve(createSort(event, 'easy', 'score')), 0, 3));
+  const easySecond = check(solve(easyFirst));
+  assert(easySecond.status === 'won' && score(easySecond) === 6 * CHECK_POINTS[0] + 4 * CHECK_POINTS[1], `scoring: Easy two checks ${score(easySecond)}`);
+  assert(emojiRow(easySecond) === '🟨🟨🟨🟨🟩🟩🟩🟩🟩🟩', `scoring: Easy row ${emojiRow(easySecond)}`);
+  const easyLines = breakdown(easySecond).map((line) => `${line.label}: ${line.points}`).join(' · ');
+  assert(easyLines === '6 right on the first check: 60 · 4 on the second: 32', `breakdown: ${easyLines}`);
+  const record = sortRecord(easySecond).r as unknown as { items: { rightOn?: number }[]; locks?: number; score: number };
+  assert(record.items.every((item) => item.rightOn === 1 || item.rightOn === 2) && record.score === 92 && record.locks === 0, 'record: rightOn and locks');
+
+  // Giving up scores only what a check or a hint confirmed.
+  const quit = giveUp(solve(createSort(event, 'easy', 'quit')));
+  assert(score(quit) === 0, `scoring: a give-up with nothing checked scored ${score(quit)}`);
+  assert(CHECK_POINTS[LEVELS.medium.checks - 1] > DISTANCE_POINTS[1], 'scoring: right on Medium\'s last check must beat one off');
+  assert(CHECK_POINTS.every((points, index) => index === 0 || points < CHECK_POINTS[index - 1]), 'scoring: a later check must score less');
+  assert(checkPointsText(LEVELS.hard.checks) === '1st check 10', `rules text Hard: ${checkPointsText(LEVELS.hard.checks)}`);
+  assert(checkPointsText(LEVELS.medium.checks) === '1st check 10, 2nd 8, 3rd 6', `rules text Medium: ${checkPointsText(LEVELS.medium.checks)}`);
+  assert(checkPointsText().endsWith(`later ${CHECK_POINTS[CHECK_POINTS.length - 1]}`), `rules text Easy: ${checkPointsText()}`);
+}
+
+// ------------------------------------------------------------ simulation --
+
+/**
+ * Three players, plus a fan, at every level, to see how the scores spread:
+ * - random: before every check, shuffles whatever is not green.
+ * - perfect: puts the whole board right before the first check.
+ * - one swap: one swap per check, following the arrows — a ▼ team swapped
+ *   with a ▲ team below it (a random swap before the first check).
+ * - fan: a rough idea of the order (each team off by about 1.5 places), then
+ *   one swap per check.
+ */
+type Player = 'random' | 'perfect' | 'one swap' | 'fan';
+const PLAYERS: Player[] = ['random', 'one swap', 'fan', 'perfect'];
+const SIMS = 400;
+/** Easy never runs out of checks; a player who has not won by then gives up. */
+const MAX_CHECKS = 200;
+
+function freeRows(state: SortState): number[] {
+  return state.order.flatMap((_, position) => (isFixed(state, position) ? [] : [position]));
+}
+
+function arrowSwap(state: SortState, rng: () => number): SortState {
+  const free = freeRows(state);
+  const pairs: [number, number][] = [];
+  for (const i of free) {
+    for (const j of free) {
+      if (i < j && state.clues.get(state.order[i].id)?.dir === 'down' && state.clues.get(state.order[j].id)?.dir === 'up') pairs.push([i, j]);
+    }
+  }
+  if (pairs.length === 0) {
+    if (free.length < 2) return state;
+    const [i, j] = shuffle(rng, free);
+    return swap(state, i, j);
+  }
+  const [i, j] = pairs[Math.floor(rng() * pairs.length)];
+  return swap(state, i, j);
+}
+
+function play(start: SortState, player: Player, rng: () => number): SortState {
+  let state = start;
+  if (player === 'perfect') return check(solve(state));
+  if (player === 'fan') {
+    const noise = new Map(state.order.map((team) => {
+      const gauss = Math.sqrt(-2 * Math.log(1 - rng())) * Math.cos(2 * Math.PI * rng());
+      return [team.id, team.placement + 1.5 * gauss] as const;
+    }));
+    const guess = [...state.order].sort((a, b) => noise.get(a.id)! - noise.get(b.id)!);
+    for (let position = 0; position < SIZE; position++) {
+      state = moveTo(state, state.order.findIndex((team) => team.id === guess[position].id), position);
+    }
+    state = check(state);
+  }
+  while (state.status === 'playing' && state.checks < MAX_CHECKS) {
+    if (player === 'random') {
+      const free = freeRows(state);
+      const teams = shuffle(rng, free.map((position) => state.order[position]));
+      for (let k = 0; k < free.length; k++) {
+        state = swap(state, free[k], state.order.findIndex((team) => team.id === teams[k].id));
+      }
+    } else state = arrowSwap(state, rng);
+    state = check(state);
+  }
+  return state.status === 'playing' ? giveUp(state) : state;
+}
+
+function spread(scores: number[]): string {
+  const sorted = [...scores].sort((a, b) => a - b);
+  const at = (q: number) => sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))];
+  const mean = scores.reduce((sum, value) => sum + value, 0) / scores.length;
+  const buckets = Array.from({ length: 11 }, () => 0);
+  for (const value of scores) buckets[Math.min(10, Math.floor(value / 10))]++;
+  const bar = buckets.map((count) => ' ▁▂▃▄▅▆▇█'[Math.min(8, Math.ceil((count / scores.length) * 16))]).join('');
+  return `mean ${mean.toFixed(0).padStart(3)} · p10 ${String(at(0.1)).padStart(3)} · median ${String(at(0.5)).padStart(3)} · p90 ${String(at(0.9)).padStart(3)} · range ${sorted[0]}–${sorted[sorted.length - 1]} · 0▕${bar}▏100`;
+}
+
+console.log(`\nScore spread, ${SIMS} boards per player and level (CHECK ${CHECK_POINTS.join('/')}, hint ${HINT_POINTS}, off ${DISTANCE_POINTS.slice(1).join('/')}):`);
+for (const level of LEVEL_IDS) {
+  const pool = sortPool(events, level);
+  for (const player of PLAYERS) {
+    const rng = makeRng(`sim:${level}:${player}`);
+    const scores: number[] = [];
+    let checks = 0;
+    let won = 0;
+    for (let n = 0; n < SIMS; n++) {
+      const end = play(createSort(pool[n % pool.length], level, `sim${n}`), player, rng);
+      const points = score(end);
+      assert(points >= 0 && points <= 100, `sim ${level} ${player}: score ${points}`);
+      if (player === 'perfect') assert(points === 100, `sim ${level}: a perfect first try scored ${points}`);
+      scores.push(points);
+      checks += end.checks;
+      if (end.status === 'won') won++;
+    }
+    console.log(
+      `  ${level.padEnd(6)} ${player.padEnd(8)} ${spread(scores)} · won ${String(Math.round((100 * won) / SIMS)).padStart(3)}% · ${(checks / SIMS).toFixed(1)} checks`,
+    );
+  }
 }
 
 // ---------------------------------------------------------- head to head --
@@ -330,6 +512,37 @@ for (const level of LEVEL_IDS) {
     assert(record.outcome === 'cleared' && record.r.puzzle.id === `h2h:${seed}` && record.r.items.length === PAIRS, `${level} run ${n}: record`);
   }
   console.log(`  ${level}: ${RUNS} runs over ${seenEvents.size} events, pairs ${(gaps / (RUNS * PAIRS)).toFixed(1)} places apart on average`);
+}
+
+// ------------------------------------------- DreamHack and the big LANs --
+// The side events (the user, 20 Dec 2026): never in the normal pool below
+// Hard, always in it on Hard, and enough of them at every level of their own
+// "DreamHack & big LANs" choice. Every one dealt has its ten places in order.
+const side = await loadSideEvents();
+if (!side) {
+  console.log('\nside_events.json not here — DreamHack checks skipped');
+} else {
+  const sideEvents = buildSideEvents(side, roster, today);
+  const all = [...events, ...sideEvents];
+  const dealt = (level: Difficulty) => sideEvents.filter((event) => event.complete && inLanLevel(event, level));
+  for (const level of ['easy', 'medium'] as const) {
+    assert(sortPool(all, level).every((event) => !event.series), `${level}: a side event in the normal pool`);
+  }
+  const hardSide = sortPool(all, 'hard').filter((event) => event.series).length;
+  assert(hardSide === dealt('hard').length, `hard: ${hardSide} side events in the pool, ${dealt('hard').length} dealable`);
+  const least = { easy: 8, medium: 12, hard: 30 } as const;
+  for (const level of ['easy', 'medium', 'hard'] as const) {
+    const pool = dealt(level);
+    assert(pool.length >= least[level], `DreamHack & LANs ${level}: only ${pool.length} events`);
+    for (const event of pool) {
+      assert(event.teams.slice(0, SIZE).every((team, i) => team.placement === i + 1), `${event.name}: places out of order`);
+      assert(!/ - |Finals?$/.test(event.title), `${event.name}: title "${event.title}"`);
+    }
+    const seeded = drawEvent(all, level, 'side-check', [], true);
+    assert(Boolean(seeded?.series), `DreamHack & LANs ${level}: drew ${seeded?.name}`);
+  }
+  assert(dealt('easy').every((event) => event.lan) && dealt('medium').every((event) => event.lan), 'an online DreamHack Open below Hard');
+  console.log(`\nDreamHack & LANs: ${sideEvents.length} events, ${dealt('easy').length}/${dealt('medium').length}/${dealt('hard').length} dealable on Easy/Medium/Hard, ${hardSide} of them in the Hard pool`);
 }
 
 console.log(failures ? `\n${failures} failure(s).` : '\nAll Standings checks passed.');

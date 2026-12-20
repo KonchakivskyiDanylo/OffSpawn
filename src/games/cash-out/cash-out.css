@@ -235,7 +235,7 @@
   top: 0;
   bottom: 0;
 }
-/* Within 10% of the real number: where a guess scores the lot. */
+/* Within 5% of the real number: where a guess scores the lot. */
 .cash-bar__zone {
   min-width: 3px;
   background: var(--success-soft);
@@ -340,4 +340,16 @@
   .cash-table {
     font-size: 0.84rem;
   }
+}
+
+/* Held to repeat: no text selection or double-tap zoom getting in the way of a long press. */
+.cash-slider__step {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: manipulation;
+}
+.cash-guess__steps {
+  margin: -4px 0 0;
+  text-align: center;
 }

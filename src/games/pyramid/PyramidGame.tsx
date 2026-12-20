@@ -8,7 +8,7 @@ import { LevelSetup, type LevelOption } from '@/components/PoolSetup';
 import { ChallengeNote, ShareRound } from '@/components/ShareRound';
 import { Banner, Hearts, Stat } from '@/components/ui';
 import type { Facts } from '@/data/liquipedia/facts';
-import { loadMajors, type Majors } from '@/data/liquipedia/majors';
+import { loadMajors, loadSideEvents, type Majors } from '@/data/liquipedia/majors';
 import { loadRankings, type Rankings } from '@/data/liquipedia/rankings';
 import type { Roster } from '@/data/liquipedia/roster';
 import { useFacts } from '@/data/liquipedia/useFacts';
@@ -28,7 +28,7 @@ import {
   hintsAllowed,
   inPlace,
   LEVELS,
-  MAX_HINTS,
+  maxHints,
   placeOne,
   record as roundRecord,
   rightAt,
@@ -57,6 +57,8 @@ interface Deal {
   rankings: boolean;
   majors: boolean;
   socials: boolean;
+  /** DreamHack and the big LANs, a Hard category since 20 Dec 2026; absent on older links. */
+  side?: boolean;
 }
 
 /** The result in words, for the share text and the friend's note. */
@@ -86,6 +88,7 @@ function challengeOf(deal: Deal, game: GameState): Challenge {
       rankings: deal.rankings,
       majors: deal.majors,
       socials: deal.socials,
+      ...(deal.side ? { side: true } : {}),
       ...(deal.avoid ? { avoid: deal.avoid } : {}),
     },
     b: resultOf(game),
@@ -130,6 +133,8 @@ function Game({ roster, facts }: { roster: Roster; facts: Facts }) {
    * and the Globals averages. Same terms — without it those are not drawn.
    */
   const [majors, setMajors] = useState<Majors | null | undefined>(undefined);
+  /** DreamHack and the big LANs: a Hard category of their own. */
+  const [side, setSide] = useState<Majors | null | undefined>(undefined);
   /** Follower counts, for the follower pyramids; none is the same as no such category. */
   const socials = useSocials();
   useEffect(() => {
@@ -142,6 +147,7 @@ function Game({ roster, facts }: { roster: Roster; facts: Facts }) {
       (loaded) => !cancelled && setMajors(loaded),
       () => !cancelled && setMajors(null),
     );
+    loadSideEvents().then((loaded) => !cancelled && setSide(loaded));
     return () => {
       cancelled = true;
     };
@@ -169,7 +175,7 @@ function Game({ roster, facts }: { roster: Roster; facts: Facts }) {
     setChallenged(false);
     const seed = String(Date.now());
     const avoid = game?.puzzle.id ?? null;
-    const puzzle = generatePuzzle(roster, facts, rankings ?? null, difficulty, seed, avoid, majors ?? null, socials);
+    const puzzle = generatePuzzle(roster, facts, rankings ?? null, difficulty, seed, avoid, majors ?? null, socials, side ?? null);
     if (!puzzle) {
       setError('Could not build a pyramid from this data.');
       return;
@@ -178,9 +184,9 @@ function Game({ roster, facts }: { roster: Roster; facts: Facts }) {
     setFeedback(null);
     setSelected(null);
     sendStart('pyramid', false);
-    setDealt({ seed, avoid, rankings: Boolean(rankings), majors: Boolean(majors), socials: socials !== null });
+    setDealt({ seed, avoid, rankings: Boolean(rankings), majors: Boolean(majors), socials: socials !== null, side: Boolean(side) });
     setGame(createGame(puzzle, difficulty, seed));
-  }, [roster, facts, rankings, majors, socials, difficulty, game, clear]);
+  }, [roster, facts, rankings, majors, socials, side, difficulty, game, clear]);
 
   /*
    * A friend's link deals their pyramid: the same seed, level and avoided
@@ -190,7 +196,7 @@ function Game({ roster, facts }: { roster: Roster; facts: Facts }) {
    */
   useEffect(() => {
     if (!challenge || tried.current) return;
-    if (rankings === undefined || majors === undefined || socials === null) return;
+    if (rankings === undefined || majors === undefined || side === undefined || socials === null) return;
     tried.current = true;
     setOpening(false);
     const o = challenge.o ?? {};
@@ -201,6 +207,7 @@ function Game({ roster, facts }: { roster: Roster; facts: Facts }) {
       rankings: o.rankings !== false && rankings !== null,
       majors: o.majors !== false && majors !== null,
       socials: o.socials !== false,
+      side: o.side === true && side !== null,
     };
     const puzzle = generatePuzzle(
       roster,
@@ -211,6 +218,7 @@ function Game({ roster, facts }: { roster: Roster; facts: Facts }) {
       deal.avoid,
       deal.majors ? majors : null,
       deal.socials ? socials : null,
+      deal.side ? side : null,
     );
     if (!puzzle) return;
     sendStart('pyramid', false);
@@ -218,7 +226,7 @@ function Game({ roster, facts }: { roster: Roster; facts: Facts }) {
     setDealt(deal);
     setChallenged(true);
     setGame(createGame(puzzle, level, deal.seed));
-  }, [challenge, rankings, majors, socials, roster, facts]);
+  }, [challenge, rankings, majors, side, socials, roster, facts]);
 
   const move = (a: number, b: number) => {
     if (!game) return;
@@ -372,7 +380,7 @@ function Game({ roster, facts }: { roster: Roster; facts: Facts }) {
               {game.lives === 1 ? 'Lock in my order' : 'Check'}
             </button>
             <div className="row" style={{ justifyContent: 'center' }}>
-              {hintsAllowed(game.difficulty) && game.hints < MAX_HINTS ? (
+              {hintsAllowed(game.difficulty) && game.hints < maxHints(game.difficulty) ? (
                 <button
                   type="button"
                   className="icon-btn pyr-hint"
@@ -380,7 +388,7 @@ function Game({ roster, facts }: { roster: Roster; facts: Facts }) {
                   title={canPlace(game) ? 'Moves one player to the right place and locks it' : 'Not on your last life'}
                   onClick={onPlaceOne}
                 >
-                  💡 Place one for me{hintCost(game.difficulty) ? ' (−1 life)' : ''} · {MAX_HINTS - game.hints} left
+                  💡 Place one for me{hintCost(game.difficulty) ? ' (−1 life)' : ''} · {maxHints(game.difficulty) - game.hints} left
                 </button>
               ) : null}
               <GiveUpButton onGiveUp={() => setGame(giveUp(game))} />

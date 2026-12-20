@@ -41,6 +41,8 @@ export function markPlayed(): void {
 export interface PlayStreak extends DailyStats {
   /** Whether a round has been played today: the streak is safe until tomorrow. */
   today: boolean;
+  /** Every day with a round started, "YYYY-MM-DD", oldest first. */
+  days: readonly string[];
 }
 
 /**
@@ -51,5 +53,5 @@ export function usePlayStreak(): PlayStreak {
   const [days] = useLocalState<readonly string[]>(KEY, NONE);
   const list = Array.isArray(days) ? days : NONE;
   const today = localDay();
-  return { ...statsOf(list, today), today: list.includes(today) };
+  return { ...statsOf(list, today), today: list.includes(today), days: list };
 }

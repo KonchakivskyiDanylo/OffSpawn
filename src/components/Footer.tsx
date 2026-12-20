@@ -30,9 +30,7 @@ export function Footer() {
       <div className="site-footer__inner">
         <div className="site-footer__top">
           <Link to="/" className="brand">
-            <span className="brand__mark" aria-hidden="true">
-              OS
-            </span>
+            <img src="/mark.svg" alt="" className="brand__logo" width={32} height={32} />
             <span>
               Off<span className="brand__accent">Spawn</span>
             </span>
@@ -78,6 +76,7 @@ export function Footer() {
         </p>
 
         <nav className="site-footer__links" aria-label="Site information">
+          <Link to="/stats">Your stats</Link>
           <Link to="/credits">Credits &amp; licence</Link>
           <Link to="/privacy">Privacy</Link>
         </nav>

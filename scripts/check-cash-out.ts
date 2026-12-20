@@ -8,7 +8,8 @@
  * known and at least $1,000, nobody comes up twice in one game, every hint is
  * a fact that does not print the answer and names no major that has not been
  * played yet, and a challenge link deals the same five. Then the scoring, the
- * typed-amount parser and the slider at their edges.
+ * typed-amount parser, three-figure guesses (− and + reach every one, the
+ * slider never traps a keyboard) and the slider at their edges.
  */
 import { decodeChallenge, encodeChallenge, option } from '@/lib/challenge';
 import { loadMajors } from '@/data/liquipedia/majors';
@@ -19,6 +20,7 @@ import {
   clampGuess,
   createGame,
   fromSlider,
+  howFar,
   generatePuzzle,
   isFinished,
   isOver,
@@ -28,7 +30,9 @@ import {
   MAX_GUESS,
   MIN_AMOUNT,
   MIN_GUESS,
+  moneyFigures,
   nudge,
+  nudgeSize,
   parseMoney,
   points,
   poolFor,
@@ -36,12 +40,15 @@ import {
   record,
   ROUNDS,
   shareLines,
+  slideTo,
+  SLIDER_STEPS,
   snap,
   START_GUESS,
   takeHint,
   todayIso,
   toSlider,
   total,
+  typedGuess,
   type Puzzle,
 } from '@/games/cash-out/engine';
 
@@ -183,6 +190,9 @@ for (const level of LEVELS) {
       check(outcome === 'cleared' && r.answers.length === ROUNDS && r.hints === 1 && r.score === 480, `${seed}: bad record`);
       // The hinted perfect round scores 80, which is a yellow square.
       check(shareLines(game)[1] === '🟨🟩🟩🟩🟩', `${seed}: share row ${shareLines(game)[1]}`);
+      // A guess is locked in at three figures, whatever reaches it.
+      const odd = lockIn(createGame(puzzle), 1_234_567).answers[0];
+      check(odd.guess === 1_230_000, `${seed}: $1,234,567 locked in as ${odd.guess}`);
     }
     console.log(
       `  ${level.padEnd(6)} ${category.padEnd(6)} ${dealt}/${GAMES_PER_SETUP} dealt, ${years} year rounds, ` +
@@ -197,9 +207,10 @@ console.log(`  unplayed majors kept out of hints: ${futureEvents.length} (${[...
 console.log('\nScoring:');
 const cases: [string, number, number, boolean, number][] = [
   ['exact', 100_000, 100_000, false, 100],
-  ['10% high', 110_000, 100_000, false, 100],
-  ['10% low', 90_000, 100_000, false, 100],
-  ['just over 10%', 110_001, 100_000, false, 94],
+  ['5% high', 105_000, 100_000, false, 100],
+  ['5% low', 95_000, 100_000, false, 100],
+  ['just over 5%', 105_001, 100_000, false, 97],
+  ['10% high', 110_000, 100_000, false, 94],
   ['2x high', 200_000, 100_000, false, 57],
   ['2x low', 50_000, 100_000, false, 57],
   ['5x high', 500_000, 100_000, false, 0],
@@ -234,11 +245,19 @@ const parses: [string, number | null][] = [
   ['250K', 250_000],
   ['1.2m', 1_200_000],
   ['1.2M', 1_200_000],
+  ['1.25m', 1_250_000],
+  ['1,250,000', 1_250_000],
+  ['$1,250,000', 1_250_000],
+  ['205k', 205_000],
+  ['$1850', 1_850],
+  ['12,300', 12_300],
   ['$40,000', 40_000],
   ['40,000', 40_000],
   ['$ 3,858,272', 3_858_272],
   ['2 million', 2_000_000],
+  ['1.25 million', 1_250_000],
   ['1,2m', 1_200_000],
+  ['1,25m', 1_250_000],
   ['.5m', 500_000],
   ['12000', 12_000],
   ['abc', null],
@@ -253,18 +272,41 @@ for (const [text, want] of parses) {
   const got = parseMoney(text);
   check(got === want, `parse "${text}": ${got}, want ${want}`);
 }
+// What a typed amount locks in: as typed, to three figures at most.
+const typed: [string, number | null][] = [
+  ['1.25m', 1_250_000],
+  ['1,250,000', 1_250_000],
+  ['205k', 205_000],
+  ['$1850', 1_850],
+  ['12,345', 12_300],
+  ['1,234,567', 1_230_000],
+  ['12.34k', 12_300],
+  ['$ 3,858,272', 3_860_000],
+  ['50', MIN_GUESS],
+  ['20m', MAX_GUESS],
+  ['abc', null],
+];
+for (const [text, want] of typed) {
+  const got = typedGuess(text);
+  check(got === want, `typed "${text}" locks in ${got}, want ${want}`);
+}
 
 check(fromSlider(0) === MIN_GUESS && fromSlider(1000) === MAX_GUESS, 'slider ends are not $100 and $10M');
 check(clampGuess(5) === MIN_GUESS && clampGuess(5e9) === MAX_GUESS, 'clamp');
 const snaps: [number, number][] = [
-  [12_345, 12_000],
-  [344_999, 340_000],
-  [1_249_999, 1_200_000],
-  [99_500, 100_000],
-  [3_858_272, 3_900_000],
+  [12_345, 12_300],
+  [344_999, 345_000],
+  [1_249_999, 1_250_000],
+  [1_254_999, 1_250_000],
+  [204_600, 205_000],
+  [1_849, 1_850],
+  [99_950, 100_000],
+  [3_858_272, 3_860_000],
+  [999, 999],
   [50, 100],
 ];
 for (const [value, want] of snaps) check(snap(value) === want, `snap ${value}: ${snap(value)}, want ${want}`);
+check(snap(1_249_999, 2) === 1_200_000, 'two-figure snap');
 // The thumb keeps its own position (a snapped guess is coarser than a step at
 // the bottom of each decade), so what matters is that the guess keeps moving
 // as the thumb does — an arrow key at a time — and that a value moved onto the
@@ -284,20 +326,90 @@ for (let position = 0; position <= 1000; position++) {
 }
 check(longestFlat < 10, `the guess stands still for ${longestFlat} slider steps`);
 const nudges: [number, 1 | -1, number][] = [
-  [12_000, 1, 13_000],
-  [12_000, -1, 11_000],
-  [99_000, 1, 100_000],
-  [100_000, -1, 99_000],
-  [123_456, 1, 130_000],
-  [123_456, -1, 120_000],
+  [12_000, 1, 12_100],
+  [12_000, -1, 11_900],
+  [99_900, 1, 100_000],
+  [100_000, -1, 99_900],
+  [1_000, -1, 999],
+  [1_200_000, 1, 1_210_000],
+  [1_240_000, 1, 1_250_000],
+  [1_260_000, -1, 1_250_000],
+  [123_456, 1, 124_000],
+  [123_456, -1, 123_000],
+  [9_990_000, 1, MAX_GUESS],
+  [MAX_GUESS, -1, 9_990_000],
+  [MIN_GUESS, 1, 101],
   [MIN_GUESS, -1, MIN_GUESS],
   [MAX_GUESS, 1, MAX_GUESS],
 ];
 for (const [value, direction, want] of nudges) {
   check(nudge(value, direction) === want, `nudge ${value} ${direction}: ${nudge(value, direction)}, want ${want}`);
 }
+check(nudgeSize(1_250_000, 1) === 10_000 && nudgeSize(100_000, -1) === 100, 'nudge sizes');
+
+// − and + walk every three-figure value from $100 to $10M, one at a time, both ways.
+const ladder = [MIN_GUESS];
+while (ladder[ladder.length - 1] < MAX_GUESS && ladder.length < 10_000) {
+  ladder.push(nudge(ladder[ladder.length - 1], 1));
+}
+check(ladder.length === 4501, `− and + reach ${ladder.length} values, want 4,501 (900 a decade)`);
+check(ladder.every((value, i) => i === 0 || value > ladder[i - 1]), '+ does not always go up');
+check(ladder.every((value) => snap(value) === value), 'a + step lands off three figures');
+check(ladder.every((value, i) => i === 0 || nudge(value, -1) === ladder[i - 1]), '− does not retrace +');
+for (const want of [1_250_000, 205_000, 12_300, 1_850]) check(ladder.includes(want), `${money(want)} cannot be reached`);
+
+// The thumb after − and +: an arrow key never moves the guess against it, and
+// keeps going until the guess moves on — the old keyboard trap, at three figures.
+let longestWait = 0;
+for (const start of ladder) {
+  for (const direction of [1, -1] as const) {
+    let position = toSlider(start);
+    let guess = start;
+    let presses = 0;
+    while (guess === start && presses < 50) {
+      const next = Math.min(SLIDER_STEPS, Math.max(0, position + direction));
+      if (next === position) break;
+      const value = slideTo(guess, position, next);
+      check(direction === 1 ? value >= guess : value <= guess, `slider moves ${money(start)} against the thumb`);
+      guess = value;
+      position = next;
+      presses++;
+    }
+    const stuck = guess === start && !(direction === 1 ? start === MAX_GUESS : start === MIN_GUESS) && position !== (direction === 1 ? SLIDER_STEPS : 0);
+    check(!stuck, `an arrow key cannot move ${money(start)} ${direction === 1 ? 'up' : 'down'}`);
+    longestWait = Math.max(longestWait, presses);
+  }
+}
+
+const shorts: [number, string][] = [
+  [1_250_000, '$1.25M'],
+  [205_000, '$205K'],
+  [12_300, '$12.3K'],
+  [1_850, '$1.85K'],
+  [12_000, '$12K'],
+  [950, '$950'],
+  [1_000_000, '$1M'],
+  [3_858_272, '$3.86M'],
+  [999_999, '$1M'],
+  [MAX_GUESS, '$10M'],
+];
+for (const [value, want] of shorts) check(moneyFigures(value) === want, `moneyFigures ${value}: ${moneyFigures(value)}, want ${want}`);
+
+const far: [number, number, string][] = [
+  [1_250_000, 1_250_000, 'to the dollar'],
+  [1_255_000, 1_250_000, 'within 1%'],
+  [1_200_000, 1_250_000, '4% too low'],
+  [1_350_000, 1_250_000, '8% too high'],
+  [3_000_000, 1_000_000, '3× too high'],
+];
+for (const [guess, actual, want] of far) check(howFar(guess, actual) === want, `howFar ${guess} vs ${actual}: ${howFar(guess, actual)}`);
+
 check(START_GUESS === 32_000, `start guess ${START_GUESS}`);
-console.log(`  ${parses.length} typed amounts, ${snaps.length} snaps, ${nudges.length} nudges; 1,001 slider positions, the guess still for at most ${longestFlat + 1} in a row`);
+console.log(
+  `  ${parses.length} parses, ${typed.length} typed guesses, ${snaps.length} snaps, ${nudges.length} nudges; ` +
+    `1,001 slider positions, the guess still for at most ${longestFlat + 1} in a row; ` +
+    `− and + reach all ${ladder.length} three-figure values; after them an arrow key moves the guess within ${longestWait} presses`,
+);
 
 console.log(failures ? `\n${failures} check(s) failed.` : '\nAll Cash Out checks passed.');
 process.exit(failures ? 1 : 0);

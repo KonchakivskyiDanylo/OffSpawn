@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { effective, type PoolChoice } from '@/games/shared/pool';
+import { logRound } from '@/lib/play-log';
 import { markPlayed } from '@/lib/streak';
 import {
   RECORD_VERSION,
@@ -145,6 +146,18 @@ export function useRoundRecorder<G extends GameId>(
     if (sent.current) return;
     sent.current = true;
     const { title, data, setup, outcome, r } = latest.current();
+    // The player's own copy, for "Your stats" (`lib/play-log`): kept whether or not rounds are sent.
+    const fields = r as { score?: unknown; points?: unknown; hints?: unknown };
+    const score = typeof fields.score === 'number' ? fields.score : fields.points; // Deep Cut scores `points`
+    logRound({
+      g: game,
+      t: Date.now(),
+      o: outcome,
+      ...(setup.daily ? { d: true as const } : {}),
+      ...(setup.challenge ? { c: true as const } : {}),
+      ...(typeof score === 'number' ? { s: score } : {}),
+      ...(typeof fields.hints === 'number' && fields.hints > 0 ? { h: fields.hints } : {}),
+    });
     const record: RoundRecord<G> = { v: RECORD_VERSION, game, app: APP_BUILD, data, setup, outcome, r };
     sendRound(record as RoundRecord, title);
   }, [finished, game]);

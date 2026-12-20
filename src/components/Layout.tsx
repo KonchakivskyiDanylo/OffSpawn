@@ -13,20 +13,23 @@ type Theme = 'dark' | 'light';
 const WIDE = '(min-width: 900px)';
 
 /**
- * The crown. Drop your own file at `public/logo.png` (any crop works — it is
- * rendered with `object-fit: contain`) and it shows up here and as the favicon.
- * Until then the wordmark stands on its own rather than showing a broken image.
+ * The mark: a drop-in pin on the site's blue-to-purple (`public/mark.svg`,
+ * under 1 KB, sharp at any size), also the favicon. It replaced
+ * `public/logo.jpg` on 20 Dec 2026 — a 2.8 MB, 2086 px photo that every page
+ * downloaded to show at 34 px, where its four figures blurred into dots (the
+ * user: "Think about logo on website"). The old file is still there; pointing
+ * `src` back at it restores it. If the file is missing, the wordmark stands alone.
  */
 function BrandMark() {
   const [failed, setFailed] = useState(false);
   if (failed) return <span className="brand__mark" aria-hidden="true">OS</span>;
   return (
     <img
-      src="/logo.jpg"
+      src="/mark.svg"
       alt=""
       className="brand__logo"
-      width={34}
-      height={34}
+      width={32}
+      height={32}
       onError={() => setFailed(true)}
     />
   );

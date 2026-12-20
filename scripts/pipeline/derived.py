@@ -1887,6 +1887,302 @@ def build(BASE):
                      key=lambda e: (-e[2], -e[3], e[1].lower())),
               money)
 
+    # ======================================================================
+    # DreamHack, Gamers8 and the big LANs Epic did not run (the user, 20 Dec 2026)
+    # ======================================================================
+    # "DreamHack Open. Add it one hundred percent… Add big LANs, and I am not
+    # sure about mid size LANs. Maybe add them but if there are famous players."
+    #
+    # They are *not* majors: MAJORS feeds Career Path, Link Up, Which Lobby and
+    # a dozen more, and a DreamHack Open is not what any of those mean by a
+    # result. They go into a file of their own, side_events.json, for the games
+    # that ask about one event (Standings, Pyramid), and into boards and lists
+    # of their own here.
+    #
+    # Which events:
+    #   every DreamHack Open final, online, 2020-21 (Europe, NA East, NA West);
+    #   every other offline main event not organised by Epic, from 2018, with
+    #   $100K+ in prize money (DreamHack's LANs, Gamers8, the Esports World Cup,
+    #   the Australian Opens, Games of the Future…);
+    #   and a smaller one ($10K+) only when its top ten is well known: famous
+    #   (easy) players count 1, known (medium) ones a half, and the average has
+    #   to reach SIDE_FAME_MIN.
+    print()
+    print('DreamHack, Gamers8 and the other LANs')
+    SIDE_BIG, SIDE_MID, SIDE_FAME_MIN = 100_000, 10_000, 0.45
+    SIDE_FAME = {'easy': 1.0, 'medium': 0.5}
+    SIDE_SKIP = re.compile(r'\bheat\b|byoc|qualifier|showmatch|console|mobile|challenge', re.I)
+
+    def prize_of(t):
+        try:
+            v = float(t.get('prizepool'))
+        except (TypeError, ValueError):
+            return 0.0
+        return 0.0 if v != v else v
+
+    def no_tier_type(t):
+        v = t.get('liquipediatiertype')
+        return v is None or (isinstance(v, float) and v != v)
+
+    def side_series(t):
+        n = t['name']
+        if t.get('liquipediatier') not in (1, 2, 3) or not no_tier_type(t) or SIDE_SKIP.search(n):
+            return None
+        if n.startswith('DreamHack Open'):
+            return 'DreamHack Open'
+        if t.get('type') != 'Offline' or is_epic(t) or (t.get('startdate') or '') < '2018':
+            return None
+        if n.startswith('DreamHack'):
+            return 'DreamHack'
+        if n.startswith('Gamers8'):
+            return 'Gamers8'
+        return 'LAN'
+
+    side_top = defaultdict(list)      # event -> tiers of everyone in its top ten
+    for row in placements:
+        n = row.get('tournament')
+        t = tour_of.get(n)
+        if not t or not side_series(t):
+            continue
+        r = rank_of(row.get('placement'))
+        if r is not None and r <= SLOTS:
+            side_top[n] += [tier.get(resolve(p.get('player') or '') or '', 'none')
+                            for p in (row.get('participants') or [])]
+
+    def side_fame(n):
+        tiers = side_top[n]
+        return sum(SIDE_FAME.get(x, 0) for x in tiers) / len(tiers) if tiers else 0.0
+
+    SIDE = {}                         # event -> series
+    for t in tournaments:
+        s = side_series(t)
+        if not s or t['name'] in SIDE or not side_top[t['name']]:
+            continue
+        big = prize_of(t) >= SIDE_BIG
+        mid = prize_of(t) >= SIDE_MID and side_fame(t['name']) >= SIDE_FAME_MIN
+        if s == 'DreamHack Open' or big or mid:
+            SIDE[t['name']] = s
+    SIDE_LANS = {n for n, s in SIDE.items() if s != 'DreamHack Open'}
+    DH_OPEN = {n for n, s in SIDE.items() if s == 'DreamHack Open'}
+    DREAMHACK = {n for n, s in SIDE.items() if s in ('DreamHack Open', 'DreamHack')}
+    print(f'{len(SIDE)} events: {len(DH_OPEN)} DreamHack Open finals, {len(SIDE_LANS)} LANs')
+    for n in sorted(SIDE_LANS, key=lambda n: tour_of[n].get('startdate') or ''):
+        print(f"   {str(tour_of[n].get('startdate'))[:10]}  ${prize_of(tour_of[n]):>10,.0f}  "
+              f"fame {side_fame(n):.2f}  {n}")
+
+    # ---------------------------------------------------- side_events.json --
+    # The shape of career_path.json, so the site reads it with the same class.
+    side_events = sorted((tour_of[n] for n in SIDE), key=lambda t: (str(t['startdate'])[:10], t['name']))
+    side_index = {t['name']: i for i, t in enumerate(side_events)}
+    side_results = defaultdict(dict)
+    for t, r, _m, pages in PLACED:
+        i = side_index.get(t['name'])
+        if i is None or r is None:
+            continue
+        for page, _team in pages:
+            side_results[page][i] = r
+    side_payload = {
+        'generated': TODAY,
+        'minAppearances': 1,
+        'tournaments': [{
+            'name': t['name'], 'date': str(t['startdate'])[:10], 'mode': t.get('mode'),
+            'region': t.get('region'), 'prizePool': round(prize_of(t)) or None,
+            'series': SIDE[t['name']], 'online': t.get('type') != 'Offline',
+        } for t in side_events],
+        'players': [{'id': page, 'results': sorted([i, r] for i, r in hits.items())}
+                    for page, hits in sorted(side_results.items())],
+    }
+    with open(f'{BASE}/side_events.json', 'w', encoding='utf-8') as fh:
+        json.dump(side_payload, fh, ensure_ascii=False, separators=(',', ':'))
+    print(f'side_events.json: {len(side_events)} events, {len(side_results):,} players, '
+          f"{os.path.getsize(f'{BASE}/side_events.json')/1e6:.2f} MB")
+
+    # --------------------------------------------------- one event's top ten --
+    # Exactly the FNCS and LAN boards' rules (cell 2): a row per place, a team
+    # only fills once every member is named, and a shared place or an unnamed
+    # finisher in the top eleven means no board.
+    def side_short(n):
+        """'DreamHack Open - July 2020: Europe' -> 'DreamHack Open July 2020: Europe'."""
+        s = re.sub(r'\s*[-:]?\s*Finals?$', '', n)
+        return re.sub(r'\s{2,}', ' ', re.sub(r'\s+-\s+', ' ', s)).strip()
+
+    side_places = defaultdict(lambda: defaultdict(list))
+    for row in placements:
+        n = row.get('tournament')
+        if n not in SIDE:
+            continue
+        r = rank_of(row.get('placement'))
+        if r is not None:
+            side_places[n][r].append([resolve(p.get('player') or '')
+                                      for p in (row.get('participants') or [])])
+    SIDE_GROUP = {'DreamHack Open': 'DreamHack Open', 'DreamHack': 'DreamHack and other LANs',
+                  'Gamers8': 'DreamHack and other LANs', 'LAN': 'DreamHack and other LANs'}
+    side_built = Counter()
+    for t in sorted(side_events, key=lambda t: str(t['startdate']), reverse=True):
+        n = t['name']
+        places = sorted(side_places[n])[:SLOTS + 1]
+        teams = [side_places[n][p][0] if len(side_places[n][p]) == 1 else [] for p in places]
+        if len(places) < SLOTS + 1 or any(not tm or not all(tm) for tm in teams):
+            side_built['skipped'] += 1
+            continue
+        named = [pg for tm in teams for pg in tm]
+        if len(set(named)) != len(named):
+            side_built['skipped'] += 1
+            continue
+        spare = team_row(places[SLOTS], teams[SLOTS])
+        del spare['display']
+        solo = max(len(tm) for tm in teams) == 1
+        boards.append({
+            'id': f'tournament:{n}', 'group': SIDE_GROUP[SIDE[n]],
+            'title': f'Top 10 at {side_short(n)}', 'entity': 'player',
+            'tieRule': 'Ranked by finishing position at this event.' if solo else
+                       ('Ranked by finishing position at this event. Each place is a '
+                        'team, and it only fills once every player on it is named.'),
+            'rows': [team_row(p, tm) for p, tm in zip(places[:SLOTS], teams[:SLOTS])],
+            'next': spare,
+            'lowerIsBetter': True,
+        })
+        side_built[SIDE_GROUP[SIDE[n]]] += 1
+    print('  top-ten boards:', dict(side_built))
+
+    # ------------------------------------------------------ player boards --
+    dh_open_wins, dh_open_top3, dh_open_apps = Counter(), Counter(), Counter()
+    dh_earn, side_lan_earn, side_lan_wins, side_lan_top3 = Counter(), Counter(), Counter(), Counter()
+    dh_open_region_earn = defaultdict(Counter)
+    for t, r, m, pages in PLACED:
+        n = t['name']
+        if n not in SIDE:
+            continue
+        for page, _ in pages:
+            if n in DREAMHACK:
+                dh_earn[page] += m
+            if n in DH_OPEN:
+                dh_open_apps[page] += 1
+                dh_open_region_earn[region_of(t)][page] += m
+                if r == 1:
+                    dh_open_wins[page] += 1
+                if r is not None and r <= 3:
+                    dh_open_top3[page] += 1
+            else:
+                side_lan_earn[page] += m
+                if r == 1:
+                    side_lan_wins[page] += 1
+                if r is not None and r <= 3:
+                    side_lan_top3[page] += 1
+
+    G = 'DreamHack and other LANs'
+    board('dh-open-wins', 'DreamHack Open', 'Top 10 by DreamHack Open wins', 'player',
+          'DreamHack Open finals won, 2020 and 2021, any region. ' + tie_text('more DreamHack Open podiums'),
+          rank_by(dh_open_wins, dh_open_top3.__getitem__), count('win'))
+    board('dh-open-podiums', 'DreamHack Open', 'Top 10 by DreamHack Open podiums', 'player',
+          'Top-3 finishes in DreamHack Open finals. ' + tie_text('more wins'),
+          rank_by(dh_open_top3, dh_open_wins.__getitem__), count('podium'))
+    board('dh-open-apps', 'DreamHack Open', 'Top 10 by DreamHack Open finals played', 'player',
+          'DreamHack Open finals reached, 2020 and 2021, any region. ' + tie_text('more DreamHack Open podiums'),
+          rank_by(dh_open_apps, dh_open_top3.__getitem__), count('final'))
+    for reg, sub in sorted(dh_open_region_earn.items()):
+        board(f'dh-open-earnings:{reg}', 'DreamHack Open', f'Top 10 DreamHack Open earners — {reg}',
+              'player', f"Prize money from the {reg} DreamHack Open finals. " + TIE_MONEY,
+              rank(sub, NAME), money)
+    board('dh-earnings', G, 'Top 10 by DreamHack earnings', 'player',
+          'Prize money from DreamHack: the Open finals online and the LANs offline. ' + TIE_MONEY,
+          rank(dh_earn, NAME), money)
+    board('side-lan-earnings', G, 'Top 10 by earnings at LANs Epic did not run', 'player',
+          'DreamHack LANs, Gamers8, the Esports World Cup and the other big offline events '
+          'not organised by Epic. ' + TIE_MONEY,
+          rank(side_lan_earn, NAME), money)
+    board('side-lan-wins', G, 'Top 10 by wins at LANs Epic did not run', 'player',
+          'DreamHack LANs, Gamers8, the Esports World Cup and the others. '
+          + tie_text('more podiums at those LANs'),
+          rank_by(side_lan_wins, side_lan_top3.__getitem__), count('win'))
+
+    # ---------------------------------------------------- more earnings --
+    # "For top 10 also add most earners (region, year specific etc). Check all
+    # the categories we already have." What was missing: FNCS money by year and
+    # by region, the money from events Epic did not run, the single biggest
+    # payday, a player's country by year, and major-LAN money by region.
+    fncs_year_earn = defaultdict(Counter)
+    fncs_region_earn = defaultdict(Counter)
+    not_epic_earn, best_payday = Counter(), Counter()
+    for t, r, m, pages in PLACED:
+        n, yr = t['name'], year_of(t)
+        for page, _ in pages:
+            best_payday[page] = max(best_payday[page], m)
+            if n in FNCS - LANS:
+                if yr is not None:
+                    fncs_year_earn[yr][page] += m
+                fncs_region_earn[region_of(t)][page] += m
+            if not is_epic(t):
+                not_epic_earn[page] += m
+    for y in YEARS:
+        board(f'fncs-year-earnings:{y}', 'Players', f'Top 10 by FNCS earnings in {y}', 'player',
+              f'Prize money from the regional FNCS grand finals of {y} only. ' + TIE_MONEY,
+              rank(fncs_year_earn[y], NAME), money)
+    for reg in ('Europe', 'North America', 'South America', 'Asia', 'Middle East', 'Oceania'):
+        board(f'fncs-region-earnings:{reg}', 'By region', f'Top 10 by FNCS earnings — {reg}', 'player',
+              f'Prize money from the {reg} FNCS grand finals, wherever the player is from. ' + TIE_MONEY,
+              rank(fncs_region_earn[reg], NAME), money)
+        sub = Counter({k: v for k, v in lan_earn.items() if region_of_page.get(k) == reg})
+        board(f'region-lan-earnings:{reg}', 'By region', f'Top 10 by major LAN earnings — {reg}', 'player',
+              f"Prize money from Epic's LANs, among players from {reg}. " + TIE_MONEY,
+              rank(sub, NAME), money)
+    board('not-epic-earnings', 'Players', 'Top 10 by earnings outside Epic’s events', 'player',
+          'Prize money from every tournament Epic did not organise: DreamHack, Gamers8, '
+          'creator cups, cash cups. ' + TIE_MONEY,
+          rank(not_epic_earn, NAME), money)
+    # The World Cup paid whole bands the same, so the payday alone cannot split
+    # the cut: level ones go to the bigger career earner.
+    board('best-payday', 'Players', 'Top 10 biggest single paydays', 'player',
+          'Each player’s biggest prize from one result, one row a player. '
+          'Level paydays go to the bigger career earner.',
+          rank_by(best_payday), money)
+    # A country by year, where the country is deep enough that its tenth earner
+    # that year took home $10K or more: "Top 10 earners in 2025 — France".
+    built_cy = 0
+    for c in sorted(by_country):
+        for y in YEARS:
+            sub = Counter({k: v for k, v in year_earn[y].items() if country_of_page.get(k) == c})
+            top = sorted(sub.values(), reverse=True)
+            if len(top) > SLOTS and top[SLOTS - 1] >= 10_000:
+                before = len(boards)
+                board(f'country-year-earnings-player:{c}:{y}', 'By country and year', f'Top 10 earners in {y} — {c}',
+                      'player', TIE_MONEY, rank(sub, NAME), money)
+                built_cy += len(boards) - before
+    print(f'  country-by-year boards: {built_cy}')
+
+    # ---------------------------------------------------------- List --
+    # "Some Tenite and List categories like who qualed, who won."
+    winners_of = lambda names: {pg for t, r, _m, pages in PLACED if t['name'] in names and r == 1
+                                for pg, _ in pages}
+    played_at = lambda names: {pg for t, _r, _m, pages in PLACED if t['name'] in names for pg, _ in pages}
+    add_list('dh-open-winners', 'DreamHack Open winners', 'Won a DreamHack Open final, 2020 or 2021, any region',
+             winners_of(DH_OPEN))
+    for reg in sorted({region_of(tour_of[n]) for n in DH_OPEN}):
+        server = lambda n: 'NA West' if 'NA West' in n else 'NA East' if 'NA East' in n else 'Europe'
+        for srv in sorted({server(n) for n in DH_OPEN if region_of(tour_of[n]) == reg}):
+            names = {n for n in DH_OPEN if server(n) == srv}
+            add_list(f'dh-open-winners:{srv}', f'DreamHack Open winners — {srv}',
+                     f'Won one of the {len(names)} {srv} DreamHack Open finals', winners_of(names))
+            apps = Counter(pg for t, _r, _m, pages in PLACED if t['name'] in names for pg, _ in pages)
+            threshold_lists(f'dh-open-finals:{srv}', lambda x, srv=srv: f'Players with {x}+ {srv} DreamHack Open finals',
+                            f'Qualified for the {srv} DreamHack Open final this many times', apps, range(2, 11))
+    add_list('side-lan-winners', 'Winners of LANs Epic did not run',
+             'DreamHack LANs, Gamers8, the Esports World Cup, the Australian Opens and the others',
+             winners_of(SIDE_LANS))
+    add_list('dh-lan-winners', 'DreamHack LAN winners', 'Won a DreamHack event played offline',
+             winners_of({n for n in SIDE_LANS if SIDE[n] == 'DreamHack'}))
+    add_list('gamers8-ewc-winners', 'Gamers8 and Esports World Cup winners',
+             'Riyadh, 2022 to 2024', winners_of({n for n in SIDE_LANS if SIDE[n] == 'Gamers8'
+                                                 or n.startswith('Esports World Cup')}))
+    for n in sorted(SIDE_LANS, key=lambda n: tour_of[n].get('startdate') or ''):
+        field = played_at({n})
+        if 20 <= len(field) <= 120 and prize_of(tour_of[n]) >= SIDE_BIG:
+            add_list(f'side-field:{n}', f'Players at {side_short(n)}',
+                     f"Played the event, {str(tour_of[n].get('startdate'))[:4]}", field)
+    add_list('dh-open-and-fncs-winners', 'Players who have won a DreamHack Open and an FNCS',
+             'Both, in any region', winners_of(DH_OPEN) & {p['pagename'] for p in PLAYABLE if p['fncs_wins']})
+    print(f'  lists for List: {sum(1 for l in PLAYER_LISTS if l["id"].startswith(("dh-", "side-", "gamers8")))}')
+
     # Everything answerable on a paydays board, so the guess box has somewhere to
     # search that is not the answer sheet. Tier 1-2 only: 735 names is a list, the
     # whole export is a phone book.

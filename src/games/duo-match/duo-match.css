@@ -1,6 +1,8 @@
 /*
- * Duo Match: the event on top, the duos found so far, then the players still
- * to pair as a grid of tiles — three across on a phone, four from 520px.
+ * Duo Match: the event on top, the teams found so far, then the players still
+ * to place as a grid of tiles — three across on a phone, four from 520px.
+ * Squad boards are sixteen tiles, always four across: a 4 × 4 square, which
+ * at 375px leaves each tile about 80px, enough for a handle in two lines.
  */
 
 .dm-play {
@@ -41,6 +43,14 @@
   .dm-grid {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
+}
+.dm-grid--squads {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+/* "teammate: 🇫🇷" is wider than a squad tile on a phone; let it wrap. */
+.dm-grid--squads .dm-tile__hint {
+  white-space: normal;
+  text-align: center;
 }
 
 .dm-tile {
@@ -222,6 +232,13 @@
   }
   .dm-tile__name {
     font-size: 0.78rem;
+  }
+  .dm-grid--squads .dm-tile {
+    min-height: 60px;
+    padding: 6px 2px;
+  }
+  .dm-grid--squads .dm-tile__name {
+    font-size: 0.72rem;
   }
 }
 

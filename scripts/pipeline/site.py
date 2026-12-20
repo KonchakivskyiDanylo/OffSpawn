@@ -9,7 +9,8 @@ compression). Same column names as players.json, so `roster.ts` reads either:
 - no page id, row type, team template or real name - nothing shows them
 - `id` only when the handle differs from the page name
 - empty lists, nulls and zeros left out, `region_tier` only when it differs
-  from `tier`, and one nationality (the one every game uses)
+  from `tier`; every nationality (the games use the first; Trivia needs the
+  rest so a second nationality is never offered as a wrong answer, 20 Dec 2026)
 """
 
 import json
@@ -24,7 +25,7 @@ def _slim(p):
         if p.get(key):
             row[key] = p[key]
     if p.get('nationalities'):
-        row['nationalities'] = p['nationalities'][:1]
+        row['nationalities'] = p['nationalities']
     for key, value in p.items():
         if (key == 'earnings' or key.startswith('earnings_')) and value:
             # 30500.0 -> 30500; cents stay, or two players a few cents apart

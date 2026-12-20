@@ -28,17 +28,22 @@ const TEAM_SIZE: Record<string, number> = { Duo: 2, Trio: 3, Squad: 4 };
  * `ends` is who the two ends may be; `pars` how many links the shortest chain
  * has (par 2 is one player in between); `middle` the fame band at least one
  * shortest chain's middle players all sit in, so Easy can always be solved
- * through famous names. Hard has no promise about the middle, and one of its
- * ends may come from outside `ends`: a deep cut, but never one with fewer than
- * `HARD_END_LINKS` teammates, so there is more than one way in.
+ * through famous names.
+ *
+ * Hard is hard by length, not by obscurity (the owner, 20 Dec 2026: "more
+ * difficult challenges but with more common players … 2-3 players between 2
+ * popular names"): both ends are famous, two or three players stand between
+ * them, and at least one shortest chain runs only through known names, so a
+ * fan can work it out. It used to allow a deep cut at one end and anyone in
+ * the middle; old challenge links to those still open (`puzzleFor` does not
+ * check the bands). Famous ends with a known middle give about 1,600 pairs at
+ * par 3 and 1,500 at par 4, so there is no need to widen the ends to Medium.
  */
-export const LEVELS: Record<Difficulty, { ends: FameTier[]; pars: number[]; middle: FameTier[] | null }> = {
+export const LEVELS: Record<Difficulty, { ends: FameTier[]; pars: number[]; middle: FameTier[] }> = {
   easy: { ends: ['easy'], pars: [2], middle: ['easy'] },
   medium: { ends: ['easy', 'medium'], pars: [2, 3], middle: ['easy', 'medium'] },
-  hard: { ends: ['easy', 'medium'], pars: [3, 4], middle: null },
+  hard: { ends: ['easy'], pars: [3, 4], middle: ['easy', 'medium'] },
 };
-
-export const HARD_END_LINKS = 3;
 
 // ------------------------------------------------------------------ graph --
 
@@ -287,10 +292,8 @@ export interface Puzzle {
 }
 
 /** Whether `id` may stand at an end of a puzzle at this level. */
-function endOk(graph: Graph, id: string, difficulty: Difficulty, other: boolean): boolean {
-  if (LEVELS[difficulty].ends.includes(tierOf(graph, id))) return true;
-  // Hard's far end may be anyone with a real team career.
-  return other && difficulty === 'hard' && (graph.links.get(id)?.size ?? 0) >= HARD_END_LINKS;
+function endOk(graph: Graph, id: string, difficulty: Difficulty): boolean {
+  return LEVELS[difficulty].ends.includes(tierOf(graph, id));
 }
 
 /**
@@ -308,12 +311,11 @@ export function puzzleFor(graph: Graph, from: string, to: string, difficulty: Di
  * A new puzzle.
  *
  * A start from the level's ends, a par from its range, then every player at
- * exactly that distance who may stand at the other end — and, on Easy and
- * Medium, whom a shortest chain through the level's middle band still reaches
- * in par (a walk that may only pass through those players finds them as soon
- * as the open one). One of them at random. A start with nobody at that
- * distance tries another start. On Hard the two ends are swapped half the
- * time, so the deep cut can be either one. `avoid` is the last puzzle's ends.
+ * exactly that distance who may stand at the other end and whom a shortest
+ * chain through the level's middle band still reaches in par (a walk that may
+ * only pass through those players finds them as soon as the open one). One of
+ * them at random. A start with nobody at that distance tries another start.
+ * `avoid` is the last puzzle's ends.
  */
 export function generatePuzzle(
   graph: Graph,
@@ -323,21 +325,20 @@ export function generatePuzzle(
 ): Puzzle | null {
   const rng = makeRng(seed);
   const level = LEVELS[difficulty];
-  const starts = [...graph.players.keys()].filter((id) => endOk(graph, id, difficulty, false)).sort();
+  const known = (id: string) => level.middle.includes(tierOf(graph, id));
+  const starts = [...graph.players.keys()].filter((id) => endOk(graph, id, difficulty)).sort();
   for (const from of shuffle(rng, starts).slice(0, 80)) {
     const par = pick(rng, level.pars);
     const open = distances(graph, from);
-    const middle = level.middle;
-    const via = middle ? distances(graph, from, (id) => middle.includes(tierOf(graph, id))) : open;
+    const via = distances(graph, from, known);
     const ends = [...open]
-      .filter(([id, d]) => d === par && via.get(id) === par && endOk(graph, id, difficulty, true))
+      .filter(([id, d]) => d === par && via.get(id) === par && endOk(graph, id, difficulty))
       .map(([id]) => id)
       .sort();
     if (ends.length === 0) continue;
     const to = pick(rng, ends);
-    const [a, b] = difficulty === 'hard' && rng() < 0.5 ? [to, from] : [from, to];
-    if (avoid === `${a}|${b}`) continue;
-    return { from: a, to: b, par, difficulty };
+    if (avoid === `${from}|${to}`) continue;
+    return { from, to, par, difficulty };
   }
   return null;
 }

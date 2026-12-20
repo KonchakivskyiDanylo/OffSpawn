@@ -24,3 +24,10 @@
 .streak-line strong {
   color: var(--text);
 }
+a.streak-chip {
+  color: var(--text);
+  text-decoration: none;
+}
+a.streak-chip:hover {
+  border-color: var(--primary);
+}

@@ -34,6 +34,10 @@ import { hourKey, openStore, type PageChange } from './store';
  *   GET  /api/daily/<day>
  *                       that day's daily puzzles, made on first request and kept
  *                       (anyone; never a day after today)
+ *   GET  /api/deep-cut/<day>
+ *   POST /api/deep-cut/<day>
+ *                       Deep Cut's picks that day, read or one added (anyone;
+ *                       picks for today or yesterday only)
  *   GET  /api/socials   YouTube subscribers and Twitch followers, fresh ones only
  *                       (anyone; see socials.ts)
  *   POST /api/liquipedia/<secret>
@@ -160,6 +164,27 @@ function send(res: ServerResponse, status: number, body?: unknown, headers: Reco
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
+
+// --------------------------------------------------------------- deep cut --
+
+/** Different player ids one day may collect; a question's right answers are at most 120. */
+const DEEP_CUT_MAX_FIELDS = 400;
+
+/**
+ * A Liquipedia page name, as the roster's ids are: letters in any script,
+ * digits, spaces and `()-._'`. Never `__proto__` and friends.
+ */
+const isPickId = (value: unknown): value is string =>
+  typeof value === 'string' &&
+  value.length > 0 &&
+  value.length <= 80 &&
+  !value.startsWith('__') &&
+  /^[\p{L}\p{N} ()\-._']+$/u.test(value);
+
+/** A day's counts as the game reads them. */
+function deepCutCounts(picks: Record<string, number>): { total: number; picks: Record<string, number> } {
+  return { total: Object.values(picks).reduce((a, b) => a + b, 0), picks };
+}
 
 // ------------------------------------------------------------------- admin --
 
@@ -419,6 +444,35 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
     return send(res, 200, await dailySet(day), { 'cache-control': 'public, max-age=60' });
   }
 
+  // ---- Deep Cut: how many players picked each right answer to a day's question.
+  // A count per day and player id, nothing else — no time, no address. Someone
+  // can send a pick twice (a second browser, a script); the limit below and the
+  // prior the game blends in keep one person from moving a day much.
+  const deepCut = /^(GET|POST) \/api\/deep-cut\/([^/]+)$/.exec(route);
+  if (deepCut) {
+    const day = decodeURIComponent(deepCut[2]);
+    if (!isDayKey(day)) throw new HttpError(400, 'Not a day');
+    const key = `deep-cut:${day}`;
+    if (deepCut[1] === 'GET') {
+      if (SECURE && day > dayKey()) throw new HttpError(404, 'Not out yet');
+      if (!allowed(req, 'deep-cut-read', 240, 10)) throw new HttpError(429, 'Slow down');
+      return send(res, 200, deepCutCounts(await store.counts(key)), { 'cache-control': 'public, max-age=30' });
+    }
+    // Today's question, or yesterday's for someone who opened it before midnight.
+    if (day !== dayKey() && day !== addDays(dayKey(), -1)) throw new HttpError(400, 'That day takes no more picks');
+    if (!allowed(req, 'deep-cut', 20, 10)) throw new HttpError(429, 'Slow down');
+    const body = await readJson(req, 512);
+    if (!isObject(body) || !isPickId(body.pick)) throw new HttpError(400, 'Not a pick');
+    const pick = body.pick;
+    const kept = await store.counts(key);
+    // A day's answers are a few dozen players: past this many different ids it is junk.
+    if (!Object.hasOwn(kept, pick) && Object.keys(kept).length >= DEEP_CUT_MAX_FIELDS) {
+      throw new HttpError(422, 'Too many different picks today');
+    }
+    await store.bump(key, pick);
+    return send(res, 200, deepCutCounts({ ...kept, [pick]: (kept[pick] ?? 0) + 1 }));
+  }
+
   // ---- The site's settings the dashboard edits (`SETTINGS`): anyone may read them.
   const setting = /^GET \/api\/settings\/([a-z-]+)$/.exec(route);
   if (setting) {
@@ -648,6 +702,7 @@ const TYPES: Record<string, string> = {
   '.woff2': 'font/woff2',
   '.txt': 'text/plain; charset=utf-8',
   '.xml': 'application/xml', // <-- Add this line
+  '.webmanifest': 'application/manifest+json',
 };
 
 /**
@@ -664,7 +719,7 @@ const TYPES: Record<string, string> = {
  */
 const encoded = new Map<string, Promise<Buffer | null>>();
 const gzipAsync = promisify(gzip);
-const COMPRESSIBLE = new Set(['.html', '.js', '.css', '.json', '.svg', '.txt']);
+const COMPRESSIBLE = new Set(['.html', '.js', '.css', '.json', '.svg', '.txt', '.webmanifest']);
 
 function encodedBody(file: string, encoding: 'br' | 'gzip'): Promise<Buffer | null> {
   const key = `${file}:${encoding}`;

@@ -25,8 +25,12 @@ export const MAX_GUESS = 10_000_000;
 /** Nothing smaller is asked about: a $125 career is a typo-sized number, not a question. */
 export const MIN_AMOUNT = 1_000;
 
-/** Within this share of the real number scores the full 100. */
-export const EXACT_BAND = 0.1;
+/**
+ * Within this share of the real number scores the full 100. 10% until
+ * 20 Dec 2026; narrowed once guesses went to three figures, so the third one
+ * earns something (the user: "I like 5% for cash out scoring").
+ */
+export const EXACT_BAND = 0.05;
 /** This many times too high or too low, or worse, scores 0. */
 export const ZERO_AT = 5;
 /** A round with the hint taken scores this share of what it would have. */
@@ -290,7 +294,7 @@ export function generatePuzzle(
 // ---------------------------------------------------------------- scoring --
 
 /**
- * A guess's score before any hint, 0–100: the lot within 10%, then falling
+ * A guess's score before any hint, 0–100: the lot within 5%, then falling
  * evenly with how many times off it is — on a log scale, so twice too high and
  * half too low cost the same — down to nothing at five times off.
  */
@@ -316,11 +320,15 @@ export function reaction(raw: number): string {
 
 const times = (ratio: number) => `${ratio < 10 ? ratio.toFixed(1).replace(/\.0$/, '') : Math.round(ratio)}×`;
 
-/** "18% too high", "3.2× too low", "within 10%". */
+/**
+ * "18% too high", "3.2× too low", "within 1%". Inside the full-points band it
+ * still says how far, so a three-figure guess shows what its third figure
+ * bought: "2% too low" rather than one "within 5%" for everything close.
+ */
 export function howFar(guess: number, actual: number): string {
   if (guess === actual) return 'to the dollar';
-  if (Math.abs(guess - actual) <= EXACT_BAND * actual) return 'within 10%';
   const ratio = guess / actual;
+  if (Math.abs(ratio - 1) < 0.01) return 'within 1%';
   if (ratio > 1) return ratio < 2 ? `${Math.round((ratio - 1) * 100)}% too high` : `${times(ratio)} too high`;
   const under = actual / guess;
   return under < 2 ? `${Math.round((1 - ratio) * 100)}% too low` : `${times(under)} too low`;
@@ -342,17 +350,28 @@ export function clampGuess(value: number): number {
   return Math.min(MAX_GUESS, Math.max(MIN_GUESS, Math.round(value)));
 }
 
-/** The size of the second significant figure: 1,000 for $12,000, 100,000 for $1.2M. */
-const unitOf = (value: number) => 10 ** Math.max(0, String(Math.round(value)).length - 2);
+/**
+ * How many significant figures a guess keeps: $1,250,000, $205,000, $12,300,
+ * $1,850. Two used to be the limit, and "$1.25M" could not be said at all —
+ * only $1.2M or $1.3M (the owner, 20 Dec 2026: "why not have like 1 mil 250").
+ */
+export const FIGURES = 3;
+/** The slider's own, coarser: it is for the size, and − and + do the rest. */
+export const SLIDER_FIGURES = 2;
+
+/** The size of the last figure kept: at three figures, 10 for $12,300 and 10,000 for $1.25M. */
+export function unitOf(value: number, figures: number = FIGURES): number {
+  return 10 ** Math.max(0, String(Math.round(value)).length - figures);
+}
 
 /**
- * Rounded to two significant figures — $12,000, $340,000, $1,200,000 — the
- * precision a guess is made at. Counted on the digits, not with `log10`,
- * which lands a hair under a power of ten often enough to matter.
+ * Rounded to `figures` significant figures and held to the range. Counted on
+ * the digits, not with `log10`, which lands a hair under a power of ten often
+ * enough to matter.
  */
-export function snap(value: number): number {
+export function snap(value: number, figures: number = FIGURES): number {
   const clamped = clampGuess(value);
-  const unit = unitOf(clamped);
+  const unit = unitOf(clamped, figures);
   return clampGuess(Math.round(clamped / unit) * unit);
 }
 
@@ -369,23 +388,72 @@ export function toSlider(value: number): number {
   return Math.round(SLIDER_STEPS * scaleOf(value));
 }
 
+/**
+ * A slider position as a guess, at two figures. A finger has a few hundred
+ * pixels for five decades, so no slider can land on $1,250,000; it reads
+ * $1.2M or $1.3M, and the − and + buttons take it the rest of the way.
+ */
 export function fromSlider(position: number): number {
-  return snap(MIN_GUESS * 10 ** ((DECADES * position) / SLIDER_STEPS));
+  return snap(MIN_GUESS * 10 ** ((DECADES * position) / SLIDER_STEPS), SLIDER_FIGURES);
+}
+
+/**
+ * The guess after the thumb moves from `from` to `to` (a drag, or an arrow
+ * key). Usually just `fromSlider(to)`; but a three-figure guess sits between
+ * two-figure ones, and from $1.34M the next step right reads $1.3M. A guess
+ * never moves against the thumb, so it waits until the thumb passes it.
+ */
+export function slideTo(guess: number, from: number, to: number): number {
+  const value = fromSlider(to);
+  const against = (to > from && value < guess) || (to < from && value > guess);
+  return against ? guess : value;
 }
 
 /** Where every round's slider starts: the middle of the scale, about $32,000. */
 export const START_GUESS = fromSlider(SLIDER_STEPS / 2);
 
 /**
- * The next two-figure value up or down — the − and + buttons, for the last
- * step a finger on a slider cannot make. From $100,000 down is $99,000, not
- * $90,000, which is why the unit going down is the one below the value.
+ * The next three-figure value up or down — the − and + buttons: $1.2M to
+ * $1.21M, $12,300 to $12,400. From $100,000 down is $99,900, not $99,000,
+ * which is why the unit going down is the one below the value.
  */
 export function nudge(value: number, direction: 1 | -1): number {
   const current = clampGuess(value);
   const snapped = snap(current);
   if (direction === 1) return snapped > current ? snapped : snap(snapped + unitOf(snapped));
   return snapped < current ? snapped : snap(snapped - unitOf(snapped - 1));
+}
+
+/** What one press of − or + moves from `value`, for its label: "$10K" at $1.25M. */
+export function nudgeSize(value: number, direction: 1 | -1): number {
+  return Math.abs(nudge(value, direction) - clampGuess(value));
+}
+
+/**
+ * A typed guess as it will be locked in: the amount as typed, held to the
+ * range and to three figures, so "1,234,567" is $1,230,000 and "1.25m" stays
+ * $1,250,000. Null for anything that is not an amount.
+ */
+export function typedGuess(text: string): number | null {
+  const parsed = parseMoney(text);
+  return parsed === null ? null : snap(parsed);
+}
+
+/**
+ * Compact, to the figures a guess has: $1.25M, $205K, $12.3K, $1.85K, $950.
+ * `moneyShort` rounds thousands to whole ones, which would show a $12,300
+ * guess as $12K beside a real $12,000 and hide what was different.
+ */
+export function moneyFigures(value: number): string {
+  const rounded = snap(value);
+  const scaled = (divisor: number, unit: string) => {
+    const digits = rounded / divisor;
+    const fixed = digits.toFixed(digits >= 100 ? 0 : digits >= 10 ? 1 : 2);
+    return `$${fixed.includes('.') ? fixed.replace(/\.?0+$/, '') : fixed}${unit}`;
+  };
+  if (rounded >= 1_000_000) return scaled(1_000_000, 'M');
+  if (rounded >= 1_000) return scaled(1_000, 'K');
+  return `$${rounded}`;
 }
 
 const UNITS = new Map<string, number>([
@@ -465,7 +533,8 @@ export function takeHint(state: GameState): GameState {
 export function lockIn(state: GameState, guess: number): GameState {
   if (state.reveal || isFinished(state)) return state;
   const round = state.puzzle.rounds[state.answers.length];
-  const clamped = clampGuess(guess);
+  // Held to the range and to three figures, whatever the screen passed in.
+  const clamped = snap(guess);
   const answer: Answer = {
     guess: clamped,
     raw: rawScore(clamped, round.actual),

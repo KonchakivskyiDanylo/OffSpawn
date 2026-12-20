@@ -2,7 +2,8 @@ import { useContext, useEffect, useMemo, useState } from 'react';
 import type { BoardRow } from '@/analytics/aggregate';
 import { DEFAULT_POPULAR, fetchPopular, POPULAR_SETTING, type PopularBoard } from '@/games/tenaball/popular';
 import { AdminContext, api } from './api';
-import { Card, matchesText, RowSearch } from './ui';
+import { categorySearch } from '@/lib/category-search';
+import { Card, RowSearch } from './ui';
 
 /**
  * Tenite's popular boards, edited here: the twelve or so a newcomer sees
@@ -29,13 +30,15 @@ export function TenitePopular({ played }: { played: readonly BoardRow[] }) {
   }, []);
 
   const onList = useMemo(() => new Set(list?.map((board) => board.id)), [list]);
+  // The same forgiving search as Tenite's own picker ("wc", "eu", typos), busiest first among equals.
+  const index = useMemo(() => categorySearch(played, (row) => ({ title: row.name }), (row) => row.plays), [played]);
   const candidates = useMemo(
     () =>
-      played
-        .filter((row) => !onList.has(row.id) && matchesText(row.name, text))
-        .sort((a, b) => b.plays - a.plays)
+      index
+        .search(text)
+        .filter((row) => !onList.has(row.id))
         .slice(0, text ? 30 : 12),
-    [played, onList, text],
+    [index, onList, text],
   );
 
   const change = (next: PopularBoard[]) => {

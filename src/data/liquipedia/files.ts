@@ -23,6 +23,7 @@ export type DataFile =
   | 'roster'
   | 'players'
   | 'career_path'
+  | 'side_events'
   | 'teammates'
   | 'orgs'
   | 'facts'
@@ -46,7 +47,7 @@ type Loader = () => Promise<{ default: unknown }>;
 let FILES: Record<string, Loader> = {};
 try {
   FILES = import.meta.glob<{ default: unknown }>(
-    '../../../liquipedia_data/clean_data/fortnite/{roster,players,career_path,teammates,orgs,facts,rankings,pools,bios}.json',
+    '../../../liquipedia_data/clean_data/fortnite/{roster,players,career_path,side_events,teammates,orgs,facts,rankings,pools,bios}.json',
   );
 } catch {
   /* not running under Vite — `readFromDisk` below takes over */

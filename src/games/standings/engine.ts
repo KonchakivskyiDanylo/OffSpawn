@@ -2,6 +2,7 @@ import type { GamePayloads, Outcome } from '@/analytics/types';
 import type { Majors } from '@/data/liquipedia/majors';
 import type { FameTier, Roster } from '@/data/liquipedia/roster';
 import { parseLobby, roundName } from '@/games/shared/lobbies';
+import { ordinal } from '@/lib/format';
 import { makeRng, pick, shuffle } from '@/lib/rng';
 
 /**
@@ -92,6 +93,12 @@ export interface StandingsEvent {
   complete: boolean;
   /** The top ten's average `FAME`, 0 to 1. */
   fame: number;
+  /**
+   * DreamHack, Gamers8 or another big LAN Epic did not run (side_events.json):
+   * 'DreamHack Open', 'DreamHack', 'Gamers8' or 'LAN'. Never on Easy or Medium
+   * of the normal pool — Hard, or the "DreamHack & big LANs" events choice.
+   */
+  series?: string;
 }
 
 // ----------------------------------------------------------------- events --
@@ -132,10 +139,32 @@ export function todayIso(): string {
  * record: Liquipedia fills a leaderboard over the days after the event.
  */
 export function buildEvents(majors: Majors, roster: Roster, today: string = todayIso()): StandingsEvent[] {
+  return eventsFrom(majors, roster, today);
+}
+
+/** "DreamHack Open - July 2020: Europe" -> "DreamHack Open July 2020: Europe"; "Gotaga On Tour: Finals" -> "Gotaga On Tour". */
+export function sideTitle(name: string): string {
+  return name
+    .replace(/\s*[-:]?\s*Finals?$/, '')
+    .replace(/\s+-\s+/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+/** The side events (`loadSideEvents`) as Standings events, marked with their series. */
+export function buildSideEvents(side: Majors, roster: Roster, today: string = todayIso()): StandingsEvent[] {
+  return eventsFrom(side, roster, today);
+}
+
+function eventsFrom(majors: Majors, roster: Roster, today: string): StandingsEvent[] {
   const byId = new Map(roster.players.map((player) => [player.id, player]));
   const out: StandingsEvent[] = [];
   for (const tournament of majors.tournaments) {
-    const size = TEAM_SIZE[tournament.mode ?? ''];
+    // A side event's format can carry a note: "Squad(''ESL Featuring Fortnite'' UEFN mode)", "Duos(…)".
+    const mode = tournament.series
+      ? (/^(Solo|Duo|Trio|Squad)/i.exec(tournament.mode ?? '')?.[1] ?? '').replace(/^./, (c) => c.toUpperCase())
+      : (tournament.mode ?? '');
+    const size = TEAM_SIZE[mode];
     if (!size || tournament.date > today) continue;
     const field = majors.fieldOf(tournament.name);
     if (field[0]?.placement !== 1) continue;
@@ -159,17 +188,19 @@ export function buildEvents(majors: Majors, roster: Roster, today: string = toda
     const top = teams.slice(0, SIZE);
     const complete = top.length === SIZE && top.every((team, index) => team.placement === index + 1);
     const tiers = top.flatMap((team) => team.members.map((member) => FAME[byId.get(member.id)!.tier]));
+    const series = tournament.series;
     out.push({
       name: tournament.name,
-      title: eventTitle(tournament.name, tournament.year),
+      title: series ? sideTitle(tournament.name) : eventTitle(tournament.name, tournament.year),
       date: tournament.date,
       year: tournament.year,
       region: tournament.region,
-      mode: tournament.mode!,
-      lan: !/Grand (Finals|Royale)/i.test(tournament.name),
+      mode,
+      lan: series ? !tournament.online : !/Grand (Finals|Royale)/i.test(tournament.name),
       teams,
       complete,
       fame: tiers.length ? tiers.reduce((sum, value) => sum + value, 0) / tiers.length : 0,
+      ...(series ? { series } : {}),
     });
   }
   return out;
@@ -199,6 +230,18 @@ export function inLevel(event: StandingsEvent, level: Difficulty): boolean {
     isFamous(event) ||
     (isFncs(event) && (event.region === 'Europe' || event.region === 'North America' || event.region === 'Brazil'))
   );
+}
+
+/**
+ * The "DreamHack & big LANs" choice: only the side events. Easy is the LANs
+ * whose top ten is mostly known names, Medium every LAN, Hard the online
+ * DreamHack Open finals as well.
+ */
+export function inLanLevel(event: StandingsEvent, level: Difficulty): boolean {
+  if (!event.series) return false;
+  if (level === 'hard') return true;
+  if (!event.lan) return false;
+  return level === 'medium' || event.fame >= EASY_FAME;
 }
 
 /** The events a Standings board can be dealt from at a level. */
@@ -242,10 +285,18 @@ export interface SortState {
   seed: string;
   /** The current arrangement, 1st first. */
   order: Team[];
-  /** Teams a check (or a hint) has confirmed in place. They cannot move again. */
+  /** Teams a check (or a hint) has confirmed in place: green, and they cannot move again. */
   locked: ReadonlySet<string>;
-  /** Teams put in place by "Place one for me": 5 points rather than 10. */
+  /**
+   * Teams the player has locked themselves — "I think this one is right, keep
+   * it there". They stay put like the green ones, but only until the player
+   * unlocks them or a check finds them out of place.
+   */
+  pinned: ReadonlySet<string>;
+  /** Teams put in place by "Place one for me". */
   hinted: ReadonlySet<string>;
+  /** The check on which each team turned green (1 = the first). Hinted teams are not in it. */
+  rightOn: ReadonlyMap<string, number>;
   /**
    * What the last check said about each team it found out of place.
    *
@@ -257,6 +308,8 @@ export interface SortState {
   checks: number;
   checksLeft: number;
   hints: number;
+  /** How many times the player locked a row, for the analytics. */
+  pins: number;
   status: 'playing' | 'won' | 'lost';
   gaveUp: boolean;
 }
@@ -275,8 +328,10 @@ export function drawEvent(
   level: Difficulty,
   seed: string,
   avoid: readonly string[] = [],
+  /** Deal only DreamHack and the big LANs Epic did not run (`inLanLevel`). */
+  lans = false,
 ): StandingsEvent | null {
-  const pool = sortPool(events, level);
+  const pool = lans ? events.filter((event) => event.complete && inLanLevel(event, level)) : sortPool(events, level);
   if (pool.length === 0) return null;
   const fresh = pool.filter((event) => !avoid.includes(event.name));
   return pick(makeRng(`${seed}:event`), fresh.length ? fresh : pool);
@@ -311,29 +366,58 @@ export function createSort(event: StandingsEvent, difficulty: Difficulty, seed: 
     seed,
     order,
     locked: new Set(),
+    pinned: new Set(),
     hinted: new Set(),
+    rightOn: new Map(),
     clues: new Map(),
     checks: 0,
     checksLeft: LEVELS[difficulty].checks,
     hints: 0,
+    pins: 0,
     status: 'playing',
     gaveUp: false,
   };
 }
 
+/** Green: confirmed in place by a check or a hint, for good. */
 export function isLocked(state: SortState, position: number): boolean {
   const team = state.order[position];
   return Boolean(team) && state.locked.has(team.id);
 }
 
-/** The positions that can still move, top down. */
-function freePositions(state: SortState): number[] {
-  return state.order.flatMap((_, position) => (isLocked(state, position) ? [] : [position]));
+/** Locked by the player, and so held where it is until unlocked. */
+export function isPinned(state: SortState, position: number): boolean {
+  const team = state.order[position];
+  return Boolean(team) && state.pinned.has(team.id);
 }
 
-/** Swaps two teams — "tap two to swap". Locked teams stay put, and so does a finished board. */
+/** Whether a row stays put when the teams around it move: green, or locked by the player. */
+export function isFixed(state: SortState, position: number): boolean {
+  return isLocked(state, position) || isPinned(state, position);
+}
+
+/** The positions that can still move, top down. */
+function freePositions(state: SortState): number[] {
+  return state.order.flatMap((_, position) => (isFixed(state, position) ? [] : [position]));
+}
+
+/**
+ * The player's own lock on a row, on or off. Green rows are confirmed and
+ * cannot be locked or unlocked; nothing changes once the round is over.
+ * Unlocking is free.
+ */
+export function togglePin(state: SortState, position: number): SortState {
+  const team = state.order[position];
+  if (state.status !== 'playing' || !team || state.locked.has(team.id)) return state;
+  const pinned = new Set(state.pinned);
+  if (pinned.delete(team.id)) return { ...state, pinned };
+  pinned.add(team.id);
+  return { ...state, pinned, pins: state.pins + 1 };
+}
+
+/** Swaps two teams — "tap two to swap". Green and locked rows stay put, and so does a finished board. */
 export function swap(state: SortState, a: number, b: number): SortState {
-  if (state.status !== 'playing' || a === b || isLocked(state, a) || isLocked(state, b)) return state;
+  if (state.status !== 'playing' || a === b || isFixed(state, a) || isFixed(state, b)) return state;
   if (!state.order[a] || !state.order[b]) return state;
   const order = [...state.order];
   [order[a], order[b]] = [order[b], order[a]];
@@ -342,8 +426,8 @@ export function swap(state: SortState, a: number, b: number): SortState {
 
 /**
  * Moves one team to another row and slides the ones in between along — a
- * drag. Locked rows stay where they are and are stepped over, as on a real
- * table where the confirmed places are pinned.
+ * drag. Green and locked rows stay where they are and are stepped over, as on
+ * a real table where the confirmed places are pinned.
  */
 export function moveTo(state: SortState, from: number, to: number): SortState {
   if (state.status !== 'playing' || from === to) return state;
@@ -361,15 +445,15 @@ export function moveTo(state: SortState, from: number, to: number): SortState {
   return { ...state, order };
 }
 
-/** The row a ▲ or ▼ press moves to: the next one up or down that is not locked, or null. */
+/** The row a ▲ or ▼ press moves to: the next one up or down that can move, or null. */
 export function neighbour(state: SortState, position: number, dir: -1 | 1): number | null {
   for (let next = position + dir; next >= 0 && next < state.order.length; next += dir) {
-    if (!isLocked(state, next)) return next;
+    if (!isFixed(state, next)) return next;
   }
   return null;
 }
 
-/** ▲ or ▼ on a row: one step past the next unlocked row. */
+/** ▲ or ▼ on a row: one step past the next row that can move. */
 export function nudge(state: SortState, position: number, dir: -1 | 1): SortState {
   const next = neighbour(state, position, dir);
   return next === null ? state : moveTo(state, position, next);
@@ -378,22 +462,32 @@ export function nudge(state: SortState, position: number, dir: -1 | 1): SortStat
 /**
  * Checks the whole order.
  *
- * Everything in place locks; every other team gets an arrow, which way and not
- * how far. All ten right wins. Anything less spends a check where the level
- * counts them, and the last one ends the round.
+ * Everything in place turns green and locks for good, noting the check it
+ * came right on; every other team gets an arrow, which way and not how far.
+ * The player's own locks are checked like any other row: a right one turns
+ * green, a wrong one is unlocked. All ten right wins. Anything less spends a
+ * check where the level counts them, and the last one ends the round.
  */
 export function check(state: SortState): SortState {
   if (state.status !== 'playing') return state;
+  const checks = state.checks + 1;
   const locked = new Set(state.locked);
+  const rightOn = new Map(state.rightOn);
   const clues = new Map<string, Clue>();
   state.order.forEach((team, position) => {
-    if (team.placement === position + 1) locked.add(team.id);
-    else clues.set(team.id, { dir: team.placement < position + 1 ? 'up' : 'down', at: position });
+    if (team.placement === position + 1) {
+      if (!locked.has(team.id)) {
+        locked.add(team.id);
+        rightOn.set(team.id, checks);
+      }
+    } else clues.set(team.id, { dir: team.placement < position + 1 ? 'up' : 'down', at: position });
   });
-  const checks = state.checks + 1;
-  if (clues.size === 0) return { ...state, locked, clues, checks, status: 'won' };
+  // Every lock is settled: right ones are green now, wrong ones are let go.
+  const pinned = new Set<string>();
+  const next = { ...state, locked, pinned, rightOn, clues, checks };
+  if (clues.size === 0) return { ...next, status: 'won' };
   const checksLeft = state.checksLeft - 1;
-  return { ...state, locked, clues, checks, checksLeft, status: checksLeft <= 0 ? 'lost' : 'playing' };
+  return { ...next, checksLeft, status: checksLeft <= 0 ? 'lost' : 'playing' };
 }
 
 /** Whether "Place one for me" can be pressed. */
@@ -403,13 +497,16 @@ export function canHint(state: SortState): boolean {
 
 /**
  * "Place one for me": the team furthest from its place (the higher row on a
- * tie) is moved there and locked, and whoever stood there takes its old row.
+ * tie) is moved there and locked green, and whoever stood there takes its old
+ * row. Either of the two may have been locked by the player — both were out
+ * of place — so the hint unlocks them.
  *
  * The furthest, because that is the one a hint saves the most work on; the
  * podium is usually the part people already know. A hint that leaves all ten
- * in place ends the round as a win. With nothing out of place to fix — all ten
- * already right, unchecked — it does what a check would, so the button never
- * tells you anything by doing nothing.
+ * in place ends the round as a win, the rest scored as right on the next
+ * check, which is what pressing Check would have done. With nothing out of
+ * place to fix — all ten already right, unchecked — it does what a check
+ * would, so the button never tells you anything by doing nothing.
  */
 export function hint(state: SortState): SortState {
   if (!canHint(state)) return state;
@@ -430,13 +527,13 @@ export function hint(state: SortState): SortState {
   [order[from], order[to]] = [order[to], order[from]];
   const locked = new Set(state.locked).add(team.id);
   const hinted = new Set(state.hinted).add(team.id);
+  const pinned = new Set(state.pinned);
+  pinned.delete(team.id);
+  pinned.delete(order[from].id);
   const clues = new Map(state.clues);
   clues.delete(team.id);
-  const next = { ...state, order, locked, hinted, clues, hints: state.hints + 1 };
-  if (countInPlace(order) === SIZE) {
-    return { ...next, locked: new Set(order.map((each) => each.id)), clues: new Map(), status: 'won' };
-  }
-  return next;
+  const next = { ...state, order, locked, pinned, hinted, clues, hints: state.hints + 1 };
+  return countInPlace(order) === SIZE ? check(next) : next;
 }
 
 export function giveUp(state: SortState): SortState {
@@ -452,45 +549,188 @@ export function distanceOf(state: SortState, team: Team): number {
   return Math.abs(state.order.findIndex((each) => each.id === team.id) - (team.placement - 1));
 }
 
-/** Points for one team: 10 in place (5 when a hint put it there), 6, 3 and 1 for one, two and three off. */
-export function pointsFor(state: SortState, team: Team): number {
-  const distance = distanceOf(state, team);
-  if (distance === 0) return state.hinted.has(team.id) ? 5 : 10;
-  return [0, 6, 3, 1][distance] ?? 0;
+// --------------------------------------------------------------- scoring --
+
+/**
+ * Points for a team that turned green on the 1st, 2nd, 3rd… check; the last
+ * value holds for every check after. Sooner is worth more, so Easy's
+ * unlimited checks no longer end every round on 100: only a board right on
+ * the first check does.
+ *
+ * Run down to 2 rather than stopping at 4 for Easy's sake: with a floor of 4,
+ * a player who knew nothing and checked until it was sorted still finished on
+ * 40 or more, and a rough idea of the order spread only 52–88 (p10–p90 in
+ * scripts/check-standings.ts); down to 2 it is 21 and up, and 38–88. Medium
+ * and Hard never get past the 3rd check, so they score the same either way.
+ */
+export const CHECK_POINTS = [10, 8, 6, 5, 4, 3, 2] as const;
+
+/**
+ * "1st check 10, 2nd 8, … later 2" — the table as the rules and the end
+ * screen spell it, cut to the checks a level has: Hard's is "1st check 10".
+ */
+export function checkPointsText(checks: number = Number.POSITIVE_INFINITY): string {
+  const shown = CHECK_POINTS.slice(0, Math.min(checks, CHECK_POINTS.length));
+  const last = checks > CHECK_POINTS.length ? shown.length - 1 : -1;
+  return shown
+    .map((points, index) =>
+      index === 0 ? `1st check ${points}` : index === last ? `later ${points}` : `${ordinal(index + 1)} ${points}`,
+    )
+    .join(', ');
+}
+/** A team "Place one for me" put in place. */
+export const HINT_POINTS = 3;
+/**
+ * A team never right on a check, by how many rows off it ended: 0 for four
+ * or more. Below Medium's third-check 6, so being right on the last check
+ * always beats being one off.
+ */
+export const DISTANCE_POINTS = [0, 4, 2, 1] as const;
+
+/** How one team's points came about. */
+export type Fate =
+  | { kind: 'check'; on: number }
+  | { kind: 'hint' }
+  /** Never right on a check: rows off at the end. */
+  | { kind: 'off'; distance: number }
+  /** Gave up before a check found it: no points. */
+  | { kind: 'unchecked' };
+
+export function fateOf(state: SortState, team: Team): Fate {
+  if (state.hinted.has(team.id)) return { kind: 'hint' };
+  const on = state.rightOn.get(team.id);
+  if (on !== undefined) return { kind: 'check', on };
+  if (state.gaveUp) return { kind: 'unchecked' };
+  return { kind: 'off', distance: distanceOf(state, team) };
 }
 
-/** Out of 100, from the order as it stands. */
+export function checkPoints(on: number): number {
+  return CHECK_POINTS[Math.min(on, CHECK_POINTS.length) - 1];
+}
+
+function fatePoints(fate: Fate): number {
+  if (fate.kind === 'check') return checkPoints(fate.on);
+  if (fate.kind === 'hint') return HINT_POINTS;
+  if (fate.kind === 'off') return DISTANCE_POINTS[fate.distance] ?? 0;
+  return 0;
+}
+
+/**
+ * Points for one team: by the check it turned green on (`CHECK_POINTS`),
+ * 3 if a hint placed it, and otherwise 4, 2 and 1 for ending one, two and
+ * three rows off. A team still unconfirmed when the player gives up scores
+ * nothing. Only meaningful once the round is over.
+ */
+export function pointsFor(state: SortState, team: Team): number {
+  return fatePoints(fateOf(state, team));
+}
+
+/** Out of 100. */
 export function score(state: SortState): number {
   return state.answer.reduce((sum, team) => sum + pointsFor(state, team), 0);
 }
 
-/** The share row, in finishing order: 🟩 in place, 🟨 one off, ⬛ further. */
+/** What a team turning green on the next check would score — shown under the Check button. */
+export function nextCheckPoints(state: SortState): number {
+  return checkPoints(state.checks + 1);
+}
+
+const CHECK_WORD = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth'];
+const OFF_WORD = ['in place', 'one off', 'two off', 'three off'];
+
+export interface ScoreLine {
+  /** "7 right on the first check". */
+  label: string;
+  count: number;
+  points: number;
+}
+
+/**
+ * The score, grouped the way the end screen spells it out: "7 right on the
+ * first check: 70 · 2 on the second: 16 · 1 hint: 3". Checks first, in order,
+ * then hints, then the teams never right; groups worth nothing are left out.
+ */
+export function breakdown(state: SortState): ScoreLine[] {
+  const groups = new Map<string, { order: number; label: (count: number) => string; count: number; points: number }>();
+  const fates = state.answer.map((team) => fateOf(state, team));
+  const checkNumbers = [...new Set(fates.flatMap((fate) => (fate.kind === 'check' ? [fate.on] : [])))].sort((a, b) => a - b);
+  for (const fate of fates) {
+    const points = fatePoints(fate);
+    if (points === 0) continue;
+    let key: string;
+    let order: number;
+    let label: (count: number) => string;
+    if (fate.kind === 'check') {
+      key = `check:${fate.on}`;
+      order = fate.on;
+      const word = CHECK_WORD[fate.on - 1] ?? ordinal(fate.on);
+      label = (count) => (checkNumbers[0] === fate.on ? `${count} right on the ${word} check` : `${count} on the ${word}`);
+    } else if (fate.kind === 'hint') {
+      key = 'hint';
+      order = 1000;
+      label = (count) => `${count} placed by a hint`;
+    } else {
+      const distance = fate.kind === 'off' ? fate.distance : 0;
+      key = `off:${distance}`;
+      order = 2000 + distance;
+      label = (count) => `${count} ${OFF_WORD[distance]}`;
+    }
+    const group = groups.get(key) ?? { order, label, count: 0, points: 0 };
+    group.count++;
+    group.points += points;
+    groups.set(key, group);
+  }
+  return [...groups.values()]
+    .sort((a, b) => a.order - b.order)
+    .map((group) => ({ label: group.label(group.count), count: group.count, points: group.points }));
+}
+
+/** The share row, in finishing order: 🟩 right on the first check, 🟨 on a later one, 🟦 a hint, 🟧 one off, ⬛ further. */
 export function emojiRow(state: SortState): string {
   return state.answer
     .map((team) => {
-      const distance = distanceOf(state, team);
-      return distance === 0 ? '🟩' : distance === 1 ? '🟨' : '⬛';
+      const fate = fateOf(state, team);
+      if (fate.kind === 'check') return fate.on === 1 ? '🟩' : '🟨';
+      if (fate.kind === 'hint') return '🟦';
+      return fate.kind === 'off' && fate.distance === 1 ? '🟧' : '⬛';
     })
     .join('');
 }
 
-/** The round for the analytics: the event, each team and whether it ended in its place. */
+/**
+ * The round for the analytics: the event, each team and whether it ended in
+ * its place. Two optional extras ride along (see the report for the type):
+ * `rightOn` per team — the check it turned green on, 0 for a hint, left out
+ * when it never did — and `locks`, how many times the player locked a row.
+ */
 export function sortRecord(state: SortState): { outcome: Outcome; r: GamePayloads['standings'] } {
-  return {
-    outcome: state.status === 'won' ? 'won' : state.gaveUp ? 'gave-up' : 'lost',
-    r: {
-      puzzle: { id: state.event.name, name: state.event.title },
-      items: state.order.map((team, position) => ({
+  const r: SortRecordPayload = {
+    puzzle: { id: state.event.name, name: state.event.title },
+    items: state.order.map((team, position) => {
+      const on = state.hinted.has(team.id) ? 0 : state.rightOn.get(team.id);
+      return {
         id: team.id,
         name: team.name,
         placed: team.placement === position + 1,
-      })),
-      checks: state.checks,
-      hints: state.hints,
-      score: score(state),
-    },
+        ...(on !== undefined ? { rightOn: on } : {}),
+      };
+    }),
+    checks: state.checks,
+    hints: state.hints,
+    score: score(state),
+    locks: state.pins,
+  };
+  return {
+    outcome: state.status === 'won' ? 'won' : state.gaveUp ? 'gave-up' : 'lost',
+    r: r as GamePayloads['standings'],
   };
 }
+
+/** The Standings payload with the two optional fields this game sends, until the analytics types carry them. */
+type SortRecordPayload = Omit<GamePayloads['standings'], 'items'> & {
+  items: (GamePayloads['standings']['items'][number] & { rightOn?: number })[];
+  locks?: number;
+};
 
 // ------------------------------------------------------------ head to head --
 

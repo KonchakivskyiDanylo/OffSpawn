@@ -1,8 +1,10 @@
 import { lazy, type ComponentType, type LazyExoticComponent } from 'react';
 import { CASH_OUT_RULES } from './cash-out/meta';
+import { DEEP_CUT_RULES } from './deep-cut/meta';
 import { DUO_MATCH_RULES } from './duo-match/meta';
 import { LINK_UP_RULES } from './link-up/meta';
 import { STANDINGS_RULES } from './standings/meta';
+import { TRIVIA_RULES } from './trivia/meta';
 import type { TermId } from './shared/glossary';
 import { SHOW_STATUS } from './shared/pool';
 
@@ -309,7 +311,7 @@ export const GAMES: GameMeta[] = [
         title: 'Categories',
         practiceOnly: true,
         items: [
-          'About nine hundred boards: players, regions, countries, tournaments, FNCS finals, season averages, Div Cups, organisations, paydays. The popular ones come first; “All categories” opens the rest. Pick one or hit Random.',
+          'About thirteen hundred boards: players, regions, countries, tournaments, FNCS finals, season averages, Div Cups, DreamHack and the other big LANs, organisations, paydays. The popular ones come first; “All categories” opens the rest, best-known first. Its search forgives typos and knows “wc”, “eu”, “globals”, “lan”, “dh” and player names. Pick one or hit Random.',
           'Some boards want an organisation, a country or a tournament — the input says which.',
         ],
       },
@@ -378,7 +380,7 @@ export const GAMES: GameMeta[] = [
         title: 'The lists',
         practiceOnly: true,
         items: [
-          'Over three hundred: an organisation’s players, FNCS winners by region or year, Div Cups, earnings thresholds, countries, the top earners’ teammates, who played two events.',
+          'Over four hundred: an organisation’s players, FNCS winners by region or year, Div Cups, DreamHack Open and LAN winners, who played Gamers8 or a DreamHack, earnings thresholds, countries, the top earners’ teammates, who played two events.',
           '“What counts here” under each list explains its terms.',
         ],
       },
@@ -465,7 +467,7 @@ export const GAMES: GameMeta[] = [
       'Each player can be used once.',
       'No player fits more than 4 cells on Easy, 3 on Medium, 2 on Hard.',
       'You are only offered cells that keep the rest of the grid fillable.',
-      'Hint: pick an empty cell to see the first letter and length of a player who fits it. Two a board; free on Easy, a life on Medium, none on Hard.',
+      'Hint: pick an empty cell to see the first letter and length of a player who fits it. Two a board, free on Easy and a life on Medium; one on Hard, free.',
     ],
     daily: {
       rules: [
@@ -589,7 +591,7 @@ export const GAMES: GameMeta[] = [
       'Tap two players to swap them, or drag one onto another.',
       'Players level on the value can go either way round.',
       'Age goes by birth date, youngest at the top.',
-      'Place one for me moves one wrong player into the right spot and locks it. Two a round; free on Easy, a life on Medium, none on Hard.',
+      'Place one for me moves one wrong player into the right spot and locks it. Two a round, free on Easy and a life on Medium; one on Hard, free.',
     ],
     sections: [
       {
@@ -920,7 +922,7 @@ export const GAMES: GameMeta[] = [
     id: 'link-up',
     slug: 'link-up',
     title: 'Link Up',
-    tagline: 'Connect two pros through the teammates they played majors with.',
+    tagline: 'Connect two pros through their major teammates, or chain teammates as far as you can.',
     seo: {
       title: 'Link Up: connect two Fortnite pros through their FNCS teammates',
       description:
@@ -933,16 +935,54 @@ export const GAMES: GameMeta[] = [
   {
     id: 'duo-match',
     slug: 'duo-match',
-    title: 'Duo Match',
-    tagline: 'Twelve players from one tournament. Pair them into their duos.',
+    // Was Duo Match; trios and squads since 20 Dec 2026 (the user: "Why only duo match. Let's have everything").
+    // The id and slug stay `duo-match`, so old links and stored rounds still match.
+    title: 'Team Match',
+    tagline: 'Players from one tournament. Put them back into their duos, trios or squads.',
     seo: {
-      title: 'Duo Match: pair the Fortnite pros into their FNCS duos',
+      title: 'Team Match: sort the Fortnite pros into their FNCS duos, trios and squads',
       description:
-        'Twelve players from one FNCS grand final, the Globals or the Duo World Cup. Pair the competitive Fortnite pros back into the six duos that played it.',
+        'Players from one FNCS final, the Globals or the World Cup. Put the competitive Fortnite pros back into the duos, trios or squads that played it.',
     },
     icon: '👯',
     ...DUO_MATCH_RULES,
     Component: lazy(() => import('./duo-match/DuoMatchGame')),
+  },
+  // 20 Dec 2026 (the user: "Do a trivia, but I need a lot of questions"; "Add trivia").
+  {
+    id: 'trivia',
+    slug: 'trivia',
+    title: 'Trivia',
+    tagline: 'Ten questions on competitive Fortnite, built from the real record.',
+    seo: {
+      title: 'Fortnite Trivia: a competitive Fortnite quiz on FNCS, the World Cup and the pros',
+      description:
+        'Ten questions on competitive Fortnite: FNCS winners, World Cup results, the pros’ teams, countries and earnings. Thousands of questions, all built from the real record.',
+    },
+    icon: '❓',
+    ...TRIVIA_RULES,
+    Component: lazy(() => import('./trivia/TriviaGame')),
+  },
+  // 20 Dec 2026 (the user: "it's for daily, and do it in the beginning of the
+  // website… let's start with earnings and maybe something else"). One question
+  // a day for everyone, with its own day logic (`deep-cut/questions.ts`): it is
+  // not one of the `LIVE_DAILY` games, which stay off. Top of the home page.
+  {
+    id: 'deep-cut',
+    slug: 'deep-cut',
+    title: 'Deep Cut',
+    tagline: 'One question a day. Name the right answer nobody else will.',
+    // "Krillion-style" in the search text only as a description of the kind of
+    // game, never as its name, and the page says it is not connected to Krillion
+    // (the user, 20 Dec 2026: "Can you have it at least somewhere… I need it").
+    seo: {
+      title: 'Deep Cut: a Krillion-style daily Fortnite game — name the pro nobody else will',
+      description:
+        'A Krillion-style daily game for competitive Fortnite: name a pro with $1M+ in earnings, an FNCS winner, a World Cup finalist. Every right answer scores, and the rarer your pick, the more points.',
+    },
+    icon: '💎',
+    ...DEEP_CUT_RULES,
+    Component: lazy(() => import('./deep-cut/DeepCutGame')),
   },
 ];
 
@@ -954,6 +994,47 @@ export const GAMES: GameMeta[] = [
  * does not lose a place; a hidden game is skipped.
  */
 export const START_HERE: readonly string[] = ['higher-lower', 'wordle', 'tenaball', 'who-are-ya', 'career-path', 'guess-the-player'];
+
+/**
+ * Games shown under "New" on the home page, with a New tag, until the day
+ * given ("YYYY-MM-DD", exclusive). After it they drop into their group below.
+ */
+export const NEW_UNTIL: Readonly<Record<string, string>> = {
+  standings: '2027-01-20',
+  'cash-out': '2027-01-20',
+  'link-up': '2027-01-20',
+  'duo-match': '2027-01-20',
+  trivia: '2027-01-20',
+};
+
+/**
+ * "More games" on the home page, grouped by what you do in them, instead of
+ * one flat list of eighteen (20 Dec 2026, the user: "Think about … overall
+ * design, maybe improve something"). Ids; a game in `START_HERE` or still
+ * new is shown there instead, and a game in no group lands in a last "More".
+ */
+export const HOME_GROUPS: readonly { title: string; blurb: string; ids: readonly string[] }[] = [
+  {
+    title: 'Who is it?',
+    blurb: 'One secret answer, clue by clue.',
+    ids: ['curveball', 'irl', 'transfer-window', 'contextinho', 'org-chart', 'which-lobby'],
+  },
+  {
+    title: 'Grids and groups',
+    blurb: 'Fit players into squares, squads and teams.',
+    ids: ['tic-tac-toe', 'connections', 'bingo', 'impostor', 'duo-match'],
+  },
+  {
+    title: 'Put it in order',
+    blurb: 'Rank them, sort them, rebuild the standings.',
+    ids: ['pyramid', 'rewind', 'standings'],
+  },
+  {
+    title: 'Quick-fire',
+    blurb: 'Against the clock, or ten questions and done.',
+    ids: ['list', 'trivia', 'cash-out', 'link-up'],
+  },
+];
 
 /** The line every daily puzzle's rules open with. */
 export const DAILY_LINE =

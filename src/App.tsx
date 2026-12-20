@@ -11,6 +11,7 @@ import { gameMeta, HOME_META, NOT_FOUND_META, usePageMeta } from '@/lib/seo';
 import { Credits } from '@/pages/Credits';
 import { Home } from '@/pages/Home';
 import { Privacy } from '@/pages/Privacy';
+import { Stats } from '@/pages/Stats';
 
 /**
  * Not linked from anywhere: it is the site owner's page, behind a password.
@@ -72,6 +73,7 @@ export function App() {
         <Route path="/" element={<Home />} />
         <Route path="/credits" element={<Credits />} />
         <Route path="/privacy" element={<Privacy />} />
+        <Route path="/stats" element={<Stats />} />
         <Route
           path="/analytics/*"
           element={

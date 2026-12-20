@@ -15,6 +15,8 @@ interface ClueState {
   steps: { clue: number; guess: RosterPlayer | null }[];
   /** Career Path's teammate hints; Who Are Ya has none. */
   hints?: number[];
+  /** Ready Up's country hint, once taken (20 Dec 2026). */
+  countryHint?: boolean;
   status: 'playing' | 'won' | 'lost';
   gaveUp: boolean;
 }
@@ -27,6 +29,8 @@ export interface ClueSnapshot {
   steps: { clue: number; guess: string | null }[];
   /** Absent from a day saved before Career Path had hints, and from Who Are Ya's. */
   hints?: number[];
+  /** Ready Up's country hint was taken. Absent when it was not, and from days saved before it existed. */
+  countryHint?: boolean;
   status: ClueState['status'];
   gaveUp: boolean;
 }
@@ -38,6 +42,7 @@ export function snapClues(state: ClueState): ClueSnapshot {
     guesses: state.guesses.map((player) => player.id),
     steps: state.steps.map((step) => ({ clue: step.clue, guess: step.guess?.id ?? null })),
     ...(state.hints ? { hints: state.hints } : {}),
+    ...(state.countryHint ? { countryHint: true } : {}),
     status: state.status,
     gaveUp: state.gaveUp,
   };
@@ -60,6 +65,8 @@ export function reviveClues<S extends ClueState>(fresh: S, saved: ClueSnapshot, 
     guesses: guesses as RosterPlayer[],
     steps,
     ...(fresh.hints && saved.hints ? { hints: saved.hints.filter((index) => index < fresh.clues.length) } : {}),
+    // A reload must not hand back a hint already paid for with a clue.
+    ...(fresh.countryHint !== undefined ? { countryHint: saved.countryHint === true } : {}),
     status: saved.status,
     gaveUp: saved.gaveUp,
   };

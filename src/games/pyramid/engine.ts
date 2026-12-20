@@ -326,9 +326,16 @@ function tournamentPuzzle(
   rng: Rng,
   majors: Majors | null,
   names: ReadonlyMap<string, string>,
+  /** DreamHack and the big LANs Epic did not run, from their own boards and field. */
+  lans = false,
+  side: Majors | null = null,
 ): Puzzle | null {
   const boards = rankings.boards.filter((board) => {
     if (!board.id.startsWith('tournament:') || board.rows.length !== SIZE) return false;
+    // Their own category, on Hard only (the user, 20 Dec 2026: "a difficult
+    // leaderboard challenge"), so they neither crowd Epic's events nor vanish among them.
+    const isSide = board.group.startsWith('DreamHack');
+    if (lans || isSide) return lans && isSide;
     if (board.group === 'Tournaments') return true;
     if (difficulty === 'hard') return true;
     const year = Number(/\b(20\d\d)\b/.exec(board.title)?.[1] ?? 0);
@@ -336,11 +343,12 @@ function tournamentPuzzle(
   });
   if (boards.length === 0) return null;
   const board = boards[Math.floor(rng() * boards.length)];
-  const drawn = majors
+  const field = lans ? side : majors;
+  const drawn = field
     ? randomPlacements(
         board.id.slice('tournament:'.length),
         membersOf(board.rows[0]).length,
-        majors,
+        field,
         names,
         difficulty,
         rng,
@@ -417,18 +425,25 @@ export function generatePuzzle(
   majors: Majors | null = null,
   /** Fresh follower counts, when there are any — `data/socials.ts`. */
   socials: Socials | null = null,
+  /**
+   * DreamHack and the big LANs (`loadSideEvents`). Given, Hard gets them as
+   * a category of their own; left out, as an older challenge link does, the
+   * draw is what it was before they were added.
+   */
+  side: Majors | null = null,
 ): Puzzle | null {
   const rng = makeRng(seed);
-  const kinds: (PlayerCategory[] | 'tournament')[] = playerCategories(roster, facts, socials)
+  const kinds: (PlayerCategory[] | 'tournament' | 'lans')[] = playerCategories(roster, facts, socials)
     .map((kind) => kind.filter((category) => !category.hidden))
     .filter((kind) => kind.length > 0);
   if (rankings) kinds.push('tournament');
+  if (rankings && side && difficulty === 'hard') kinds.push('lans');
   const names = new Map(roster.players.map((player) => [player.id, player.name]));
 
   for (let attempt = 0; attempt < 40; attempt++) {
     const kind = kinds[Math.floor(rng() * kinds.length)];
-    if (kind === 'tournament') {
-      const puzzle = tournamentPuzzle(rankings!, difficulty, rng, majors, names);
+    if (kind === 'tournament' || kind === 'lans') {
+      const puzzle = tournamentPuzzle(rankings!, difficulty, rng, majors, names, kind === 'lans', side);
       if (puzzle && puzzle.id !== avoid) return puzzle;
       continue;
     }
@@ -465,15 +480,21 @@ export interface GameState {
  *
  * The user, 19 Dec 2026: "some games are actually difficult". Ten values
  * nobody remembers to the dollar give nothing to reason from; one fixed point
- * does. Free on Easy, where checking is free too; a life on Medium and Hard,
- * and never the last one, which it would spend for nothing — so Hard, with a
- * single life, has none.
+ * does. Free on Easy, where checking is free too; a life on Medium, and never
+ * the last one, which it would spend for nothing. Hard has a single life, so
+ * its hint is free instead, and there is only one (the user, 20 Dec 2026:
+ * "Box Fight and Pyramid have no hint on Hard… Add it").
  */
 export const MAX_HINTS = 2;
 
-/** Lives a hint costs at a level: one wherever lives are counted. */
+/** Hints a round allows at a level: one on Hard, where it is free. */
+export function maxHints(difficulty: Difficulty): number {
+  return difficulty === 'hard' ? 1 : MAX_HINTS;
+}
+
+/** Lives a hint costs at a level: one on Medium, the only level with lives to spare. */
 export function hintCost(difficulty: Difficulty): number {
-  return Number.isFinite(LEVELS[difficulty].lives) ? 1 : 0;
+  return difficulty === 'medium' ? 1 : 0;
 }
 
 /** Whether a level allows a hint at all: Hard's one life is never spare. */
@@ -485,7 +506,7 @@ export function hintsAllowed(difficulty: Difficulty): boolean {
 export function canPlace(state: GameState): boolean {
   return (
     state.status === 'playing' &&
-    state.hints < MAX_HINTS &&
+    state.hints < maxHints(state.difficulty) &&
     state.lives > hintCost(state.difficulty) &&
     state.order.some((_, position) => !rightAt(state.puzzle, state.order, position))
   );

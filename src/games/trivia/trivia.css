@@ -1,0 +1,194 @@
+/*
+ * Trivia: one question at a time, its four answers stacked full width so a
+ * thumb can reach each on a phone, then a recap of all ten at the end.
+ */
+
+.tv-play {
+  max-width: 640px;
+  margin: 0 auto;
+  width: 100%;
+}
+
+.tv-note {
+  margin: 0;
+}
+
+/* ------------------------------------------------------------- setup -- */
+
+.tv-chosen {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  border: 1px solid var(--primary);
+  background: var(--primary-soft);
+}
+.tv-chosen__name {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+/* ---------------------------------------------------------- question -- */
+
+.tv-question__kind {
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.tv-question__text {
+  margin: 0;
+  font-size: 1.2rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.tv-options {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.tv-option {
+  width: 100%;
+  min-height: var(--tap);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: var(--radius);
+  border: 2px solid var(--border-strong);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    border-color 0.12s ease,
+    background 0.12s ease,
+    opacity 0.12s ease;
+}
+.tv-option:hover:not(:disabled) {
+  border-color: var(--primary);
+  background: var(--surface-3);
+}
+.tv-option:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.tv-option:disabled {
+  cursor: default;
+}
+
+.tv-option__mark {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid var(--border-strong);
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+.tv-option__label {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.tv-option--right {
+  border-color: var(--success);
+  background: var(--success-soft);
+}
+.tv-option--right .tv-option__mark {
+  border-color: var(--success);
+  background: var(--success);
+  color: var(--surface);
+}
+.tv-option--wrong {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+}
+.tv-option--wrong .tv-option__mark {
+  border-color: var(--danger);
+  background: var(--danger);
+  color: var(--surface);
+}
+.tv-option--dim {
+  opacity: 0.55;
+}
+
+.tv-explain {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  font-size: 0.92rem;
+  line-height: 1.45;
+  border-left: 3px solid var(--border-strong);
+  background: var(--surface-2);
+}
+.tv-explain--right {
+  border-left-color: var(--success);
+}
+.tv-explain--wrong {
+  border-left-color: var(--danger);
+}
+
+/* ------------------------------------------------------------- recap -- */
+
+.tv-recap {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.tv-recap__row {
+  display: flex;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  border-left-width: 3px;
+  background: var(--surface);
+}
+.tv-recap__row--right {
+  border-left-color: var(--success);
+}
+.tv-recap__row--wrong {
+  border-left-color: var(--danger);
+}
+.tv-recap__mark {
+  flex: none;
+  font-weight: 700;
+}
+.tv-recap__row--right .tv-recap__mark {
+  color: var(--success);
+}
+.tv-recap__row--wrong .tv-recap__mark {
+  color: var(--danger);
+}
+.tv-recap__body {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.tv-recap__text {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.tv-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}

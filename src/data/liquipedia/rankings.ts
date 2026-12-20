@@ -1,3 +1,4 @@
+import { categorySearch, type CategorySearch } from '@/lib/category-search';
 import { makeRng, pick, type Rng } from '@/lib/rng';
 import { loadJson } from './files';
 
@@ -153,14 +154,18 @@ export class Rankings {
     return pick(rng, this.boards);
   }
 
-  /** Boards whose title or group contains `query`, for the picker's search. */
+  private index: CategorySearch<Board> | null = null;
+
+  /**
+   * Boards matching `query` by title or group, best match first — the shared
+   * forgiving search (`lib/category-search.ts`: synonyms, typos, every word).
+   * Ties keep the data's order; Tenite's picker ranks by its own quality score
+   * instead (`games/tenaball/board-quality.ts`). A blank query is every board.
+   */
   search(query: string): Board[] {
-    const needle = query.trim().toLowerCase();
-    if (!needle) return this.boards;
-    return this.boards.filter(
-      (board) =>
-        board.title.toLowerCase().includes(needle) || board.group.toLowerCase().includes(needle),
-    );
+    if (!query.trim()) return this.boards;
+    this.index ??= categorySearch(this.boards, (board) => ({ title: board.title, group: board.group }), () => 0);
+    return this.index.search(query);
   }
 }
 

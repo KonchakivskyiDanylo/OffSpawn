@@ -15,7 +15,7 @@
  */
 import { loadRoster, EXPORT_DATE, Roster, type LiquipediaRow, type RosterPlayer } from '@/data/liquipedia/roster';
 import { loadJson } from '@/data/liquipedia/files';
-import { loadMajors } from '@/data/liquipedia/majors';
+import { loadMajors, loadSideEvents } from '@/data/liquipedia/majors';
 import { loadTeammates } from '@/data/liquipedia/teammates';
 import { isRegionalFinal, loadFacts } from '@/data/liquipedia/facts';
 import { loadOrgs } from '@/data/liquipedia/orgs';
@@ -1818,6 +1818,37 @@ if (facts) {
       `pyramid ${level}: ${built}/40 built, ${pairs} level pairs; ` +
         [...kinds].sort((a, b) => b[1] - a[1]).map(([kind, n]) => `${kind} ${n}`).join(', '),
     );
+  }
+
+  // DreamHack and the big LANs (20 Dec 2026): their own category on Hard only,
+  // never among Epic's events, and every one a proper pyramid.
+  {
+    const side = await loadSideEvents();
+    if (side && rankings) {
+      let lans = 0;
+      let deep = 0;
+      for (let seed = 0; seed < 200; seed++) {
+        const level = (['easy', 'medium', 'hard'] as const)[seed % 3];
+        const puzzle = pyramid.generatePuzzle(roster, facts, rankings, level, `dh-${seed}`, null, majors, null, side);
+        if (!puzzle) continue;
+        const board = rankings.boards.find((each) => each.id === puzzle.id);
+        const isSide = Boolean(board?.group.startsWith('DreamHack'));
+        check(!isSide || level === 'hard', `pyramid ${level}: drew DreamHack's "${puzzle.title}"`);
+        if (!isSide) continue;
+        lans++;
+        if (puzzle.items.some((item, i) => item.value !== i + 1)) deep++;
+        checkPuzzle(puzzle, level, `dh-${seed}`);
+      }
+      check(lans >= 3, `pyramid hard: only ${lans} DreamHack & LANs pyramids in 67 deals`);
+      check(deep > 0, 'pyramid hard: every DreamHack pyramid was the top ten, never the field');
+      // Without the side file a Hard deal never reaches those boards.
+      for (let seed = 0; seed < 60; seed++) {
+        const puzzle = pyramid.generatePuzzle(roster, facts, rankings, 'hard', `dh-old-${seed}`, null, majors);
+        const board = rankings.boards.find((each) => each.id === puzzle?.id);
+        check(!board?.group.startsWith('DreamHack'), 'pyramid hard: a DreamHack board without the side file');
+      }
+      notes.push(`pyramid DreamHack & LANs: ${lans} of ~67 Hard deals, ${deep} drawn from the field`);
+    }
   }
 
   // Every player category in the draw builds on every level, not just the ones

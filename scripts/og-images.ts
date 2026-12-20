@@ -41,7 +41,9 @@ if (!browser) throw new Error('og-images: no Edge or Chrome found — set OG_BRO
 
 const esc = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-const logo = `data:image/jpeg;base64,${(await readFile(path.join(ROOT, 'public', 'logo.jpg'))).toString('base64')}`;
+// The site's mark (public/mark.svg since 20 Dec 2026; before that, the logo.jpg photo).
+const markSvg = await readFile(path.join(ROOT, 'public', 'mark.svg'), 'utf8');
+const logo = `data:image/svg+xml;base64,${Buffer.from(markSvg).toString('base64')}`;
 
 /** One card: the icon, the name and the pitch, with the site's name and colours. */
 function card(icon: string, title: string, line: string, kicker: string): string {
@@ -85,9 +87,8 @@ function card(icon: string, title: string, line: string, kicker: string): string
 </body></html>`;
 }
 
-async function shoot(name: string, html: string, work: string): Promise<void> {
+async function shoot(name: string, html: string, work: string, size = '1200,630', out = path.join(OUT, `${name}.png`)): Promise<void> {
   const page = path.join(work, `${name}.html`);
-  const out = path.join(OUT, `${name}.png`);
   await writeFile(page, html);
   execFileSync(
     browser!,
@@ -98,7 +99,7 @@ async function shoot(name: string, html: string, work: string): Promise<void> {
       '--force-device-scale-factor=1',
       // A profile of its own, so it never hands the job to a browser already open.
       `--user-data-dir=${path.join(work, 'profile')}`,
-      '--window-size=1200,630',
+      `--window-size=${size}`,
       `--screenshot=${out}`,
       pathToFileURL(page).href,
     ],
@@ -119,6 +120,19 @@ try {
   for (const game of VISIBLE_GAMES) {
     await shoot(game.slug, card(game.icon, game.title, game.tagline, 'Competitive Fortnite game'), work);
     console.log(`og-images: ${game.slug}.png`);
+  }
+  // The icons a phone puts on its home screen ("Add to Home Screen"): the mark,
+  // square — 180 px for iPhones, 192 and 512 for Android (public/manifest.webmanifest).
+  const square = (px: number) =>
+    `<!doctype html><html><head><style>*{margin:0}html,body{width:${px}px;height:${px}px;overflow:hidden;background:#5b8cff}img{display:block;width:${px}px;height:${px}px}</style></head><body><img src="${logo}" alt=""></body></html>`;
+  await mkdir(path.join(ROOT, 'public', 'icons'), { recursive: true });
+  for (const [name, px, out] of [
+    ['apple-touch-icon', 180, path.join(ROOT, 'public', 'apple-touch-icon.png')],
+    ['icon-192', 192, path.join(ROOT, 'public', 'icons', 'icon-192.png')],
+    ['icon-512', 512, path.join(ROOT, 'public', 'icons', 'icon-512.png')],
+  ] as const) {
+    await shoot(name, square(px), work, `${px},${px}`, out);
+    console.log(`og-images: ${name}.png`);
   }
 } finally {
   await rm(work, { recursive: true, force: true });

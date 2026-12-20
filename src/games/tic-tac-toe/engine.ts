@@ -103,14 +103,21 @@ export interface GameState {
  * The user, 19 Dec 2026: "some games are actually difficult". A cell nobody
  * can name stalls the whole board, and a letter and a length are usually
  * enough to jog the memory without handing over the answer. Free on Easy,
- * a life on Medium and Hard, and never with the last life, which it would end
- * the board on — so Hard, with one life, has none.
+ * a life on Medium, and never with the last life, which it would end the
+ * board on. Hard has one life, so its hint is free instead, and there is only
+ * one (the user, 20 Dec 2026: "Box Fight and Pyramid have no hint on Hard…
+ * Add it").
  */
 export const MAX_HINTS = 2;
 
+/** Hints a board allows at a level: one on Hard, where it is free. */
+export function maxHints(difficulty: Difficulty): number {
+  return difficulty === 'hard' ? 1 : MAX_HINTS;
+}
+
 /** Lives a hint costs at a level. */
 export function hintCost(difficulty: Difficulty): number {
-  return difficulty === 'easy' ? 0 : 1;
+  return difficulty === 'medium' ? 1 : 0;
 }
 
 export const cellKey = (row: number, col: number) => `${row},${col}`;
@@ -472,7 +479,7 @@ export function livesLeft(state: GameState): number {
 export function canHint(state: GameState): boolean {
   return (
     state.status === 'playing' &&
-    state.hints.length < MAX_HINTS &&
+    state.hints.length < maxHints(state.difficulty) &&
     livesLeft(state) > hintCost(state.difficulty)
   );
 }

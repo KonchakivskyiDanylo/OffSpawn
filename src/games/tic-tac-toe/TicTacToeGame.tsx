@@ -37,7 +37,7 @@ import {
   hintCost,
   LEVELS,
   livesLeft,
-  MAX_HINTS,
+  maxHints,
   place,
   readGridSpec,
   SIZE,
@@ -504,7 +504,7 @@ function Game({
               />
             )}
             <div className="row" style={{ justifyContent: 'center' }}>
-              {hintsOn && !choosing && !hinting && game.hints.length < MAX_HINTS ? (
+              {hintsOn && !choosing && !hinting && game.hints.length < maxHints(game.difficulty) ? (
                 <button
                   type="button"
                   className="icon-btn ttt-hint"
@@ -515,7 +515,7 @@ function Game({
                     setFeedback(null);
                   }}
                 >
-                  💡 Hint{hintCost(game.difficulty) ? ' (−1 life)' : ''} · {MAX_HINTS - game.hints.length} left
+                  💡 Hint{hintCost(game.difficulty) ? ' (−1 life)' : ''} · {maxHints(game.difficulty) - game.hints.length} left
                 </button>
               ) : null}
               <GiveUpButton onGiveUp={() => setGame(giveUp(game))} />

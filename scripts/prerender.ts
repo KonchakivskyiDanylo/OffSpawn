@@ -26,7 +26,7 @@ import { SOURCE } from '@/data/liquipedia/roster';
 import { dayKey } from '@/daily/day';
 import { isDailyOn } from '@/daily/types';
 import { rulesFor, VISIBLE_GAMES, type GameMeta } from '@/games/registry';
-import { CREDITS_META, gameMeta, HOME_META, metaTags, PRIVACY_META, SITE_URL, type PageMeta } from '@/lib/seo';
+import { CREDITS_META, gameMeta, HOME_META, metaTags, PRIVACY_META, SITE_URL, STATS_META, type PageMeta } from '@/lib/seo';
 
 const DIST = path.resolve(process.cwd(), 'dist');
 const brotli = promisify(brotliCompress);
@@ -184,6 +184,14 @@ const pages: { file: string; meta: PageMeta; body: string; priority: string; cha
   })),
   { file: 'credits/index.html', meta: CREDITS_META, body: creditsBody(), priority: '0.3', changefreq: 'monthly' },
   { file: 'privacy/index.html', meta: PRIVACY_META, body: privacyBody(), priority: '0.2', changefreq: 'yearly' },
+  // So /stats opens with a 200; the page itself is built in the browser from local storage.
+  {
+    file: 'stats/index.html',
+    meta: STATS_META,
+    body: `<h1>Your stats</h1><p>Your streak, rounds and best scores, kept in this browser. ${link('/', 'All games')}</p>`,
+    priority: '0',
+    changefreq: 'yearly',
+  },
 ];
 
 for (const { file, meta, body, ld } of pages) {
@@ -194,7 +202,7 @@ const today = new Date().toISOString().slice(0, 10);
 const sitemap = [
   '<?xml version="1.0" encoding="UTF-8"?>',
   '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
-  ...pages.map(
+  ...pages.filter(({ meta }) => meta.path !== '/stats').map(
     ({ meta, priority, changefreq }) =>
       `  <url>\n    <loc>${SITE_URL}${meta.path}</loc>\n    <lastmod>${today}</lastmod>\n` +
       `    <changefreq>${changefreq}</changefreq>\n    <priority>${priority}</priority>\n  </url>`,

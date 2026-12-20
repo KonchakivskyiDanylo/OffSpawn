@@ -43,6 +43,9 @@ import {
   type Graph,
   type Puzzle,
 } from './engine';
+import { ChainMode } from './ChainMode';
+import { ModeSwitch, type LinkUpMode, type ModeProps } from './ModeSwitch';
+import { TeamMajors } from './parts';
 import './link-up.css';
 
 const meta = getGame('link-up')!;
@@ -52,11 +55,15 @@ const LEVEL_IDS = ['easy', 'medium', 'hard'] as const;
 const DIFFICULTIES: LevelOption<Difficulty>[] = [
   { id: 'easy', label: '🟢 Easy', hint: 'Two famous pros, one player between them.' },
   { id: 'medium', label: '🟡 Medium', hint: 'Known names, one or two players between them.' },
-  { id: 'hard', label: '🔴 Hard', hint: 'Two or three between them, and maybe a deep cut at one end.' },
+  { id: 'hard', label: '🔴 Hard', hint: 'Two famous pros, two or three known names between them.' },
 ];
 
-/** The friend's puzzle from a challenge link, or null when there is none this data can rebuild. */
+/**
+ * The friend's puzzle from a challenge link, or null when there is none this
+ * data can rebuild. Links from before Chain mode carry no mode: they are this one.
+ */
 function challengedPuzzle(graph: Graph, challenge: Challenge | null): Puzzle | null {
+  if (challenge?.o?.mode === 'chain') return null;
   const ends = challenge ? parseKey(challenge.s) : null;
   if (!ends) return null;
   return puzzleFor(graph, ends[0], ends[1], option(challenge, 'level', LEVEL_IDS, 'easy'));
@@ -76,6 +83,18 @@ export default function LinkUpGame() {
 function Game({ roster, majors }: { roster: Roster; majors: Majors }) {
   const graph = useMemo(() => teammateGraph(majors, roster), [majors, roster]);
   const people = useMemo(() => new Map(roster.players.map((player) => [player.id, player])), [roster]);
+  const { challenge } = useChallenge();
+  // A Chain challenge opens on Chain; anything else, older links included, on Connect.
+  const [mode, setMode] = useState<LinkUpMode>(() => (challenge?.o?.mode === 'chain' ? 'chain' : 'connect'));
+
+  return mode === 'chain' ? (
+    <ChainMode graph={graph} people={people} roster={roster} majors={majors} onMode={setMode} />
+  ) : (
+    <ConnectMode graph={graph} people={people} roster={roster} majors={majors} onMode={setMode} />
+  );
+}
+
+function ConnectMode({ graph, people, roster, majors, onMode }: ModeProps) {
   const { challenge, clear } = useChallenge();
 
   /*
@@ -131,6 +150,13 @@ function Game({ roster, majors }: { roster: Roster; majors: Majors }) {
     return (
       <GameShell game={meta}>
         <div className="stack">
+          <ModeSwitch
+            value="connect"
+            onChange={(next) => {
+              clear();
+              onMode(next);
+            }}
+          />
           <LevelSetup
             pools={null}
             event={null}
@@ -138,7 +164,7 @@ function Game({ roster, majors }: { roster: Roster; majors: Majors }) {
             value={difficulty}
             onChange={setDifficulty}
             onStart={start}
-            startLabel="New chain"
+            startLabel="New puzzle"
           />
           {error ? (
             <Banner tone="danger" title="Cannot start">
@@ -158,7 +184,7 @@ function Game({ roster, majors }: { roster: Roster; majors: Majors }) {
       game={meta}
       toolbar={
         <button type="button" className="icon-btn" onClick={toSetup}>
-          ↺ New chain
+          ↺ New puzzle
         </button>
       }
     >
@@ -381,26 +407,6 @@ function Clues({
   );
 }
 
-/** A player's team majors, newest first, folded away until asked for. */
-function TeamMajors({ graph, player, id }: { graph: Graph; player: RosterPlayer | undefined; id: string }) {
-  const played = [...(graph.played.get(id) ?? [])].reverse();
-  return (
-    <details className="lu-events">
-      <summary>
-        <CountryBadge code={player?.country ?? null} name={player?.countryName} /> {player?.name ?? id}’s team
-        majors ({played.length})
-      </summary>
-      <ul className="list-reset lu-events__list">
-        {played.map((shared) => (
-          <li key={shared.event}>
-            {shared.label} <span className="faint">· {ordinal(shared.placement)}</span>
-          </li>
-        ))}
-      </ul>
-    </details>
-  );
-}
-
 /** "T _ _ _ _ _" as letter boxes, read out as the first letter and the length. */
 function Mask({ handle }: { handle: string }) {
   const cells = maskName(handle);
@@ -568,7 +574,7 @@ function End({
         challenge={{ s: puzzleKey(puzzle), o: { level: puzzle.difficulty }, b: result }}
       />
       <button type="button" className="btn btn--primary btn--lg btn--block" onClick={onNext}>
-        New chain
+        New puzzle
       </button>
     </div>
   );

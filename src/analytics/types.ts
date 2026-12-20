@@ -48,6 +48,9 @@ export const GAME_IDS = [
   'cash-out',
   'link-up',
   'duo-match',
+  // From 20 Dec 2026.
+  'trivia',
+  'deep-cut',
 ] as const;
 
 export type GameId = (typeof GAME_IDS)[number];
@@ -193,10 +196,13 @@ export interface GamePayloads {
    */
   standings: {
     puzzle: Ref;
-    items: { id: string; name: string; placed: boolean }[];
+    /** `rightOn` (20 Dec 2026): the check the team first turned green on, 0 for a hint, absent if never. */
+    items: { id: string; name: string; placed: boolean; rightOn?: number }[];
     checks: number;
     hints: number;
     score: number;
+    /** Times a row was locked by the player (20 Dec 2026). */
+    locks?: number;
   };
   /** Each thing priced, the real number, the guess and the points it scored. */
   'cash-out': {
@@ -206,9 +212,45 @@ export interface GamePayloads {
     hints: number;
   };
   /** The two ends, the shortest chain there is (links), the chain played and the names that were not a teammate. */
-  'link-up': { from: Ref; to: Ref; par: number; chain: Ref[]; wrong: Ref[]; hints: number };
+  /**
+   * Chain mode since 20 Dec 2026 (`mode: 'chain'`): `from` is the start, `to`
+   * the player the chain ended on, `par` 0, `score` the links. Absent `mode` is
+   * the Connect mode, as every older round is.
+   */
+  'link-up': {
+    from: Ref;
+    to: Ref;
+    par: number;
+    chain: Ref[];
+    wrong: Ref[];
+    hints: number;
+    mode?: 'chain';
+    score?: number;
+  };
   /** The event, every pair on the board and whether it was found. */
-  'duo-match': { event: Ref; duos: { players: Ref[]; found: boolean }[]; mistakes: number; hints: number };
+  /** Team Match since 20 Dec 2026: `duos` holds every team, of any size; `mode` is absent from older (duo-only) rounds. */
+  'duo-match': {
+    event: Ref;
+    duos: { players: Ref[]; found: boolean }[];
+    mistakes: number;
+    hints: number;
+    mode?: 'duos' | 'trios' | 'squads';
+  };
+  /** The theme (a player, a topic) and every question asked: its template (`kind`), its text and whether it was answered right. */
+  trivia: { theme: Ref; questions: { kind: string; text: string; correct: boolean }[]; score: number };
+  /**
+   * Deep Cut (20 Dec 2026), one question a day: the question (its schedule id
+   * and text), every name tried in order, the right answer landed on (null
+   * after three misses), its points and its blended share of the day's picks.
+   */
+  'deep-cut': {
+    day: string;
+    question: Ref;
+    tries: { name: string; correct: boolean }[];
+    pick: Ref | null;
+    points: number;
+    share?: number;
+  };
 }
 
 export interface RoundRecord<G extends GameId = GameId> {

@@ -25,7 +25,8 @@ import { useFacts } from '@/data/liquipedia/useFacts';
 import { usePools } from '@/data/liquipedia/usePools';
 import { useRoster } from '@/data/liquipedia/useRoster';
 import { option, useChallenge } from '@/lib/challenge';
-import { formatClock } from '@/lib/format';
+import { formatClock, plural } from '@/lib/format';
+import { categorySearch, groupByQuality } from '@/lib/category-search';
 import { useBestScore } from '@/lib/storage';
 import { getGame } from '@/games/registry';
 import { activePool, useEventMode } from '@/games/shared/mode';
@@ -33,6 +34,7 @@ import { termsIn } from '@/games/shared/glossary';
 import { poolPlayers } from '@/games/shared/pool';
 import { pickFresh, useProgress, type PuzzleStatus } from '@/games/shared/progress';
 import { buildCriteria, buildPoolCriteria, type Criterion } from './criteria';
+import { groupOf, listQualities, listSearchFields } from './quality';
 import './list.css';
 
 const meta = getGame('list')!;
@@ -112,6 +114,12 @@ function Game({ roster, facts, pools }: { roster: Roster; facts: Facts; pools: P
     }
     return buildCriteria(roster, facts, pools, extra.orgs, extra.teammates, socials);
   }, [pool, roster, facts, pools, event, extra, socials]);
+
+  /** Fame band by page name, for the picker's order (`quality.ts`). */
+  const tierOf = useMemo(() => {
+    const tiers = new Map(roster.players.map((player) => [player.id, player.tier]));
+    return (key: string) => tiers.get(key);
+  }, [roster]);
 
   const [difficulty, setDifficulty] = useState<Difficulty>('easy');
   const [criterion, setCriterion] = useState<Criterion | null>(null);
@@ -433,6 +441,7 @@ function Game({ roster, facts, pools }: { roster: Roster; facts: Facts; pools: P
             onPick={choose}
             scope={pool?.label ?? null}
             statusOf={statusOf}
+            tierOf={tierOf}
           />
         </div>
       </GameShell>
@@ -642,7 +651,9 @@ function Game({ roster, facts, pools }: { roster: Roster; facts: Facts; pools: P
  *
  * Grouped by what the list is about, because "FNCS grand final winners —
  * Europe" and "Players with 3+ FNCS wins" are neighbours in a player's head
- * and were forty cards apart in an alphabetical wall.
+ * and were forty cards apart in an alphabetical wall. Groups and the lists in
+ * them run best first (`quality.ts`); a search flattens them into one list,
+ * best match first (`lib/category-search.ts`, shared with Tenite).
  */
 function ListPicker({
   criteria,
@@ -651,6 +662,7 @@ function ListPicker({
   onPick,
   scope,
   statusOf,
+  tierOf,
 }: {
   criteria: Criterion[];
   query: string;
@@ -659,23 +671,22 @@ function ListPicker({
   /** The event field in force, if any — shown so the header says what these are. */
   scope: string | null;
   statusOf: (list: string) => PuzzleStatus | null;
+  /** The roster's fame band for a page name: lists of known names rank higher. */
+  tierOf: (key: string) => string | undefined;
 }) {
-  const needle = query.trim().toLowerCase();
-  const matching = needle
-    ? criteria.filter(
-        (entry) =>
-          entry.title.toLowerCase().includes(needle) ||
-          (entry.subtitle ?? '').toLowerCase().includes(needle),
-      )
-    : criteria;
+  const quality = useMemo(() => listQualities(criteria, tierOf), [criteria, tierOf]);
+  const scoreOf = useCallback((entry: Criterion) => quality.get(entry.id) ?? 0, [quality]);
+  const grouped = useMemo(() => groupByQuality(criteria, groupOf, scoreOf), [criteria, scoreOf]);
+  const index = useMemo(() => categorySearch(criteria, listSearchFields, scoreOf), [criteria, scoreOf]);
+  const searching = query.trim() !== '';
+  const matches = useMemo(() => (searching ? index.search(query) : null), [index, query, searching]);
 
-  const grouped = new Map<string, Criterion[]>();
-  for (const entry of matching) {
-    const group = groupOf(entry);
-    const bucket = grouped.get(group);
-    if (bucket) bucket.push(entry);
-    else grouped.set(group, [entry]);
-  }
+  const option = (entry: Criterion) => (
+    <button key={entry.id} type="button" className="picker-option" title={entry.subtitle} onClick={() => onPick(entry)}>
+      <StatusDot status={statusOf(entry.id)} />
+      {entry.title} <span className="faint">· {entry.answers.length}</span>
+    </button>
+  );
 
   return (
     <section className="card stack">
@@ -683,90 +694,36 @@ function ListPicker({
         <div className="card__title" style={{ marginBottom: 0 }}>
           {scope ? `Or pick a ${scope} list` : 'Or pick a list'}
         </div>
-        <span className="tiny faint">{matching.length} available</span>
+        <span className="tiny faint">
+          {matches ? plural(matches.length, 'match', 'matches') : `${criteria.length} available`}
+        </span>
       </div>
       <StatusLegend statuses={criteria.map((entry) => statusOf(entry.id))} />
       <input
         className="input"
         value={query}
-        placeholder="Search lists — “FNCS”, “Europe”, “earnings”…"
+        placeholder="Search — “fncs eu”, “$1m”, “faze”, “wc”…"
         onChange={(event) => onQuery(event.target.value)}
         aria-label="Search lists"
         autoComplete="off"
         spellCheck={false}
       />
-      {matching.length === 0 ? (
+      {matches && matches.length === 0 ? (
         <p className="small muted">Nothing matches “{query}”.</p>
       ) : (
         <div className="picker-list">
-          {[...grouped].map(([group, entries]) => (
-            <div key={group} className="stack-sm">
-              <h3 className="picker-list__head">{group}</h3>
-              <div className="picker-list__group">
-                {entries.map((entry) => (
-                  <button
-                    key={entry.id}
-                    type="button"
-                    className="picker-option"
-                    title={entry.subtitle}
-                    onClick={() => onPick(entry)}
-                  >
-                    <StatusDot status={statusOf(entry.id)} />
-                    {entry.title}{' '}
-                    <span className="faint">· {entry.answers.length}</span>
-                  </button>
-                ))}
+          {matches ? (
+            <div className="picker-list__group">{matches.map(option)}</div>
+          ) : (
+            grouped.map(([group, entries]) => (
+              <div key={group} className="stack-sm">
+                <h3 className="picker-list__head">{group}</h3>
+                <div className="picker-list__group">{entries.map(option)}</div>
               </div>
-            </div>
-          ))}
+            ))
+          )}
         </div>
       )}
     </section>
   );
-}
-
-/** Which heading a list sits under, read off its id prefix. */
-function groupOf(criterion: Criterion): string {
-  const [kind, year] = criterion.id.split(':');
-  switch (kind) {
-    case 'season':
-      return `The ${year} season`;
-    case 'pool':
-      return 'Qualified fields';
-    case 'both':
-    case 'every-global':
-    case 'finals-pair':
-      return 'Two events at once';
-    case 'fncs':
-    case 'fncs-wins':
-    case 'fncs-apps':
-    case 'fncs-back-to-back':
-    case 'majors-back-to-back':
-    case 'fncs-age':
-      return 'FNCS';
-    case 'earnings':
-    case 'year-earnings':
-      return 'Earnings';
-    case 'won-in-year':
-    case 'fncs-every':
-      return 'Year by year';
-    case 'country-fncs':
-    case 'country-earnings':
-    case 'country-lan':
-    case 'countries-over':
-      return 'By country';
-    case 'org':
-      return 'Organisations';
-    case 'with':
-      return 'Teammates';
-    case 'divcup-finals':
-    case 'divcup-wins':
-    case 'divcup-won':
-    case 'divcup-every':
-      return 'Div Cups';
-    case 'fpe-sessions':
-      return 'Performance Evaluations';
-    default:
-      return 'Titles';
-  }
 }

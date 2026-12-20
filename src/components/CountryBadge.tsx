@@ -11,7 +11,18 @@ export function CountryBadge({ code, name }: { code: string | null; name?: strin
   if (!code) return null;
   return (
     <span className="flag" title={name ?? code}>
-      {code.toUpperCase()}
+      {countryLabel(code)}
     </span>
   );
+}
+
+/**
+ * The letters shown for a country code. The codes are ISO 3166 (Liquipedia's
+ * flags use them), where the United Kingdom is GB; players and fans say UK, so
+ * the badge does too (the user, 20 Dec 2026: "I would probably prefer UK").
+ * Only the label changes: data, answers and stored rounds keep `gb`.
+ */
+export function countryLabel(code: string): string {
+  const upper = code.toUpperCase();
+  return upper === 'GB' ? 'UK' : upper;
 }

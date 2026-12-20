@@ -16,7 +16,7 @@ The steps, each in scripts/pipeline/:
                  (the five cleaning notebooks)
     enrich.py    FNCS titles, tiers, orgs.json, bios.json (real names and
                  organisation stints; was players_optimize.ipynb)
-    derived.py   rankings, pools, teammates, career_path, facts
+    derived.py   rankings, pools, teammates, career_path, facts, side_events
                  (was the cells of notebook_cells.md)
     site.py      roster.json, the slim players file the site downloads
                  (run on every build, whichever step it starts from)
@@ -51,7 +51,7 @@ ROSTER_TS = ROOT / "src" / "data" / "liquipedia" / "roster.ts"
 
 CLEAN_FILES = ["players.json", "teams.json", "tournaments.json", "transfers.json", "placements.json"]
 OUTPUTS = CLEAN_FILES + ["orgs.json", "rankings.json", "pools.json", "teammates.json", "career_path.json", "facts.json",
-                         "roster.json", "bios.json", "links.json"]
+                         "roster.json", "bios.json", "links.json", "side_events.json"]
 STEPS = ["clean", "players", "derived"]
 
 

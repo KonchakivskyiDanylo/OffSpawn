@@ -35,6 +35,13 @@ export const HOME_META: PageMeta = {
   image: '/og/home.png',
 };
 
+/** Your stats: each browser's own, so nothing for a search engine to list (left out of the sitemap). */
+export const STATS_META: PageMeta = {
+  title: `Your stats | ${SITE_NAME}`,
+  description: 'Your OffSpawn streak, rounds played, win rate and best scores, kept in your browser.',
+  path: '/stats',
+};
+
 export const PRIVACY_META: PageMeta = {
   title: `Privacy | ${SITE_NAME}`,
   description:
@@ -67,6 +74,9 @@ export function gameMeta(game: GameMeta): PageMeta {
 
 /** The tags `usePageMeta` and the prerender both write, in one place. */
 export function metaTags(meta: PageMeta): { attr: 'name' | 'property'; key: string; content: string }[] {
+  // A page with no card of its own (Your stats, Privacy…) shows the home card,
+  // not a logo: link previews take PNG or JPEG, never the SVG mark.
+  meta = { ...meta, image: meta.image ?? '/og/home.png' };
   return [
     { attr: 'name', key: 'description', content: meta.description },
     { attr: 'property', key: 'og:site_name', content: SITE_NAME },

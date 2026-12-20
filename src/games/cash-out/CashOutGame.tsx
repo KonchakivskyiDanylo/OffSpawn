@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
 import { sendStart, useRoundRecorder } from '@/analytics/client';
 import { CountryBadge } from '@/components/CountryBadge';
 import { GameShell } from '@/components/GameShell';
@@ -22,7 +22,6 @@ import {
   createGame,
   currentIndex,
   EXACT_BAND,
-  fromSlider,
   generatePuzzle,
   hintsTaken,
   howFar,
@@ -33,20 +32,24 @@ import {
   MAX_GUESS,
   maxTotal,
   MIN_GUESS,
+  moneyFigures,
   newSeed,
   nudge,
+  nudgeSize,
   parseMoney,
   reaction,
   record as roundRecord,
   scaleOf,
   scoreText,
   shareLines,
+  slideTo,
   SLIDER_STEPS,
   square,
   START_GUESS,
   takeHint,
   toSlider,
   total,
+  typedGuess,
   type Answer,
   type Category,
   type GameState,
@@ -312,10 +315,85 @@ function Scale() {
   );
 }
 
+/** How long a press on − or + waits before it starts repeating, then how often it repeats. */
+const HOLD_DELAY = 450;
+const HOLD_EVERY = 80;
+
 /**
- * The guess: a slider on a log scale for the rough size, − and + for the last
- * step, and a box to type an exact amount in. The slider snaps to two
- * significant figures; a typed amount is kept as typed.
+ * A − or + button that repeats while held, so $1.00M to $1.09M is one press
+ * and not nine taps. A tap is still one step, and so is the keyboard (Enter
+ * or Space fires a click with no pointer); a hold that repeated swallows the
+ * click that ends it, or the release would add a step. By time, not a flag: a
+ * long press on a phone often ends with no click at all, and a flag left up
+ * would eat the next key press.
+ */
+function StepButton({
+  label,
+  disabled,
+  onStep,
+  children,
+}: {
+  label: string;
+  disabled: boolean;
+  onStep: () => void;
+  children: string;
+}) {
+  const timer = useRef<number | null>(null);
+  /** When the hold last repeated; 0 once a new press starts. */
+  const repeatedAt = useRef(0);
+  const latest = useRef(onStep);
+  latest.current = onStep;
+  const stop = () => {
+    if (timer.current !== null) window.clearTimeout(timer.current);
+    timer.current = null;
+  };
+  // A disabled button gets no pointerup, so reaching $100 or $10M ends the hold here.
+  useEffect(() => {
+    if (disabled) stop();
+  }, [disabled]);
+  useEffect(() => stop, []);
+
+  const onPointerDown = (event: PointerEvent<HTMLButtonElement>) => {
+    if (event.button !== 0) return;
+    stop();
+    repeatedAt.current = 0;
+    const repeat = (delay: number) => {
+      timer.current = window.setTimeout(() => {
+        repeatedAt.current = Date.now();
+        latest.current();
+        repeat(HOLD_EVERY);
+      }, delay);
+    };
+    repeat(HOLD_DELAY);
+  };
+
+  return (
+    <button
+      type="button"
+      className="cash-slider__step"
+      aria-label={label}
+      disabled={disabled}
+      onPointerDown={onPointerDown}
+      onPointerUp={stop}
+      onPointerLeave={stop}
+      onPointerCancel={stop}
+      // A long press on a phone would otherwise open the browser's menu.
+      onContextMenu={(event) => event.preventDefault()}
+      onClick={() => {
+        if (Date.now() - repeatedAt.current < HOLD_DELAY) return;
+        latest.current();
+      }}
+    >
+      {children}
+    </button>
+  );
+}
+
+/**
+ * The guess, in two stages: a slider on a log scale for the size (it reads
+ * two figures, $1.2M), then − and + for the third ($1.21M, $1.22M …), which
+ * repeat while held. Or a box to type the amount in, kept as typed to three
+ * figures.
  */
 function GuessPanel({
   round,
@@ -337,9 +415,10 @@ function GuessPanel({
    */
   const [position, setPosition] = useState(() => toSlider(START_GUESS));
   const [text, setText] = useState('');
-  const typed = text.trim() ? parseMoney(text) : null;
-  const unreadable = text.trim() !== '' && typed === null;
-  const outside = typed !== null && clampGuess(typed) !== typed;
+  const parsed = text.trim() ? parseMoney(text) : null;
+  const unreadable = text.trim() !== '' && parsed === null;
+  const outside = parsed !== null && clampGuess(parsed) !== parsed;
+  const rounded = parsed !== null && !outside && typedGuess(text) !== parsed;
 
   /** A guess from the box or the − and + buttons: the thumb moves to it. */
   const set = (value: number) => {
@@ -348,8 +427,8 @@ function GuessPanel({
   };
   const onType = (value: string) => {
     setText(value);
-    const parsed = parseMoney(value);
-    if (parsed !== null) set(clampGuess(parsed));
+    const typed = typedGuess(value);
+    if (typed !== null) set(typed);
   };
   const step = (direction: 1 | -1) => {
     set(nudge(guess, direction));
@@ -363,15 +442,13 @@ function GuessPanel({
       </div>
 
       <div className="cash-slider">
-        <button
-          type="button"
-          className="cash-slider__step"
-          aria-label="Lower"
+        <StepButton
+          label={`Lower by ${money(nudgeSize(guess, -1))}`}
           disabled={guess <= MIN_GUESS}
-          onClick={() => step(-1)}
+          onStep={() => step(-1)}
         >
           −
-        </button>
+        </StepButton>
         <div className="cash-slider__track">
           <input
             type="range"
@@ -385,22 +462,23 @@ function GuessPanel({
             onChange={(event) => {
               const next = Number(event.target.value);
               setPosition(next);
-              setGuess(fromSlider(next));
+              setGuess(slideTo(guess, position, next));
               setText('');
             }}
           />
           <Scale />
         </div>
-        <button
-          type="button"
-          className="cash-slider__step"
-          aria-label="Higher"
+        <StepButton
+          label={`Higher by ${money(nudgeSize(guess, 1))}`}
           disabled={guess >= MAX_GUESS}
-          onClick={() => step(1)}
+          onStep={() => step(1)}
         >
           +
-        </button>
+        </StepButton>
       </div>
+      <p className="tiny muted cash-guess__steps" aria-hidden="true">
+        Slide for the size, then − and + move {moneyFigures(nudgeSize(guess, guess >= MAX_GUESS ? -1 : 1))} at a time.
+      </p>
 
       <div className="stack-sm">
         <input
@@ -411,7 +489,7 @@ function GuessPanel({
           spellCheck={false}
           aria-label="Type a guess"
           aria-invalid={unreadable}
-          placeholder="Or type it: 250k, 1.2m, 40,000"
+          placeholder="Or type it: 1.25m, 205k, 12,300"
           value={text}
           onChange={(event) => onType(event.target.value)}
           onKeyDown={(event) => {
@@ -419,9 +497,11 @@ function GuessPanel({
           }}
         />
         {unreadable ? (
-          <p className="tiny cash-guess__warn">Try 250k, 1.2m or 40,000.</p>
+          <p className="tiny cash-guess__warn">Try 1.25m, 205k or 12,300.</p>
         ) : outside ? (
           <p className="tiny muted">Guesses run from $100 to $10M.</p>
+        ) : rounded ? (
+          <p className="tiny muted">Guesses go to three figures: {money(guess)}.</p>
         ) : null}
       </div>
 
@@ -491,7 +571,7 @@ function Reveal({
 
 /**
  * How far off, drawn: the guess and the real number on the slider's own log
- * scale, the gap between them shaded, and the full-points band (within 10%)
+ * scale, the gap between them shaded, and the full-points band (within 5%)
  * round the real one.
  */
 function LogBar({ actual, guess, tone }: { actual: number; guess: number; tone: string }) {
@@ -590,8 +670,8 @@ function EndScreen({ game, onNew }: { game: GameState; onNew: () => void }) {
                       {answer.hinted ? ' · 💡 hint' : ''}
                     </div>
                   </td>
-                  <td className="cash-table__num">{moneyShort(round.actual)}</td>
-                  <td className="cash-table__num">{moneyShort(answer.guess)}</td>
+                  <td className="cash-table__num">{moneyFigures(round.actual)}</td>
+                  <td className="cash-table__num">{moneyFigures(answer.guess)}</td>
                   <td className="cash-table__num cash-table__pts">
                     <span aria-hidden="true">{square(answer.points)}</span> {answer.points}
                   </td>

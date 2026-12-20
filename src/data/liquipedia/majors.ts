@@ -31,6 +31,10 @@ interface RawTournament {
   mode: string | null;
   region: string | null;
   prizePool: number | null;
+  /** side_events.json only: 'DreamHack Open', 'DreamHack', 'Gamers8' or 'LAN'. */
+  series?: string;
+  /** side_events.json only: played online (the DreamHack Opens). */
+  online?: boolean;
 }
 
 interface RawPayload {
@@ -50,6 +54,9 @@ export interface MajorTournament {
   mode: string | null;
   region: string | null;
   prizePool: number | null;
+  /** Set on side events only — see `loadSideEvents`. */
+  series?: string;
+  online?: boolean;
 }
 
 export interface MajorResult {
@@ -97,6 +104,7 @@ export class Majors {
       mode: row.mode ?? null,
       region: row.region ?? null,
       prizePool: row.prizePool ?? null,
+      ...(row.series ? { series: row.series, online: row.online === true } : {}),
     }));
 
     for (const player of payload.players) {
@@ -188,6 +196,24 @@ function finishKey(event: string, placement: number): string {
 }
 
 let cached: Promise<Majors> | null = null;
+let side: Promise<Majors | null> | null = null;
+
+/**
+ * DreamHack, Gamers8 and the big LANs Epic did not run (`side_events.json`,
+ * written beside career_path.json in the same shape): every DreamHack Open
+ * final, every non-Epic offline main event with $100K+ in prize money, and a
+ * smaller one whose top ten is well known. Not majors — Career Path, Link Up
+ * and the rest never see them; Standings and Pyramid ask about one at a time.
+ * Null when the file is not there (a fresh clone before the data build).
+ */
+export function loadSideEvents(): Promise<Majors | null> {
+  if (!side) {
+    side = loadJson('side_events')
+      .then((payload) => new Majors(payload as RawPayload))
+      .catch(() => null);
+  }
+  return side;
+}
 
 /**
  * Loads (once) and indexes the majors.

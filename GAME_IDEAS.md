@@ -4,11 +4,11 @@ Started 19 Dec 2026. The new games and bigger changes we discussed, each explain
 
 | Idea | State |
 | --- | --- |
-| [Standings](#1-standings-sort-the-table) (sort a tournament's top 10) | built 19 Dec 2026 |
-| [Cash Out](#2-cash-out-guess-the-prize-money) (guess the prize money) | built 19 Dec 2026 |
-| [Link Up](#3-link-up-connect-two-pros-through-teammates) (connect two pros through teammates) | built 19 Dec 2026 |
-| [Duo Match](#4-duo-match-pair-the-duos-of-one-tournament) (pair the duos of one tournament) | built 19 Dec 2026 |
-| [Trivia and player quiz pages](#5-trivia-and-a-quiz-page-per-player) | **idea only** |
+| [Standings](#1-standings-sort-the-table) (sort a tournament's top 10) | built 19 Dec 2026; your own locks and sooner-scores-more points 20 Dec |
+| [Cash Out](#2-cash-out-guess-the-prize-money) (guess the prize money) | built 19 Dec 2026; three-figure guesses ($1,250,000) 20 Dec |
+| [Link Up](#3-link-up-connect-two-pros-through-teammates) (connect two pros through teammates) | built 19 Dec 2026; Hard is two famous ends and 2–3 known names between, 20 Dec |
+| [Duo Match](#4-duo-match-pair-the-duos-of-one-tournament) (pair the duos of one tournament) | built 19 Dec 2026; **Team Match** with trios and squads 20 Dec (id `duo-match`) |
+| [Trivia and player quiz pages](#5-trivia-and-a-quiz-page-per-player) | the game built 20 Dec 2026 (23 templates); quiz pages per player not built |
 | [Higher or Lower: Mixed and earnings by year](#6-higher-or-lower-mixed-and-earnings-by-year) | built 19 Dec 2026 |
 | [Other big changes](#7-other-big-changes) | ideas; the play streak is built |
 
@@ -245,13 +245,62 @@ The daily machinery is built and switched off (`LIVE_DAILY = []`), because a dai
 - **When to switch it on:** when the dashboard shows steady daily visitors, for example 100 rounds a day for two weeks.
 - **What to start with:** Higher or Lower, Fortnitedle and Tenite, the three most played.
 
+### Player-to-player games (discussed 20 Dec 2026, not built)
+
+The user: "something with players. Like link up and you can choose any 2 players to connect… Maybe even some kind of streak? So we go from player 1 to player 2 then if correct from player 2 to player and more." Ideas:
+
+- **Link Up: your own pair.** Pick both ends with the player search ("Peterbot to Bugha"); the game says the shortest chain length (par) before you start, or that there is no chain. Shareable as a challenge.
+- **Link Up: Relay (the streak).** Solve A→B, then B is the new start and a new target is dealt; how many links before you run out of lives. Ends get harder as the streak grows.
+- **Six Degrees of Bugha.** A fixed hub: any player you name, connect them to Bugha (or the day's hub); a "Bugha number" for every pro.
+- **Teammate chain — built 20 Dec 2026 as Link Up's ⛓️ Chain mode.** Name a teammate of X, then a teammate of that player, and so on, never repeating anyone; 3 lives, 25 links is a perfect chain, start from a random pro or pick your own.
+- **Head to Head: you pick two.** Choose any two players and see who wins each category (earnings, FNCS wins, best Globals finish…) after you guess — Higher or Lower with your own pair.
+- **Mystery path.** You see A, B and the number of steps; the middle players are blanks with hints (country, first letter).
+
 ### Player pages (beyond the quiz)
+
+Note, 20 Dec 2026: Liquipedia told the owner the site may not offer the same functionality as Liquipedia, and a profile page per player (record, earnings, teammates) would be exactly that. So no player pages. What stays possible is a **quiz page per player** ("The Peterbot quiz": Trivia's One player theme with its own address), which is a game, not a profile.
 
 `offspawn.app/player/peterbot` would be a page with a player's record: majors, earnings by year, teammates and orgs, with links to "Play the Peterbot quiz" and to the games they appear in. This is the same search idea as the quiz pages, and the two would link to each other. The data is all there already.
 
-### DreamHack and other big cups in the derived data
+What it would be, in more detail (discussed 20 Dec 2026, not built):
+
+- **Who gets one:** the few hundred best-known players (roster fame tier easy and medium), not all ~10,000: a thin page for an unknown player helps nobody and search engines punish thin pages.
+- **What is on it:** the handle, real name, country and current org; career earnings and earnings by year (a small bar chart); every major with placement (FNCS, World Cup, Globals, LANs); the most frequent teammates, each linking to their own page; orgs over time; and links into the games ("Play Ready Up with Peterbot's teammates", the Trivia quiz about them, a Higher or Lower run).
+- **How it is made:** pre-rendered static HTML at build time, like the game pages today (`scripts/prerender.ts`), with a title such as "Peterbot: Fortnite earnings, FNCS results and teammates", a description, `schema.org/Person` data, and the Liquipedia credit (CC BY-SA). Rebuilt with every data refresh.
+- **Why:** people search for "Peterbot earnings", "Bugha teammates", "who won FNCS 2025". Each page is a way in from Google, and each ends with a game to play.
+- **Cost:** one page template, a list of slugs, sitemap entries; the Trivia game already has `slug.ts` helpers for the quiz half.
+
+### DreamHack and other big cups in the derived data — built 20 Dec 2026
+
+**What was built** (the user: "DreamHack Open. Add it one hundred percent… Add it as a difficult leaderboard challenge… also add some Tenite and List categories like who qualed, who won… I also found Gamers8… Add big LANs, and I am not sure about mid size LANs. Maybe add them but if there are famous players"):
+
+- Not as majors: a separate file, `side_events.json` (same shape as `career_path.json`), so Career Path, Link Up, Which Lobby and the rest are unchanged.
+- The events: all 27 DreamHack Open finals (10 Europe, 10 NA East, 7 NA West); every other offline main event not run by Epic from 2018 with $100K+ (DreamHack's LANs, Gamers8 2022 and 2023, EWC 2024, the Australian Opens, WSOE 3, Red Bull Contested, The Milk Cup, Erazer, Games of the Future 2025); and a smaller one ($10K+) only if its top ten is well known (famous players count 1, known ones a half, average 0.45+): DreamHack Winter 2022 and 2023, Gotaga On Tour, AussieAntics' LAN. 51 events.
+- Standings: on Hard, plus an "Events" choice, "🏟️ DreamHack & big LANs" (Easy the best-known LANs, Medium every LAN, Hard the DreamHack Opens too). Pyramid: a category of their own on Hard, ten drawn from the whole field.
+- Tenite: a top 10 for each event that can be sorted (36), DreamHack Open wins, podiums, finals played and earnings by region, DreamHack earnings, earnings and wins at LANs Epic did not run. List: DreamHack Open winners (all and by region), players with N+ DreamHack Open finals per region, DreamHack LAN winners, Gamers8 and EWC winners, the field of each big LAN, DreamHack Open and FNCS winners.
+- EWC 2024 and DreamHack Dallas 2024 gave places to more than one squad, so they have no top 10 to sort; their money still counts.
+
+**Earnings boards added at the same time** ("for top 10 also add most earners, region, year specific"): FNCS earnings by year and by the finals' region, major-LAN earnings by players' region, earnings outside Epic's events, biggest single payday (one row per player), and a country's top earners by year where its tenth earner made $10K+ (113 boards, group "By country and year").
+
+The notes from before it was built:
 
 Right now only FNCS finals, the World Cup, the Globals, the Reload Elite Series and FNRC are majors. Adding DreamHack (and other well-known LANs and cups) to `career_path.json` through the pipeline would feed Link Up, Duo Match, Standings, Career Path and Tenite all at once. One open question first: which events count as big enough.
+
+What the data has (looked up 20 Dec 2026, `tournaments.json`, 101 DreamHack entries):
+
+- **DreamHack Open, online, 2020–2021 (tier 2):** 27 monthly Solo and Duo cups for Europe, NA East and NA West, about $2.35M in all (e.g. "DreamHack Open - August 2020: Europe", Solo, $133,600).
+- **Cash Cup Extra Presented by DreamHack, 2021 (tier 4):** 18 online trio cups.
+- **The LANs, tier 1 ($250k each):** San Diego 2023, Dallas 2023 and Summer 2023 (Duos), and Dallas 2024 (Squads, a UEFN mode, "ESL featuring Fortnite").
+- **The LANs, tier 2:** Winter 2019 and Anaheim 2020 (Solo, $250k each), Summer 2022 Battle Royale and Zero Build Solo finals ($100k each), Atlanta 2022 (Solo, $100k), Winter 2022 (Solo, $99.8k), Dallas 2022 Final (Solo, $25k).
+- **Smaller (tier 3–5):** Tours, Sevilla and Montreal 2018; Valencia 2018, 2022 and 2023; Melbourne, Atlanta and Winter 2023; Stockholm 2024; Birmingham and Atlanta 2026; plus many "Heat" qualifiers with no prize money.
+
+Suggested cut: the tier 1 and tier 2 LANs and the DreamHack Open finals count as majors; the qualifiers, heats and Cash Cup Extra do not. It needs a change in `scripts/pipeline/derived.py` and a re-run, then a look at which games change.
+
+### Rarest-answer game (like Krillion) — built as Deep Cut, 20 Dec 2026
+
+Asked 20 Dec 2026: "I know that krillion is popular right now, should we add it?" Krillion is a general-knowledge game in which every correct answer scores, and the rarest correct answers score most; a fan-made Fortnite version, Fortillion, already exists for the game itself (skins, places, weapons).
+
+A competitive-Fortnite take would be "name an FNCS winner nobody else will think of". The catch is the same as the dailies: rarity needs many players answering the same question. Until there is a crowd, rarity could be seeded from the fame tiers (naming Bugha scores 1, a Hard-tier winner scores 10) and switch to real answer counts once a question has, say, 200 answers. Not built; worth trying once daily traffic exists, perhaps as a daily.
 
 ### A "tournament weekend" mode
 
@@ -259,7 +308,7 @@ The "limited mode" in `PROJECT_GUIDE.md`. During a live event (Globals, an FNCS 
 
 ### Stats on the device
 
-The play streak is built (🔥 in the header: days in a row with at least one round). What could follow, still in the browser with no account: games played, best scores per game and a "your stats" page. The records are already shaped so an account could be attached later.
+Built 20 Dec 2026: the play streak (🔥 in the header) and the "Your stats" page at `/stats` (linked from the streak, the home page and the footer). It is per browser, with no account: streak and best, days played, a 20-week calendar, rounds and win rate per game, bests, Tenite/List collections and the latest rounds. Finished rounds are logged locally from 20 Dec 2026 (`src/lib/play-log.ts`). An account could be attached later to carry it across devices.
 
 ---
 

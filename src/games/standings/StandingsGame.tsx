@@ -7,7 +7,7 @@ import { LiquipediaGate, RosterNote } from '@/components/LiquipediaGate';
 import { LevelSetup, type LevelOption } from '@/components/PoolSetup';
 import { ChallengeNote, ShareRound } from '@/components/ShareRound';
 import { Banner, OptionCard, OptionGrid, Stat } from '@/components/ui';
-import type { Majors } from '@/data/liquipedia/majors';
+import { loadSideEvents, type Majors } from '@/data/liquipedia/majors';
 import type { Roster } from '@/data/liquipedia/roster';
 import { useMajors } from '@/data/liquipedia/useMajors';
 import { usePools } from '@/data/liquipedia/usePools';
@@ -17,29 +17,36 @@ import { option, useChallenge, type Challenge } from '@/lib/challenge';
 import { monthYear, ordinal, plural } from '@/lib/format';
 import {
   answered,
+  breakdown,
   buildEvents,
+  buildSideEvents,
   canHint,
   check,
+  checkPointsText,
   choose,
   createH2H,
   createSort,
+  DISTANCE_POINTS,
   distanceOf,
   drawEvent,
   drawPairs,
   emojiRow,
+  fateOf,
   giveUp,
   h2hRecord,
   h2hRow,
   h2hScore,
   hint,
+  HINT_POINTS,
   inPlace,
-  isLocked,
+  isFixed,
   LEVELS,
   MAX_HINTS,
   MODE_LABEL,
   moveTo,
   neighbour,
   newSeed,
+  nextCheckPoints,
   nextPair,
   nudge,
   PAIRS,
@@ -49,6 +56,7 @@ import {
   SIZE,
   sortRecord,
   swap,
+  togglePin,
   type Clue,
   type Difficulty,
   type H2HState,
@@ -68,7 +76,7 @@ const LEVEL_NAME: Record<Difficulty, string> = { easy: 'Easy', medium: 'Medium',
 /** The level cards say what the level means in the mode picked beside them. */
 const LEVEL_OPTIONS: Record<Mode, LevelOption<Difficulty>[]> = {
   sort: [
-    { id: 'easy', label: '🟢 Easy', hint: 'The Globals, the World Cup and recent EU and NA finals. Check as often as you like.' },
+    { id: 'easy', label: '🟢 Easy', hint: 'The Globals, the World Cup and recent EU and NA finals. Check as often as you like; sooner scores more.' },
     { id: 'medium', label: '🟡 Medium', hint: `Any European, NA or Brazilian final since 2019. ${LEVELS.medium.checks} checks.` },
     { id: 'hard', label: '🔴 Hard', hint: 'Every region, every year. One check.' },
   ],
@@ -82,6 +90,22 @@ const LEVEL_OPTIONS: Record<Mode, LevelOption<Difficulty>[]> = {
     { id: 'hard', label: '🔴 Hard', hint: `Any final, ${LEVELS.hard.gap[0]} to ${LEVELS.hard.gap[1]} places apart.` },
   ],
 };
+
+/** Which tournaments a top ten is dealt from. */
+type Pool = 'majors' | 'lans';
+const POOLS: { id: Pool; label: string; hint: string }[] = [
+  { id: 'majors', label: '🎮 Epic’s events', hint: 'The FNCS, the Globals and the World Cup. Hard adds DreamHack and the big LANs.' },
+  {
+    id: 'lans',
+    label: '🏟️ DreamHack & big LANs',
+    hint: 'DreamHack, Gamers8, the Esports World Cup and the other big LANs Epic did not run. The hard one.',
+  },
+];
+const LAN_LEVELS: LevelOption<Difficulty>[] = [
+  { id: 'easy', label: '🟢 Easy', hint: 'The LANs whose top ten are mostly names you know. Check as often as you like.' },
+  { id: 'medium', label: '🟡 Medium', hint: `Every LAN, from DreamHack Winter 2019 to Games of the Future. ${LEVELS.medium.checks} checks.` },
+  { id: 'hard', label: '🔴 Hard', hint: 'The online DreamHack Open finals of 2020 and 2021 too. One check.' },
+];
 
 const MODES: { id: Mode; label: string; hint: string }[] = [
   { id: 'sort', label: '🏆 Top 10', hint: 'One tournament’s top ten, shuffled. Put it back in order.' },
@@ -106,7 +130,20 @@ type Round = { kind: 'sort'; state: SortState } | { kind: 'h2h'; state: H2HState
 
 function Game({ roster, majors }: { roster: Roster; majors: Majors }) {
   const { pools } = usePools();
-  const events = useMemo(() => buildEvents(majors, roster), [majors, roster]);
+  /** DreamHack and the big LANs, loaded beside the majors; `undefined` until the file has answered. */
+  const [side, setSide] = useState<Majors | null | undefined>(undefined);
+  useEffect(() => {
+    let live = true;
+    loadSideEvents().then((loaded) => live && setSide(loaded));
+    return () => {
+      live = false;
+    };
+  }, []);
+  const events = useMemo(
+    () => [...buildEvents(majors, roster), ...(side ? buildSideEvents(side, roster) : [])],
+    [majors, roster, side],
+  );
+  const [pool, setPool] = useState<Pool>('majors');
   const { challenge, clear: clearChallenge } = useChallenge();
   const [level, setLevel] = useState<Difficulty>('easy');
   const [mode, setMode] = useState<Mode>('sort');
@@ -124,7 +161,12 @@ function Game({ roster, majors }: { roster: Roster; majors: Majors }) {
   useRoundRecorder('standings', sortGame !== null && sortGame.status !== 'playing', () => ({
     title: `Standings — ${sortGame!.event.title}`,
     data: majors.generated,
-    setup: { level: sortGame!.difficulty, mode: 'sort', ...withChallenge },
+    setup: {
+      level: sortGame!.difficulty,
+      mode: 'sort',
+      ...(sortGame!.event.series ? { category: sortGame!.event.series } : {}),
+      ...withChallenge,
+    },
     ...sortRecord(sortGame!),
   }));
   useRoundRecorder('standings', h2hGame !== null && h2hGame.status === 'over', () => ({
@@ -135,8 +177,8 @@ function Game({ roster, majors }: { roster: Roster; majors: Majors }) {
   }));
 
   const startSort = useCallback(
-    (lvl: Difficulty, event: StandingsEvent | null = null, seed: string = newSeed(), fromChallenge = false) => {
-      const chosen = event ?? drawEvent(events, lvl, seed, recent.current);
+    (lvl: Difficulty, event: StandingsEvent | null = null, seed: string = newSeed(), fromChallenge = false, lans = false) => {
+      const chosen = event ?? drawEvent(events, lvl, seed, recent.current, lans);
       if (!chosen) {
         setError('Could not find a tournament with a full top ten in this data.');
         return;
@@ -176,7 +218,8 @@ function Game({ roster, majors }: { roster: Roster; majors: Majors }) {
    */
   const tried = useRef(false);
   useEffect(() => {
-    if (!challenge || tried.current) return;
+    // Wait for the side events, so a link to a DreamHack board finds it.
+    if (!challenge || tried.current || side === undefined) return;
     tried.current = true;
     const lvl = option(challenge, 'level', LEVEL_IDS, 'easy');
     const kind = option(challenge, 'mode', ['sort', 'h2h'] as const, 'sort');
@@ -188,12 +231,13 @@ function Game({ roster, majors }: { roster: Roster; majors: Majors }) {
     }
     const event = events.find((each) => each.name === challenge.s && each.complete);
     const seed = challenge.o?.seed;
+    if (event?.series) setPool('lans');
     if (event && seed !== undefined) startSort(lvl, event, String(seed), true);
     else {
       clearChallenge();
       setError('The tournament in that link is not in the data any more. Pick a level and play another.');
     }
-  }, [challenge, events, startSort, startH2H, clearChallenge]);
+  }, [challenge, events, side, startSort, startH2H, clearChallenge]);
 
   const toSetup = () => {
     clearChallenge();
@@ -208,10 +252,10 @@ function Game({ roster, majors }: { roster: Roster; majors: Majors }) {
           <LevelSetup
             pools={pools}
             event={null}
-            levels={LEVEL_OPTIONS[mode]}
+            levels={mode === 'sort' && pool === 'lans' ? LAN_LEVELS : LEVEL_OPTIONS[mode]}
             value={level}
             onChange={setLevel}
-            onStart={() => (mode === 'sort' ? startSort(level) : startH2H(level))}
+            onStart={() => (mode === 'sort' ? startSort(level, null, newSeed(), false, pool === 'lans') : startH2H(level))}
             startLabel={mode === 'sort' ? 'Deal a top 10' : 'Start Head to Head'}
             extra={
               <section className="card stack">
@@ -227,6 +271,22 @@ function Game({ roster, majors }: { roster: Roster; majors: Majors }) {
                     />
                   ))}
                 </OptionGrid>
+                {mode === 'sort' && side ? (
+                  <>
+                    <div className="card__title">Events</div>
+                    <OptionGrid>
+                      {POOLS.map((item) => (
+                        <OptionCard
+                          key={item.id}
+                          label={item.label}
+                          hint={item.hint}
+                          selected={pool === item.id}
+                          onClick={() => setPool(item.id)}
+                        />
+                      ))}
+                    </OptionGrid>
+                  </>
+                ) : null}
               </section>
             }
           />
@@ -256,7 +316,7 @@ function Game({ roster, majors }: { roster: Roster; majors: Majors }) {
           game={round.state}
           setGame={(state) => setRound({ kind: 'sort', state })}
           challenge={challenged ? challenge : null}
-          onNext={() => startSort(round.state.difficulty)}
+          onNext={() => startSort(round.state.difficulty, null, newSeed(), false, pool === 'lans')}
         />
       ) : (
         <H2HRound
@@ -332,22 +392,44 @@ function SortRound({
 
   /** A tap, or Enter on a focused card: pick up, put down, or swap. */
   const tap = (position: number) => {
-    if (finished || isLocked(game, position)) return;
+    if (finished || game.locked.has(game.order[position].id)) return;
+    if (game.pinned.has(game.order[position].id)) {
+      setFeedback(`${game.order[position].name} is locked where it is. Tap 🔒 to unlock it.`);
+      return;
+    }
     if (selected === null) setSelected(position);
     else if (selected === position) setSelected(null);
     else move(swap(game, selected, position));
   };
 
+  const onPin = (position: number) => {
+    const team = game.order[position];
+    const next = togglePin(game, position);
+    if (next === game) return;
+    setGame(next);
+    if (selected === position) setSelected(null);
+    setFeedback(
+      next.pinned.has(team.id)
+        ? `🔒 ${team.name} stays at ${ordinal(position + 1)} until you unlock it or a check says otherwise.`
+        : `🔓 ${team.name} can move again.`,
+    );
+  };
+
   const onCheck = () => {
     const next = check(game);
+    const mine = [...game.pinned];
+    const held = mine.filter((id) => next.locked.has(id)).length;
     apply(next);
     if (next.status !== 'playing') {
       setFeedback(null);
       return;
     }
     const right = next.locked.size;
+    const locks = mine.length
+      ? ` Your locks: ${held} of ${mine.length} right${held < mine.length ? ', the rest unlocked' : ''}.`
+      : '';
     setFeedback(
-      `${right} of ${SIZE} in place${right ? ' and locked' : ''}. The arrows say which way the rest finished${
+      `${right} of ${SIZE} in place${right ? ' and locked' : ''}.${locks} The arrows say which way the rest finished${
         limited ? ` — ${plural(next.checksLeft, 'check')} left` : ''
       }.`,
     );
@@ -362,10 +444,19 @@ function SortRound({
 
   const points = score(game);
   const right = inPlace(game);
+  const lines = finished ? breakdown(game) : [];
+  const firstTry = game.answer.filter((team) => {
+    const fate = fateOf(game, team);
+    return fate.kind === 'check' && fate.on === 1;
+  }).length;
   const extras = [
     ...(LEVELS[difficulty].checks > 1 && game.checks > 0 ? [plural(game.checks, 'check')] : []),
     ...(game.hints ? [plural(game.hints, 'hint')] : []),
   ];
+  const headline =
+    game.status === 'won'
+      ? `${event.title} — sorted, ${points}/100${extras.length ? ` (${extras.join(', ')})` : ''}`
+      : `${event.title} — ${points}/100, ${right}/${SIZE} in place${extras.length ? ` (${extras.join(', ')})` : ''}`;
 
   return (
     <div className="stack std-play">
@@ -373,11 +464,12 @@ function SortRound({
         {finished ? (
           <>
             <Stat label="Score" value={`${points}/100`} />
+            <Stat label="First check" value={`${firstTry}/${SIZE}`} />
             <Stat label="In place" value={`${right}/${SIZE}`} />
           </>
         ) : (
           <>
-            <Stat label="Locked" value={`${game.locked.size}/${SIZE}`} />
+            <Stat label="Right" value={`${game.locked.size}/${SIZE}`} />
             <Stat
               label={limited ? 'Checks left' : 'Checks'}
               value={limited ? `${game.checksLeft}/${LEVELS[difficulty].checks}` : game.checks}
@@ -393,7 +485,14 @@ function SortRound({
       {finished ? (
         <Answer game={game} />
       ) : (
-        <Board game={game} selected={selected} onTap={tap} onMove={(from, to) => move(moveTo(game, from, to))} onNudge={(position, dir) => move(nudge(game, position, dir))} />
+        <Board
+          game={game}
+          selected={selected}
+          onTap={tap}
+          onPin={onPin}
+          onMove={(from, to) => move(moveTo(game, from, to))}
+          onNudge={(position, dir) => move(nudge(game, position, dir))}
+        />
       )}
 
       {finished ? (
@@ -408,15 +507,25 @@ function SortRound({
                 }: ${points} points.`
               : `${right} of ${SIZE} were in the right place: ${points} points. The list above is how they finished.`}
           </Banner>
+          <p className="small center std-breakdown" style={{ margin: 0 }}>
+            {lines.length
+              ? lines.map((line, index) => (
+                  <Fragment key={line.label}>
+                    {index ? ' · ' : ''}
+                    <span className="std-breakdown__item">
+                      {line.label}: <strong>{line.points}</strong>
+                    </span>
+                  </Fragment>
+                ))
+              : 'No points this time.'}
+          </p>
           <p className="tiny muted center" style={{ margin: 0 }}>
-            10 points for the right place (5 if a hint put it there), 6 for one off, 3 for two off, 1 for three off.
+            Right on the {checkPointsText(LEVELS[difficulty].checks)} · a hint {HINT_POINTS} · never right: {DISTANCE_POINTS[1]} one off, {DISTANCE_POINTS[2]}{' '}
+            two off, {DISTANCE_POINTS[3]} three off{game.gaveUp ? ' · giving up scores only the green teams' : ''}.
           </p>
           <ShareRound
             game={meta}
-            lines={[
-              `${event.title} — ${right}/${SIZE} in place, ${points} pts${extras.length ? ` (${extras.join(', ')})` : ''}`,
-              emojiRow(game),
-            ]}
+            lines={[headline, emojiRow(game)]}
             challenge={{ s: event.name, o: { level: difficulty, mode: 'sort', seed: game.seed }, b: `${points}/100` }}
           />
           <button type="button" className="btn btn--primary btn--lg btn--block" onClick={onNext}>
@@ -429,11 +538,14 @@ function SortRound({
             {feedback ??
               (selected !== null
                 ? `Now tap the team to swap with ${game.order[selected].name}.`
-                : 'Drag a team, tap two to swap them, or use ▲ ▼.')}
+                : 'Drag a team, tap two to swap them, or use ▲ ▼. 🔓 locks a team you are sure of.')}
           </p>
           <button type="button" className="btn btn--primary btn--lg btn--block" onClick={onCheck}>
-            {game.checksLeft === 1 ? 'Lock in my order' : 'Check'}
+            {game.checksLeft === 1 ? 'Final check' : 'Check'}
           </button>
+          <p className="tiny muted center" style={{ margin: 0 }}>
+            Each team right on this check: {nextCheckPoints(game)} points.
+          </p>
           <div className="row" style={{ justifyContent: 'center' }}>
             <button type="button" className="icon-btn std-hint" onClick={onHint} disabled={!canHint(game)}>
               💡 Place one for me ({MAX_HINTS - game.hints} left)
@@ -458,28 +570,33 @@ function ClueTag({ clue, position }: { clue: Clue; position: number }) {
 
 /**
  * The board while playing: ranks 1 to 10 fixed on the left, the teams beside
- * them movable three ways.
+ * them movable three ways, and a lock of your own on each row.
  *
  * - Drag: pointer events, not HTML drag and drop (which does nothing on a
  *   phone). With a mouse the whole card drags; with a finger only the grip
  *   does, so a swipe across the cards still scrolls the page — ten rows fill
  *   a phone screen. Dropping slides the rows in between along, stepping over
- *   locked ones. The target is the free row nearest the pointer, found by the
- *   rows' boxes, because the card being dragged is always under the finger.
+ *   green and locked ones. The target is the free row nearest the pointer,
+ *   found by the rows' boxes, because the card being dragged is always under
+ *   the finger.
  * - Tap two cards to swap them (Enter or Space on a focused card is a tap).
- * - ▲ and ▼ on each row, one step past the next unlocked row. Focus follows the
- *   team to its new row, so a keyboard can walk it up the table.
+ * - ▲ and ▼ on each row, one step past the next row that can move. Focus
+ *   follows the team to its new row, so a keyboard can walk it up the table.
+ * - 🔓 / 🔒 holds a row where it is: the player's guess, not a check's
+ *   verdict, so it is blue rather than green and comes off with a tap.
  */
 function Board({
   game,
   selected,
   onTap,
+  onPin,
   onMove,
   onNudge,
 }: {
   game: SortState;
   selected: number | null;
   onTap: (position: number) => void;
+  onPin: (position: number) => void;
   onMove: (from: number, to: number) => void;
   onNudge: (position: number, dir: -1 | 1) => void;
 }) {
@@ -504,7 +621,7 @@ function Board({
     let best: number | null = null;
     let nearest = Number.POSITIVE_INFINITY;
     for (const [position, element] of rows.current) {
-      if (isLocked(game, position)) continue;
+      if (isFixed(game, position)) continue;
       const box = element.getBoundingClientRect();
       const distance = Math.abs(y - (box.top + box.bottom) / 2);
       if (distance < nearest) {
@@ -516,8 +633,12 @@ function Board({
   };
 
   const onPointerDown = (event: ReactPointerEvent<HTMLButtonElement>, position: number) => {
-    if (event.button !== 0 || isLocked(game, position)) return;
-    const drags = event.pointerType !== 'touch' || (event.target as HTMLElement).closest('.std-card__grip') !== null;
+    if (event.button !== 0 || game.locked.has(game.order[position].id)) return;
+    // A locked row of the player's own does not drag, but a tap on it still
+    // says how to unlock it.
+    const drags =
+      !isFixed(game, position) &&
+      (event.pointerType !== 'touch' || (event.target as HTMLElement).closest('.std-card__grip') !== null);
     press.current = { position, x: event.clientX, y: event.clientY, moved: false, drags };
     if (!drags) return;
     try {
@@ -564,10 +685,12 @@ function Board({
     <ol ref={list} className="std-board" aria-label="Your order, 1st at the top">
       {game.order.map((team, position) => {
         const locked = game.locked.has(team.id);
+        const pinned = game.pinned.has(team.id);
+        const fixed = locked || pinned;
         const clue = locked ? undefined : game.clues.get(team.id);
         const dragging = drag?.position === position;
-        const up = locked ? null : neighbour(game, position, -1);
-        const down = locked ? null : neighbour(game, position, 1);
+        const up = fixed ? null : neighbour(game, position, -1);
+        const down = fixed ? null : neighbour(game, position, 1);
         const rowClasses = ['std-row'];
         if (locked) rowClasses.push('std-row--right');
         if (drag && drag.over === position && drag.over !== drag.position) {
@@ -575,14 +698,18 @@ function Board({
         }
         const cardClasses = ['std-card'];
         if (locked) cardClasses.push('std-card--locked');
+        if (pinned) cardClasses.push('std-card--pinned');
         if (clue) cardClasses.push('std-card--clued');
         if (selected === position) cardClasses.push('std-card--selected');
         if (dragging) cardClasses.push('std-card--dragging');
-        const said = locked
-          ? ', right and locked'
-          : clue
-            ? `, finished ${clue.dir === 'up' ? 'above' : 'below'} ${ordinal(clue.at + 1)}`
-            : '';
+        const said = [
+          locked ? 'right and locked' : null,
+          pinned ? 'locked by you' : null,
+          clue ? `finished ${clue.dir === 'up' ? 'above' : 'below'} ${ordinal(clue.at + 1)}` : null,
+        ]
+          .filter(Boolean)
+          .map((part) => `, ${part}`)
+          .join('');
         return (
           <li
             key={position}
@@ -601,7 +728,7 @@ function Board({
               className={cardClasses.join(' ')}
               style={dragging ? { transform: `translateY(${drag.dy}px)` } : undefined}
               aria-pressed={selected === position}
-              aria-disabled={locked || undefined}
+              aria-disabled={fixed || undefined}
               aria-label={`${ordinal(position + 1)}: ${team.name}${said}`}
               onPointerDown={(event) => onPointerDown(event, position)}
               onPointerMove={onPointerMove}
@@ -612,18 +739,32 @@ function Board({
             >
               {locked ? (
                 <span className="std-card__lock" aria-hidden="true">
-                  {game.hinted.has(team.id) ? '💡' : '🔒'}
+                  {game.hinted.has(team.id) ? '💡' : '✓'}
                 </span>
               ) : (
-                <span className="std-card__grip" aria-hidden="true">
+                <span className={`std-card__grip${pinned ? ' std-card__grip--off' : ''}`} aria-hidden="true">
                   ⠿
                 </span>
               )}
               <TeamMembers team={team} />
               {clue ? <ClueTag clue={clue} position={position} /> : null}
             </button>
+            {locked ? (
+              <span className="std-pin std-pin--none" aria-hidden="true" />
+            ) : (
+              <button
+                type="button"
+                className={`std-pin${pinned ? ' std-pin--on' : ''}`}
+                aria-label={`Lock ${team.name} in place`}
+                aria-pressed={pinned}
+                title={pinned ? 'Unlock' : 'Lock in place'}
+                onClick={() => onPin(position)}
+              >
+                {pinned ? '🔒' : '🔓'}
+              </button>
+            )}
             <span className="std-row__moves">
-              {locked ? null : (
+              {fixed ? null : (
                 <>
                   <button
                     type="button"
@@ -659,9 +800,19 @@ function Board({
   );
 }
 
+/** "1st check", "💡 hint", "you: 4" — how a team on the answer list got its points. */
+function fateLabel(game: SortState, team: Team, at: number): string {
+  const fate = fateOf(game, team);
+  if (fate.kind === 'check') return `✓ ${ordinal(fate.on)} check`;
+  if (fate.kind === 'hint') return '💡 hint';
+  if (at === team.placement - 1) return '✓ not checked';
+  return `you: ${at + 1}`;
+}
+
 /**
  * How they really finished, once the round is over, with where you had each
- * team and what it scored: green in place, yellow one off, red further.
+ * team and what it scored: green right on the first check, lighter green on a
+ * later one, yellow one off, red further.
  */
 function Answer({ game }: { game: SortState }) {
   return (
@@ -669,18 +820,27 @@ function Answer({ game }: { game: SortState }) {
       {game.answer.map((team) => {
         const at = game.order.findIndex((each) => each.id === team.id);
         const distance = distanceOf(game, team);
-        const tone = distance === 0 ? 'right' : distance === 1 ? 'near' : 'off';
+        const fate = fateOf(game, team);
+        const tone =
+          fate.kind === 'check' && fate.on > 1
+            ? 'later'
+            : fate.kind === 'hint'
+              ? 'hinted'
+              : distance === 0
+                ? 'right'
+                : distance === 1
+                  ? 'near'
+                  : 'off';
+        const points = pointsFor(game, team);
         return (
           <li key={team.id} className={`std-row std-row--${tone}`}>
             <span className="std-row__rank">{ordinal(team.placement)}</span>
             <div className="std-card std-card--static">
               <TeamMembers team={team} />
-              <span className="std-card__was">
-                {distance === 0 ? (game.hinted.has(team.id) ? '💡 hint' : '✓') : `you: ${at + 1}`}
-              </span>
+              <span className="std-card__was">{fateLabel(game, team, at)}</span>
             </div>
-            <span className="std-row__points" aria-label={`${pointsFor(game, team)} points`}>
-              +{pointsFor(game, team)}
+            <span className="std-row__points" aria-label={`${points} points`}>
+              +{points}
             </span>
           </li>
         );

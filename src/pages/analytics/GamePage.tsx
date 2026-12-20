@@ -7,6 +7,7 @@ import { getGame } from '@/games/registry';
 import { useAdminData, useScope } from './api';
 import { compact, OutcomeBar, OutcomeLegend, Refreshing } from './charts';
 import { categoryLabel, gameTitle, pct, words } from './labels';
+import { CashOutDetail, DuoMatchDetail, LinkUpDetail, StandingsDetail, TriviaDetail } from './GameDetail';
 import { FilterNote, Kpis, MixCard, splitOf } from './Overview';
 import { Funnel, Meaning, Summary, TrafficCard } from './Summary';
 import { TenitePopular } from './TenitePopular';
@@ -153,8 +154,17 @@ function Detail({ game, data, text }: { game: GameId; data: Dashboard; text: str
       return <Connections data={data} has={has} />;
     case 'higher-lower':
       return <HigherLower data={data} has={has} />;
+    case 'standings':
+      return <StandingsDetail data={data} has={has} />;
+    case 'cash-out':
+      return <CashOutDetail data={data} has={has} />;
+    case 'link-up':
+      return <LinkUpDetail data={data} has={has} />;
+    case 'duo-match':
+      return <DuoMatchDetail data={data} has={has} />;
+    case 'trivia':
+      return <TriviaDetail data={data} has={has} />;
     default:
-      // Standings, Cash Out, Link Up and Duo Match (19 Dec 2026) have no table of their own yet.
       return <p className="small muted">No per-puzzle table for this game yet: its rounds and how they ended are above.</p>;
   }
 }

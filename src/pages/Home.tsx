@@ -9,7 +9,9 @@ import { isDailyOn, type DailyGame } from '@/daily/types';
 import { useCountdown, useToday } from '@/daily/useDay';
 import { usePlayMode } from '@/daily/useDailyRound';
 import { loadRoster } from '@/data/liquipedia/roster';
-import { getGame, START_HERE, VISIBLE_GAMES, type GameMeta } from '@/games/registry';
+import { DeepCutHomeCard } from '@/games/deep-cut/HomeCard';
+import { getGame, HOME_GROUPS, NEW_UNTIL, START_HERE, VISIBLE_GAMES, type GameMeta } from '@/games/registry';
+import { localDay } from '@/lib/streak';
 import { HOME_META, usePageMeta } from '@/lib/seo';
 import { StreakLine } from '@/components/Streak';
 import '@/components/daily.css';
@@ -56,7 +58,8 @@ export function Home() {
   // A game before its first daily is under Unlimited until that day.
   const isDaily = (game: GameMeta) => isDailyOn(game.id, today);
   const dailies = VISIBLE_GAMES.filter(isDaily);
-  const endless = VISIBLE_GAMES.filter((game) => !isDaily(game));
+  // Deep Cut has its own card at the top, so it is not a card in the grids too.
+  const endless = VISIBLE_GAMES.filter((game) => !isDaily(game) && game.id !== 'deep-cut');
   // No daily served today (`LIVE_DAILY` empty since 12 Nov 2026): the plain grid,
   // not an empty "Today's puzzles" strip that reads "All done for today".
   const daily = siteDaily && dailies.length > 0;
@@ -65,7 +68,7 @@ export function Home() {
   const starters = START_HERE.map((id) => getGame(id)).filter(
     (game): game is GameMeta => Boolean(game) && VISIBLE_GAMES.includes(game!),
   );
-  const others = VISIBLE_GAMES.filter((game) => !starters.includes(game));
+  const others = VISIBLE_GAMES.filter((game) => !starters.includes(game) && game.id !== 'deep-cut');
 
   // Read through the shared store, so finishing a puzzle in another tab ticks it here too.
   const all = useDailyLogs();
@@ -90,6 +93,9 @@ export function Home() {
           <StreakLine />
         </section>
 
+        {/* The one daily, above everything (the user, 20 Dec 2026: "do it in the beginning of the website"). */}
+        <DeepCutHomeCard />
+
         <ModePicker />
 
         {/*
@@ -111,14 +117,7 @@ export function Home() {
           </div>
         </section>
 
-        <section className="stack">
-          <h2 className="home-section__title">More games</h2>
-          <div className="game-grid">
-            {others.map((game) => (
-              <GameCard key={game.id} game={game} />
-            ))}
-          </div>
-        </section>
+        <MoreGames others={others} />
       </div>
     );
   }
@@ -133,6 +132,8 @@ export function Home() {
           Central European time. No account, no sign-up.
         </p>
       </section>
+
+      <DeepCutHomeCard />
 
       <ModePicker />
 
@@ -212,15 +213,62 @@ export function Home() {
   );
 }
 
+/**
+ * Everything after "Start here": the newest games first while they are new
+ * (`NEW_UNTIL`), then the rest by kind (`HOME_GROUPS`), then any left over.
+ */
+function MoreGames({ others }: { others: readonly GameMeta[] }) {
+  const today = localDay();
+  const fresh = others.filter((game) => (NEW_UNTIL[game.id] ?? '') > today);
+  const placed = new Set(fresh.map((game) => game.id));
+  const groups = HOME_GROUPS.map((group) => {
+    const games = group.ids
+      .map((id) => others.find((game) => game.id === id))
+      .filter((game): game is GameMeta => Boolean(game) && !placed.has(game!.id));
+    for (const game of games) placed.add(game.id);
+    return { ...group, games };
+  }).filter((group) => group.games.length > 0);
+  const rest = others.filter((game) => !placed.has(game.id));
+  const sections = [
+    ...(fresh.length ? [{ title: 'New', blurb: 'Just added. Tell us what you think with 💬 up top.', games: fresh }] : []),
+    ...groups,
+    ...(rest.length ? [{ title: 'More', blurb: '', games: rest }] : []),
+  ];
+  return (
+    <>
+      {sections.map((section) => (
+        <section key={section.title} className="stack">
+          <div>
+            <h2 className="home-section__title">{section.title}</h2>
+            {section.blurb ? (
+              <p className="small muted" style={{ margin: 0 }}>
+                {section.blurb}
+              </p>
+            ) : null}
+          </div>
+          <div className="game-grid">
+            {section.games.map((game) => (
+              <GameCard key={game.id} game={game} isNew={(NEW_UNTIL[game.id] ?? '') > today} />
+            ))}
+          </div>
+        </section>
+      ))}
+    </>
+  );
+}
+
 /** A game's card, for the games that are not a daily puzzle. */
-function GameCard({ game, featured = false }: { game: GameMeta; featured?: boolean }) {
+function GameCard({ game, featured = false, isNew = false }: { game: GameMeta; featured?: boolean; isNew?: boolean }) {
   return (
     <Link to={`/game/${game.slug}`} className={`game-card${featured ? ' game-card--featured' : ''}`}>
       <span className="game-card__icon" aria-hidden="true">
         {game.icon}
       </span>
       <span className="game-card__body">
-        <span className="game-card__title">{game.title}</span>
+        <span className="game-card__title">
+          {game.title}
+          {isNew ? <span className="game-card__new">New</span> : null}
+        </span>
         <span className="game-card__tagline">{game.tagline}</span>
       </span>
       <span className="game-card__go" aria-hidden="true">

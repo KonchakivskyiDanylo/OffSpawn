@@ -78,6 +78,13 @@ export interface Store {
    */
   setting(key: string): Promise<unknown>;
   setSetting(key: string, value: unknown): Promise<void>;
+  /**
+   * Adds one to a named count under `key` — Deep Cut's picks: "deep-cut:<day>"
+   * and a player id. A total per field and nothing else: no time, no client.
+   */
+  bump(key: string, field: string): Promise<void>;
+  /** Every count under `key`, by field; empty when there are none. */
+  counts(key: string): Promise<Record<string, number>>;
 }
 
 export interface SocialCounts {
@@ -145,6 +152,12 @@ class PostgresStore implements Store {
       create table if not exists settings (
         key text primary key,
         body jsonb not null
+      );
+      create table if not exists counters (
+        key text not null,
+        field text not null,
+        n integer not null,
+        primary key (key, field)
       );
       create table if not exists funnel (
         hour text not null,
@@ -301,6 +314,19 @@ class PostgresStore implements Store {
       [key, JSON.stringify(value)],
     );
   }
+
+  async bump(key: string, field: string): Promise<void> {
+    await this.pool.query(
+      `insert into counters (key, field, n) values ($1, $2, 1)
+       on conflict (key, field) do update set n = counters.n + 1`,
+      [key, field],
+    );
+  }
+
+  async counts(key: string): Promise<Record<string, number>> {
+    const { rows } = await this.pool.query('select field, n from counters where key = $1', [key]);
+    return Object.fromEntries(rows.map((row) => [row.field, Number(row.n)]));
+  }
 }
 
 // -------------------------------------------------------------------- files --
@@ -318,7 +344,9 @@ class FileStore implements Store {
   private changes: Stored<PageChange>[] = [];
   private days = new Map<string, DailySet>();
   /** The funnel's counts by `hour|page|step|mode`. On disk, one line per increment. */
-  private counts = new Map<string, FunnelCount>();
+  private funnelCounts = new Map<string, FunnelCount>();
+  /** `bump`'s counts by key, then field. On disk, one line per increment, like the funnel. */
+  private tallies = new Map<string, Map<string, number>>();
 
   private constructor(private readonly dir: string) {}
 
@@ -333,14 +361,21 @@ class FileStore implements Store {
       if (!store.days.has(set.day)) store.days.set(set.day, set);
     }
     for (const key of await store.read<Omit<FunnelCount, 'n'>>('funnel')) store.count(key);
+    for (const { k, f } of await store.read<{ k: string; f: string }>('counters')) store.tally(k, f);
     return store;
   }
 
   private count(key: Omit<FunnelCount, 'n'>): void {
     const id = `${key.hour}|${key.page}|${key.step}|${key.mode}`;
-    const row = this.counts.get(id) ?? { ...key, n: 0 };
+    const row = this.funnelCounts.get(id) ?? { ...key, n: 0 };
     row.n++;
-    this.counts.set(id, row);
+    this.funnelCounts.set(id, row);
+  }
+
+  private tally(key: string, field: string): void {
+    let fields = this.tallies.get(key);
+    if (!fields) this.tallies.set(key, (fields = new Map()));
+    fields.set(field, (fields.get(field) ?? 0) + 1);
   }
 
   private file(name: string): string {
@@ -381,7 +416,7 @@ class FileStore implements Store {
 
   async funnel(since?: Date): Promise<FunnelCount[]> {
     const from = hourKey(since ?? new Date(0));
-    return [...this.counts.values()].filter((row) => row.hour >= from).map((row) => ({ ...row }));
+    return [...this.funnelCounts.values()].filter((row) => row.hour >= from).map((row) => ({ ...row }));
   }
 
   async addSupport(body: SupportRequest): Promise<void> {
@@ -492,5 +527,14 @@ class FileStore implements Store {
     if (value === null) delete all[key];
     else all[key] = value;
     await this.writeOne('settings', all);
+  }
+
+  async bump(key: string, field: string): Promise<void> {
+    this.tally(key, field);
+    await this.append('counters', { k: key, f: field });
+  }
+
+  async counts(key: string): Promise<Record<string, number>> {
+    return Object.fromEntries(this.tallies.get(key) ?? []);
   }
 }

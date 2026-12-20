@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { usePlayStreak } from '@/lib/streak';
 import './streak.css';
 
@@ -9,11 +10,11 @@ import './streak.css';
 export function StreakChip() {
   const { streak, best, today } = usePlayStreak();
   if (streak === 0) return null;
-  const title = `${streak}-day streak${today ? '' : ': play any game today to keep it'}. Best: ${best}.`;
+  const title = `${streak}-day streak${today ? '' : ': play any game today to keep it'}. Best: ${best}. Your stats`;
   return (
-    <span className={`streak-chip${today ? '' : ' streak-chip--due'}`} title={title} aria-label={title}>
+    <Link to="/stats" className={`streak-chip${today ? '' : ' streak-chip--due'}`} title={title} aria-label={title}>
       🔥 {streak}
-    </span>
+    </Link>
   );
 }
 
@@ -21,14 +22,24 @@ export function StreakChip() {
 export function StreakLine() {
   const { streak, best, today } = usePlayStreak();
   if (streak === 0) {
-    return <p className="streak-line">🔥 Play a game on days in a row to build a streak. It is kept in this browser.</p>;
+    return (
+      <p className="streak-line">
+        🔥 Play a game on days in a row to build a streak. It is kept in this browser.{' '}
+        <Link to="/stats" className="link">
+          Your stats
+        </Link>
+      </p>
+    );
   }
   const days = `${streak}-day streak`;
   return (
     <p className="streak-line">
       🔥 <strong>{days}</strong>
       {today ? ' — you have played today.' : ' — play any game today to keep it going.'}
-      {best > streak ? ` Best: ${best} days.` : ''}
+      {best > streak ? ` Best: ${best} days.` : ''}{' '}
+      <Link to="/stats" className="link">
+        Your stats →
+      </Link>
     </p>
   );
 }
