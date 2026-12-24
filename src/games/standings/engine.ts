@@ -95,8 +95,7 @@ export interface StandingsEvent {
   fame: number;
   /**
    * DreamHack, Gamers8 or another big LAN Epic did not run (side_events.json):
-   * 'DreamHack Open', 'DreamHack', 'Gamers8' or 'LAN'. Never on Easy or Medium
-   * of the normal pool — Hard, or the "DreamHack & big LANs" events choice.
+   * 'DreamHack Open', 'DreamHack', 'Gamers8' or 'LAN'. Hard only, in both modes.
    */
   series?: string;
 }
@@ -221,27 +220,19 @@ export function isFamous(event: StandingsEvent): boolean {
 /**
  * Whether an event comes up at a level. Easy: the famous ones whose top ten
  * are mostly players people know. Medium: those, plus every European, North
- * American and Brazilian FNCS final since 2019. Hard: everything.
+ * American and Brazilian FNCS final since 2019. Hard: everything, DreamHack
+ * and the other LANs Epic did not run included — fewer people remember those
+ * (the user, 24 Dec 2026: "dreamhack and other lans should be in a more
+ * difficult mode"; until then they were also a choice of their own).
  */
 export function inLevel(event: StandingsEvent, level: Difficulty): boolean {
   if (level === 'hard') return true;
+  if (event.series) return false;
   if (level === 'easy') return isFamous(event) && event.fame >= EASY_FAME;
   return (
     isFamous(event) ||
     (isFncs(event) && (event.region === 'Europe' || event.region === 'North America' || event.region === 'Brazil'))
   );
-}
-
-/**
- * The "DreamHack & big LANs" choice: only the side events. Easy is the LANs
- * whose top ten is mostly known names, Medium every LAN, Hard the online
- * DreamHack Open finals as well.
- */
-export function inLanLevel(event: StandingsEvent, level: Difficulty): boolean {
-  if (!event.series) return false;
-  if (level === 'hard') return true;
-  if (!event.lan) return false;
-  return level === 'medium' || event.fame >= EASY_FAME;
 }
 
 /** The events a Standings board can be dealt from at a level. */
@@ -328,10 +319,8 @@ export function drawEvent(
   level: Difficulty,
   seed: string,
   avoid: readonly string[] = [],
-  /** Deal only DreamHack and the big LANs Epic did not run (`inLanLevel`). */
-  lans = false,
 ): StandingsEvent | null {
-  const pool = lans ? events.filter((event) => event.complete && inLanLevel(event, level)) : sortPool(events, level);
+  const pool = sortPool(events, level);
   if (pool.length === 0) return null;
   const fresh = pool.filter((event) => !avoid.includes(event.name));
   return pick(makeRng(`${seed}:event`), fresh.length ? fresh : pool);

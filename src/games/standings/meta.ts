@@ -23,16 +23,8 @@ export const STANDINGS_RULES: Pick<GameMeta, 'intro' | 'rules' | 'sections' | 't
       items: [
         'Easy 🟢 — the Globals, the 2019 World Cup, the Reload Elite Series and the European and North American finals since 2024. Check as often as you like, but each check makes the next green team worth less.',
         'Medium 🟡 — any European, North American or Brazilian FNCS final since 2019, plus the Easy events. 3 checks.',
-        'Hard 🔴 — every region and every year, and DreamHack and the big LANs too. 1 check.',
-      ],
-    },
-    {
-      title: 'DreamHack & big LANs',
-      practiceOnly: true,
-      items: [
-        'Pick “🏟️ DreamHack & big LANs” under Events for the tournaments Epic did not run: DreamHack, Gamers8, the Esports World Cup, the Australian Opens, Games of the Future and more. Fewer people remember these, so it is the hard one.',
-        'Easy 🟢 — the LANs whose top ten are mostly names you know. Medium 🟡 — every LAN. Hard 🔴 — the online DreamHack Open finals of 2020 and 2021 as well.',
-        'Which events: every DreamHack Open final, every offline event with $100K or more in prize money, and a smaller LAN only when its top ten is full of known names. A tournament that gave one place to two teams cannot be sorted, so the 2024 Esports World Cup and DreamHack Dallas 2024 are not here.',
+        'Hard 🔴 — every region and every year, plus the tournaments Epic did not run: DreamHack, Gamers8, the Australian Opens, Games of the Future and more. 1 check.',
+        'A tournament that gave one place to two teams cannot be sorted, so the 2024 Esports World Cup and DreamHack Dallas 2024 are not here.',
       ],
     },
     {

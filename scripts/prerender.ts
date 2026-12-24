@@ -83,8 +83,8 @@ function creditsBody(): string {
 function privacyBody(): string {
   return [
     '<h1>Privacy</h1>',
-    '<p>No accounts, no ads, no tracking cookies. Your results and streaks stay in your browser.</p>',
-    '<p>When you finish a round, the site counts how it went without knowing who you are: no account, no device id, no cookie, and IP addresses are not saved.</p>',
+    '<p>No ads, no tracking cookies. Your results and streaks stay in your browser. An account is only for the leaderboard: a nickname and a password, no email.</p>',
+    '<p>When you finish a round, the site counts how it went without knowing who you are: no account name, no device id, and IP addresses are not saved.</p>',
     `<p>Follower counts come from the YouTube Data API (YouTube API Services) and the Twitch API. Using the parts of OffSpawn that show them means agreeing to the ${link('https://www.youtube.com/t/terms', 'YouTube Terms of Service')}; YouTube data is handled under the ${link('https://policies.google.com/privacy', 'Google Privacy Policy')}.</p>`,
     `<p>${link('/', 'All games')} · ${link('/credits', 'Credits & licence')}</p>`,
   ].join('');

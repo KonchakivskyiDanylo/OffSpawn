@@ -1,10 +1,11 @@
 import { isRegionalFinal, type Facts, type HeadlineEvent } from '@/data/liquipedia/facts';
+import type { Orgs } from '@/data/liquipedia/orgs';
 import type { Roster, RosterPlayer } from '@/data/liquipedia/roster';
 import { moneyShort, plural } from '@/lib/format';
 import type { Question } from './questions';
 
 /**
- * Deep Cut: name a right answer to the day's question, and the fewer other
+ * Deep Cut: name a right answer to each of the day's questions, and the fewer other
  * players named the same one, the more it scores.
  *
  * Pure: the answer set, why a wrong name is wrong, and the scoring. No React,
@@ -14,6 +15,7 @@ import type { Question } from './questions';
 export interface DeepCutData {
   roster: Roster;
   facts: Facts;
+  orgs: Orgs;
 }
 
 /** A right answer and its share of the day's picks before anyone has played: how famous it is. */
@@ -22,7 +24,7 @@ export interface Answer {
   prior: number;
 }
 
-/** One day's picks as the server counts them: how many in all, and how many per player id. */
+/** One question's picks that day as the server counts them: how many in all, and how many per player id. */
 export interface Counts {
   total: number;
   picks: Record<string, number>;
@@ -44,6 +46,24 @@ const fncsWins = (facts: Facts, id: string, day: string) =>
 const globalsPlayed = (facts: Facts, id: string, day: string) =>
   eventsOf(facts, id, day, 'played').filter((event) => event.kind === 'global');
 
+const podiums = (facts: Facts, id: string, day: string) =>
+  eventsOf(facts, id, day, 'podium').filter((event) => isRegionalFinal(event));
+
+/** Everyone who ever played for one of `ids`, looked up once per org question. */
+const orgMembers = new WeakMap<Orgs, Map<string, ReadonlySet<string>>>();
+function membersOf(orgs: Orgs, ids: readonly string[]): ReadonlySet<string> {
+  let known = orgMembers.get(orgs);
+  if (!known) orgMembers.set(orgs, (known = new Map()));
+  const key = ids.join('|');
+  let members = known.get(key);
+  if (!members) known.set(key, (members = new Set(ids.flatMap((id) => orgs.get(id)?.ever ?? []))));
+  return members;
+}
+
+/** The handle's first letter without its accent, or its first character as it is. */
+const initial = (name: string) => name.normalize('NFD').charAt(0).toUpperCase();
+const lengthOf = (name: string) => [...name].length;
+
 /** Whether `player` is a right answer to `q` on `day`. */
 export function fits(q: Question, player: RosterPlayer, data: DeepCutData, day: string): boolean {
   const { facts } = data;
@@ -56,6 +76,24 @@ export function fits(q: Question, player: RosterPlayer, data: DeepCutData, day: 
       return player.region === q.region && player.earnings >= q.min;
     case 'country':
       return player.country === q.code && player.earnings >= q.min;
+    case 'region-year':
+      return player.region === q.region && (player.earningsByYear[q.year] ?? 0) >= q.min;
+    case 'country-year':
+      return player.country === q.code && (player.earningsByYear[q.year] ?? 0) >= q.min;
+    case 'org':
+      return membersOf(data.orgs, q.orgs).has(player.id);
+    case 'letter':
+      return initial(player.name) === q.letter && player.earnings >= q.min;
+    case 'length':
+      return lengthOf(player.name) === q.length && player.earnings >= q.min;
+    case 'digit':
+      return /\d/.test(player.name) && player.earnings >= q.min;
+    case 'born':
+      return Boolean(player.birthDate?.startsWith(String(q.year))) && player.earnings >= q.min;
+    case 'podium-year':
+      return podiums(facts, player.id, day).some((event) => event.year === q.year);
+    case 'podium-region':
+      return podiums(facts, player.id, day).some((event) => event.region === q.region);
     case 'world-cup':
       return eventsOf(facts, player.id, day, 'played').some(
         (event) => event.name === `Fortnite World Cup Finals - ${q.mode}`,
@@ -71,7 +109,7 @@ export function fits(q: Question, player: RosterPlayer, data: DeepCutData, day: 
     case 'fncs-titles':
       return fncsWins(facts, player.id, day).length >= q.min;
     case 'fncs-podiums':
-      return eventsOf(facts, player.id, day, 'podium').filter((event) => isRegionalFinal(event)).length >= q.min;
+      return podiums(facts, player.id, day).length >= q.min;
     case 'lans':
       return eventsOf(facts, player.id, day, 'played').filter((event) => event.lan).length >= q.min;
     case 'event':
@@ -129,12 +167,50 @@ export function standing(q: Question, player: RosterPlayer, data: DeepCutData, d
   const careerLine = player.earningsKnown
     ? `${name} has ${moneyShort(player.earnings)} in career earnings`
     : `${name} has no prize money on record`;
+  const yearLine = (year: number) => {
+    const won = player.earningsByYear[year] ?? 0;
+    return won > 0 ? `${name} won ${moneyShort(won)} in ${year}` : `${name} won no prize money in ${year}`;
+  };
   switch (q.kind) {
     case 'career':
       return careerLine;
-    case 'year': {
-      const won = player.earningsByYear[q.year] ?? 0;
-      return won > 0 ? `${name} won ${moneyShort(won)} in ${q.year}` : `${name} won no prize money in ${q.year}`;
+    case 'year':
+      return yearLine(q.year);
+    case 'region-year':
+      if (player.region !== q.region) {
+        return player.region ? `${name} competes in ${player.region}` : `${name} has no region on record`;
+      }
+      return yearLine(q.year);
+    case 'country-year':
+      if (player.country !== q.code) {
+        return player.countryName ? `${name} is from ${player.countryName}` : `${name} has no nationality on record`;
+      }
+      return yearLine(q.year);
+    case 'org':
+      return fits(q, player, data, day) ? `${name} has played for ${q.label}` : `${name} has no spell at ${q.label} on record`;
+    case 'letter':
+      return initial(name) === q.letter ? careerLine : `${name} starts with ${initial(name)}`;
+    case 'length':
+      return lengthOf(name) === q.length ? careerLine : `${name} is ${plural(lengthOf(name), 'character')} long`;
+    case 'digit':
+      return /\d/.test(name) ? careerLine : `${name} has no number in the name`;
+    case 'born':
+      if (!player.birthDate) return `${name} has no birth date on record`;
+      if (!player.birthDate.startsWith(String(q.year))) return `${name} was born in ${player.birthDate.slice(0, 4)}`;
+      return careerLine;
+    case 'podium-year': {
+      const years = podiums(facts, player.id, day).map((event) => event.year);
+      if (years.includes(q.year)) return `${name} finished top 3 in an FNCS grand final in ${q.year}`;
+      return years.length
+        ? `${name}’s FNCS podiums came in ${listYears(years)}`
+        : `${name} has never finished top 3 in an FNCS grand final`;
+    }
+    case 'podium-region': {
+      const regions = [...new Set(podiums(facts, player.id, day).map((event) => event.region ?? '?'))];
+      if (regions.includes(q.region)) return `${name} finished top 3 in an FNCS grand final in ${q.label}`;
+      return regions.length
+        ? `${name}’s FNCS podiums came in ${regions.map((r) => (r === 'South America' ? 'Brazil' : r)).join(', ')}`
+        : `${name} has never finished top 3 in an FNCS grand final`;
     }
     case 'region-money':
       if (player.region !== q.region) {
@@ -176,8 +252,7 @@ export function standing(q: Question, player: RosterPlayer, data: DeepCutData, d
     case 'fncs-titles':
       return `${name} has ${plural(fncsWins(facts, player.id, day).length, 'FNCS win')}`;
     case 'fncs-podiums': {
-      const podiums = eventsOf(facts, player.id, day, 'podium').filter((event) => isRegionalFinal(event)).length;
-      return `${name} has ${plural(podiums, 'FNCS grand final podium')}`;
+      return `${name} has ${plural(podiums(facts, player.id, day).length, 'FNCS grand final podium')}`;
     }
     case 'lans':
       return `${name} has played ${plural(eventsOf(facts, player.id, day, 'played').filter((event) => event.lan).length, 'major LAN')}`;
@@ -215,7 +290,7 @@ export function shareOf(id: string, answers: readonly Answer[], counts: Counts):
 }
 
 /**
- * Points from a share, 1–99: 50 at a 4% share, falling steeply above it and
+ * Points from a share, 1–100 (Krillion's top score for one answer): 50 at a 4% share, falling steeply above it and
  * climbing slowly below it. A share is a probability, and its log is what
  * people feel ("one in three named him" vs "one in a hundred"), so the curve
  * is logistic in the log share:
@@ -227,9 +302,9 @@ const MIDPOINT = 0.04;
 const STEEPNESS = 1.5;
 
 export function pointsFor(share: number): number {
-  if (!(share > 0)) return 99;
+  if (!(share > 0)) return 100;
   const raw = 100 / (1 + (share / MIDPOINT) ** STEEPNESS);
-  return Math.max(1, Math.min(99, Math.round(raw)));
+  return Math.max(1, Math.min(100, Math.round(raw)));
 }
 
 /** Every answer with its picks, share and points today, most picked (or most expected) first. */

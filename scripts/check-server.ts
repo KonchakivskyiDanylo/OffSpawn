@@ -8,15 +8,29 @@
  * sends rounds, support requests and errors, checks the bad ones are turned
  * away, logs in, and reads everything back through the admin routes. Nothing
  * touches a real database or `server/.data`.
+ *
+ * With CHECK_DATABASE_URL set to an EMPTY Postgres database it runs against
+ * that instead of the file store, as the live site does; GitHub Actions does
+ * both. It refuses a database that already holds rounds.
  */
 import { spawn } from 'node:child_process';
 import { request as httpRequest } from 'node:http';
+import { connect } from 'node:net';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import pg from 'pg';
 import { aggregate } from '@/analytics/aggregate';
 import { RECORD_VERSION, type GameId, type Outcome, type RoundRecord, type Setup, type Stored } from '@/analytics/types';
 import { addDays, dayKey } from '@/daily/day';
+import { loadFacts } from '@/data/liquipedia/facts';
+import { loadOrgs } from '@/data/liquipedia/orgs';
+import { loadRoster } from '@/data/liquipedia/roster';
+import { answersFor } from '@/games/deep-cut/engine';
+import { SECONDS } from '@/games/deep-cut/play';
+import { questionsFor, ROUNDS } from '@/games/deep-cut/questions';
+import { answerRound } from '../server/deep-cut';
+import type { DeepCutRun, Store } from '../server/store';
 import { gamesOn, LIVE_DAILY, type DailySet } from '@/daily/types';
 
 const problems: string[] = [];
@@ -118,9 +132,17 @@ const BASE = `http://localhost:${PORT}`;
 const PASSWORD = 'check-server-password';
 const HOOK = 'check-hook-secret';
 const dir = await mkdtemp(path.join(tmpdir(), 'offspawn-check-'));
+const DATABASE_URL = process.env.CHECK_DATABASE_URL ?? '';
+if (DATABASE_URL) {
+  const db = new pg.Client({ connectionString: DATABASE_URL });
+  await db.connect();
+  const { rows } = await db.query("select count(*)::int as n from information_schema.tables where table_schema = 'public'");
+  await db.end();
+  if (rows[0].n > 0) throw new Error('check-server: CHECK_DATABASE_URL must be an empty database');
+}
 
 const server = spawn(process.execPath, ['--import', 'tsx', 'server/index.ts'], {
-  env: { ...process.env, PORT: String(PORT), DATA_DIR: dir, ADMIN_PASSWORD: PASSWORD, LIQUIPEDIA_WEBHOOK_SECRET: HOOK, DATABASE_URL: '' },
+  env: { ...process.env, PORT: String(PORT), DATA_DIR: dir, ADMIN_PASSWORD: PASSWORD, LIQUIPEDIA_WEBHOOK_SECRET: HOOK, DATABASE_URL },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
 let output = '';
@@ -141,6 +163,10 @@ async function request(route: string, init: RequestInit = {}, cookie = '') {
   }
   return { status: res.status, body, setCookie: res.headers.get('set-cookie') ?? '' };
 }
+/** Account calls come from a new address each time: the limit on them has a check of its own. */
+let address = 0;
+const account = (route: string, body: unknown, cookie = '', method = 'POST') =>
+  request(`/api/account${route}`, { method, body: JSON.stringify(body), headers: { 'x-forwarded-for': `10.0.0.${++address}` } }, cookie);
 const post = (route: string, body: unknown, cookie = '') =>
   request(route, { method: 'POST', body: typeof body === 'string' ? body : JSON.stringify(body) }, cookie);
 
@@ -154,6 +180,23 @@ try {
       await new Promise((resolve) => setTimeout(resolve, 150));
     }
   }
+
+  // ---- addresses no browser sends. `GET //` used to end the process (24 Dec
+  // 2026), so each goes over a bare socket and the server has to answer the next one.
+  const raw = (target: string) =>
+    new Promise<number>((resolve) => {
+      let answer = '';
+      const socket = connect(PORT, 'localhost', () => socket.write(`GET ${target} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n`));
+      socket.on('data', (chunk) => (answer += chunk));
+      socket.on('close', () => resolve(Number(/^HTTP\/1\.1 (\d+)/.exec(answer)?.[1] ?? 0)));
+      socket.on('error', () => resolve(0));
+    });
+  for (const target of ['//', '///', '//evil.example/x', '/%', '/%zz', '/api/daily/%', 'http://', '@evil.example/', '*', '/../../package.json', '/%2e%2e/%2e%2e/package.json']) {
+    const status = await raw(target);
+    // Slashes alone are the home page, when there is a build to serve.
+    check(/^\/+$/.test(target) ? status === 200 || status === 404 : status >= 400 && status < 500, `GET ${target} answered ${status || 'nothing: the server is gone'}`);
+  }
+  check((await request('/api/admin/me')).status === 401, 'the server did not survive a malformed address');
 
   const round: RoundRecord<'wordle'> = {
     v: RECORD_VERSION,
@@ -210,42 +253,118 @@ try {
   check((await request('/api/daily/2026-02-30')).status === 400, 'a day that does not exist was answered');
   check((await request('/api/daily/today')).status === 400, 'a non-day was answered');
 
-  // ---- Deep Cut's picks: one more per pick, the same read back, today and
-  // yesterday only, and nothing but a player id taken.
+  // ---- Deep Cut: the server opens each question, checks and scores the answer,
+  // counts it once, and puts the finished dive on the board under a name.
   {
     type Counts = { total: number; picks: Record<string, number> };
-    const route = (day: string) => `/api/deep-cut/${day}`;
+    type Scored = Counts & { points: number; share: number };
+    type Board = { players: number; rows: { rank: number; name: string; points: number; you?: true }[]; you: { rank: number; name: string | null; points: number; off?: true } | null };
+    const [roster, facts, orgs] = await Promise.all([loadRoster(), loadFacts(), loadOrgs()]);
+    const sets = questionsFor(today).map((q) => answersFor(q, { roster, facts, orgs }, today).map((a) => a.player.id));
+    const route = (day: string, part = '') => `/api/deep-cut/${day}${part}`;
     const yesterday = addDays(today, -1);
-    const empty = await request(route(today));
-    check(empty.status === 200 && (empty.body as Counts)?.total === 0, `deep cut: a new day reads ${JSON.stringify(empty.body)}`);
-    const first = await post(route(today), { pick: 'Peterbot' });
-    const firstBody = first.body as Counts;
-    check(first.status === 200 && firstBody?.total === 1 && firstBody.picks.Peterbot === 1, `deep cut: the first pick came back as ${first.status} ${JSON.stringify(first.body)}`);
-    await post(route(today), { pick: 'Peterbot' });
-    await post(route(today), { pick: 'Bugha' });
-    check((await post(route(yesterday), { pick: 'Bugha' })).status === 200, "deep cut: a pick for yesterday's question was refused");
-    const read = await fetch(`${BASE}${route(today)}`);
-    const counts = (await read.json()) as Counts;
-    check(
-      counts.total === 3 && counts.picks.Peterbot === 2 && counts.picks.Bugha === 1,
-      `deep cut: today's counts read ${JSON.stringify(counts)}, expected Peterbot 2 and Bugha 1`,
-    );
-    check(/max-age=30/.test(read.headers.get('cache-control') ?? ''), 'deep cut: the counts are not cached for 30 seconds');
-    const before = (await request(route(yesterday))).body as Counts;
-    check(before?.total === 1 && before.picks.Bugha === 1, `deep cut: yesterday's counts read ${JSON.stringify(before)}`);
-    for (const day of [addDays(today, -2), addDays(today, 1), '2026-02-30', 'today']) {
-      check((await post(route(day), { pick: 'Bugha' })).status === 400, `deep cut: a pick for ${day} was accepted`);
+    const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+    const start = (run: string, round: unknown, day = today) => post(route(day, '/start'), { run, round });
+    const answer = (run: string, round: unknown, pick: unknown, day = today) => post(route(day), { run, round, pick });
+    const board = async (body: object, cookie = '', day = today) => {
+      const res = await post(route(day, '/board'), body, cookie);
+      return { status: res.status, board: res.body as Board };
+    };
+    const rounds = async (day = today) => ((await request(route(day))).body as { rounds: Counts[] }).rounds;
+
+    check((await rounds()).length === ROUNDS && (await rounds()).every((r) => r.total === 0), 'deep cut: a new day is not seven empty counts');
+    check((await answer(id(1), 0, sets[0][0])).status === 409, 'deep cut: an answer to a question never opened was taken');
+    check((await start(id(1), 0)).status === 204, 'deep cut: a dive could not start');
+    check((await answer(id(1), 0, 'Nobody At All')).status === 422, 'deep cut: a wrong answer was scored');
+    const first = await answer(id(1), 0, sets[0][0]);
+    const scored = first.body as Scored;
+    check(first.status === 200 && scored.total === 1 && scored.points > 0, `deep cut: the first answer came back as ${first.status} ${JSON.stringify(first.body)}`);
+    check((await answer(id(1), 0, sets[0].at(-1)!)).status === 409, 'deep cut: a question was answered twice');
+    // ---- accounts: signing up, the rules for a name and a password, logging in.
+    const signUp = (name: unknown, password: unknown) => account('/signup', { name, password });
+    for (const name of ['', 'a', '<b>x</b>', 'h1tler', 7]) check((await signUp(name, 'long enough')).status === 400, `account: the name ${JSON.stringify(name)} was taken`);
+    for (const password of ['short', undefined, 12345678]) check((await signUp('Kim 1', password)).status === 400, `account: the password ${JSON.stringify(password)} was taken`);
+    const signed = await signUp('  Kim  1 ', 'first password');
+    const kim = signed.setCookie.split(';')[0];
+    let code = (signed.body as { code?: string }).code ?? '';
+    check(signed.status === 200 && (signed.body as { name: string }).name === 'Kim 1' && /^([0-9A-Z]{5}-){3}[0-9A-Z]{5}$/.test(code), `account: signing up gave ${signed.status} ${JSON.stringify(signed.body)}`);
+    check(/HttpOnly/i.test(signed.setCookie) && /SameSite=Strict/i.test(signed.setCookie), 'account: the cookie is not HttpOnly + SameSite');
+    check((await signUp('kim 1', 'another password')).status === 409, 'account: two accounts share a name');
+    const who = async (cookie = '') => ((await request('/api/account', {}, cookie)).body as { name: string | null }).name;
+    check((await who(kim)) === 'Kim 1' && (await who()) === null && (await who(`${kim}0`)) === null, 'account: the wrong browser is logged in');
+    check((await account('/login', { name: 'Kim 1', password: 'wrong password' })).status === 401, 'account: a wrong password logged in');
+    const second = (await account('/login', { name: 'KIM 1', password: 'first password' })).setCookie.split(';')[0];
+    check((await who(second)) === 'Kim 1', 'account: the right password did not log in');
+    await post('/api/account/logout', {}, second);
+    check((await who(second)) === null && (await who(kim)) === 'Kim 1', 'account: logging out ended the wrong session');
+    // The recovery code sets a new password, once, and ends every other session.
+    const recover = (code: string, password: string) => account('/recover', { name: 'Kim 1', code, password });
+    check((await recover('AAAAA-AAAAA-AAAAA-AAAAA', 'second password')).status === 401, 'account: a made-up recovery code worked');
+    const recovered = await recover(code.toLowerCase().replace(/-/g, ' '), 'second password');
+    const used = code;
+    code = (recovered.body as { code: string }).code;
+    const me = recovered.setCookie.split(';')[0];
+    check(recovered.status === 200 && code !== used && (await who(me)) === 'Kim 1' && (await who(kim)) === null, 'account: recovering did not replace the code and the sessions');
+    check((await recover(used, 'third password')).status === 401, 'account: a recovery code worked twice');
+    check((await account('/login', { name: 'Kim 1', password: 'first password' })).status === 401, 'account: the old password still works');
+
+    check((await board({ run: id(1), join: true }, me)).status === 409, 'deep cut: an unfinished dive got on the board');
+    let sum = scored.points;
+    for (let round = 1; round < ROUNDS; round++) {
+      await start(id(1), round);
+      if (round === 3) continue; // Timed out: nothing sent.
+      sum += ((await answer(id(1), round, sets[round][0])).body as Scored).points;
     }
-    check((await request(route('2026-02-30'))).status === 400, 'deep cut: counts for a day that does not exist were answered');
-    for (const pick of ['', 'x'.repeat(81), '<script>', '__proto__', 42, null, 'a/b']) {
-      check((await post(route(today), { pick })).status === 400, `deep cut: the pick ${JSON.stringify(pick)} was accepted`);
+    check((await start(id(1), 2)).status === 409, 'deep cut: a question that was over opened again');
+    const waiting = await board({ run: id(1) });
+    check(waiting.board.players === 0 && waiting.board.you?.points === sum && waiting.board.you.rank === 1 && waiting.board.you.name === null, `deep cut: an unnamed dive reads ${JSON.stringify(waiting.board)}`);
+    check((await board({ run: id(1), join: true })).status === 401, 'deep cut: a dive got on the board without an account');
+    const joined = await board({ run: id(1), join: true }, me);
+    check(joined.status === 200 && joined.board.rows[0]?.name === 'Kim 1' && joined.board.rows[0].you === true, `deep cut: joining gave ${JSON.stringify(joined.board)}`);
+    // A second dive that names only the rarest answers goes above, and an account has one dive a day.
+    for (let round = 0; round < ROUNDS; round++) {
+      await start(id(2), round);
+      await answer(id(2), round, sets[round].at(-1)!);
     }
-    check((await post(route(today), 'not json')).status === 400, 'deep cut: a non-JSON pick was accepted');
-    check((await post(route(today), { pick: 'Bugha', padding: 'x'.repeat(2_000) })).status === 413, 'deep cut: an oversized pick was accepted');
-    // Liquipedia names in any script, with spaces and brackets.
-    check((await post(route(today), { pick: 'Kris (Norwegian player)' })).status === 200, 'deep cut: a name with brackets was refused');
-    const after = (await request(route(today))).body as Counts;
-    check(after?.total === 4, `deep cut: refused picks were counted (${JSON.stringify(after)})`);
+    check((await board({ run: id(2), join: true }, me)).status === 409, 'deep cut: one account has two dives on a day');
+    const deep = (await signUp('Deep', 'deep password')).setCookie.split(';')[0];
+    await board({ run: id(2), join: true }, deep);
+    check((await board({ run: id(1), join: true }, deep)).status === 409, "deep cut: an account took another's dive");
+    const open = await request(route(today, '/board'));
+    const rows = (open.body as Board).rows;
+    check(rows.map((r) => r.name).join() === 'Deep,Kim 1' && rows[0].points > rows[1].points && rows[1].rank === 2, `deep cut: the board reads ${JSON.stringify(rows)}`);
+    check(!JSON.stringify(open.body).includes(id(1)) && !JSON.stringify(open.body).includes('"you":true'), 'deep cut: the public board gives a dive away');
+    const off = (await board({ run: id(1), join: false })).board;
+    check(off.players === 1 && off.you?.off === true, 'deep cut: a dive could not be taken off');
+    check((await board({ run: id(2), join: true }, me)).status === 409, 'deep cut: taking a dive off freed the day for another');
+    await board({ run: id(1), join: true }, me);
+    // Deleting an account takes the password, and the name off the board with it.
+    const gone = (await signUp('Leaver', 'leaver password')).setCookie.split(';')[0];
+    for (let round = 0; round < ROUNDS; round++) await start(id(5), round);
+    check((await board({ run: id(5), join: true }, gone)).board.players === 3, 'deep cut: a dive with no answers could not join');
+    const leave = (password: string) => account('', { password }, gone, 'DELETE');
+    check((await leave('wrong password')).status === 403 && (await who(gone)) === 'Leaver', 'account: deleted with a wrong password');
+    check((await leave('leaver password')).status === 204 && (await who(gone)) === null, 'account: could not be deleted');
+    check((await board({ run: id(5) })).board.rows.map((r) => r.name).join() === 'Deep,Kim 1', 'account: a deleted name is still on the board');
+    check((await account('/login', { name: 'Leaver', password: 'leaver password' })).status === 401, 'account: a deleted account logged in');
+    // Days, ids and sizes.
+    check((await start(id(3), 0, yesterday)).status === 204, "deep cut: yesterday's dive could not go on past midnight");
+    check((await start(id(1), 0, yesterday)).status === 409, 'deep cut: one dive was played on two days');
+    for (const day of [addDays(today, -2), addDays(today, 1), '2026-02-30', 'today']) check((await start(id(4), 0, day)).status === 400, `deep cut: a dive started on ${day}`);
+    for (const round of [-1, ROUNDS, 1.5, '0', null]) check((await start(id(4), round)).status === 400, `deep cut: question ${JSON.stringify(round)} opened`);
+    check((await start('mine', 0)).status === 400, 'deep cut: a made-up dive id was taken');
+    check((await post(route(today, '/start'), { run: id(4), round: 0, padding: 'x'.repeat(2_000) })).status === 413, 'deep cut: an oversized request was taken');
+    const kept = await rounds();
+    check(kept[0].total === 2 && kept[3].total === 1, `deep cut: counts read ${kept.map((r) => r.total)}`);
+    // An answer after the clock and its grace is refused, one inside them is not.
+    const late = (ms: number) => {
+      const run: DeepCutRun = { id: id(9), day: today, account: null, name: null, points: 0, closed: false, at: '', rounds: [{ started: Date.now() - ms, pick: null, points: 0 }] };
+      const store = { deepCutRun: async () => run, saveDeepCutRun: async () => true, bump: async () => {}, counts: async () => ({}) } as unknown as Store;
+      return answerRound(store, today, { run: run.id, round: 0, pick: sets[0][0] }).then(() => 200, (error: { status?: number }) => error.status);
+    };
+    check((await late(SECONDS * 1000)) === 200, 'deep cut: an answer on the last second was refused');
+    check((await late(SECONDS * 1000 + 10_000)) === 409, 'deep cut: an answer ten seconds late was scored');
+    check((await request(`/api/admin/deep-cut/${today}`)).status === 401, 'deep cut: the owner\'s board answered without a login');
   }
 
   // ---- LiquipediaDB's webhook: the secret is the path, and only the Fortnite
@@ -270,10 +389,43 @@ try {
   check((await request('/api/admin/me', {}, cookie)).status === 204, 'the admin cookie was not accepted');
   check((await request('/api/admin/me', {}, `${cookie}0`)).status === 401, 'a tampered admin cookie was accepted');
 
+  // The owner takes a name off Deep Cut's board, and the dive cannot come back under another.
+  const boardRoute = `/api/admin/deep-cut/${today}`;
+  const removed = await request(boardRoute, { method: 'DELETE', body: JSON.stringify({ name: 'Deep' }) }, cookie);
+  check(removed.status === 200 && (removed.body as { players: number }).players === 1, `deep cut: removing a name gave ${removed.status}`);
+  check((await request(boardRoute, { method: 'DELETE', body: JSON.stringify({ name: 'Deep' }) }, cookie)).status === 404, 'deep cut: a name was removed twice');
+  const enter = async (name: string, password: string) =>
+    (await account('/login', { name, password })).setCookie.split(';')[0];
+  const joinAs = async (cookie: string, n: number) =>
+    (await post(`/api/deep-cut/${today}/board`, { run: `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`, join: true }, cookie)).status;
+  check((await joinAs(await enter('Deep', 'deep password'), 2)) === 403, 'deep cut: a removed dive got back on the board');
+  // A ban takes the account off every board and keeps it off.
+  const kimNow = await enter('Kim 1', 'second password');
+  const ban = await request(boardRoute, { method: 'DELETE', body: JSON.stringify({ name: 'Kim 1', ban: true }) }, cookie);
+  check(ban.status === 200 && (ban.body as { players: number }).players === 0, 'deep cut: a ban left the name up');
+  check((await joinAs(kimNow, 5)) === 403, 'deep cut: a banned account joined with another dive');
+  // Somebody has to be left for the restart below.
+  const lastOne = await account('/signup', { name: 'Last One', password: 'last password' });
+  check((await joinAs(lastOne.setCookie.split(';')[0], 5)) === 200, 'deep cut: a freed dive could not join');
+  let tries = 0;
+  while (tries < 40 && (await post('/api/account/login', { name: 'Last One', password: 'x' })).status !== 429) tries++;
+  check(tries < 40, 'account: guessing a password is never limited');
+  // The limits hold whatever address the caller claims to come from: the router's is the last one.
+  let refused = 0;
+  for (let i = 0; i < 12; i++) {
+    const tried = await request('/api/admin/login', { method: 'POST', body: '{"password":"x"}', headers: { 'x-forwarded-for': `1.1.1.${i}, 9.9.9.9` } });
+    if (tried.status === 429) refused++;
+  }
+  check(refused === 2, `a made-up address got past the login limit (${refused} of 12 refused)`);
+
   const dash = await request('/api/admin/dashboard?days=7', {}, cookie);
+  // What happened in a round is read for one game at a time: the overview only counts.
+  const tables = async (query: string) => ((await request(`/api/admin/dashboard?days=7${query}`, {}, cookie)).body as { wordle: { name: string; solved: number }[] }).wordle;
+  const [row] = await tables('&game=wordle');
+  check(row?.name === 'Bugha' && row.solved === 1, `Fortnitedle's own page reads ${JSON.stringify(row)}`);
+  check((await tables('')).length === 0, 'the overview reads whole rounds');
   const data = dash.body as {
     rounds: number;
-    wordle: { name: string; solved: number }[];
     traffic: {
       totals: Record<string, number>;
       landing: { label: string; count: number }[];
@@ -398,7 +550,6 @@ try {
       `a player was put in two games on one day (${tries.map((got) => got.status).join(', ')})`,
     );
   }
-  check(data.wordle?.[0]?.name === 'Bugha' && data.wordle[0].solved === 1, 'the dashboard lost the Fortnitedle round');
 
   // Filters ride on the same query string, and one that matches nothing is an
   // empty dashboard, not an error. Nonsense values are ignored.
@@ -484,7 +635,7 @@ try {
   // ---- ADMIN_OPEN is for a laptop: in production it must do nothing
   const port = PORT + 1;
   const prod = spawn(process.execPath, ['--import', 'tsx', 'server/index.ts'], {
-    env: { ...process.env, PORT: String(port), DATA_DIR: dir, ADMIN_OPEN: '1', NODE_ENV: 'production', ADMIN_PASSWORD: '', DATABASE_URL: '' },
+    env: { ...process.env, PORT: String(port), DATA_DIR: dir, ADMIN_OPEN: '1', NODE_ENV: 'production', ADMIN_PASSWORD: '', DATABASE_URL },
     stdio: 'ignore',
   });
   try {
@@ -497,8 +648,11 @@ try {
     }
     check(status === 503, `ADMIN_OPEN opened the dashboard in production (status ${status})`);
     // The same folder, read by a fresh process: Deep Cut's counts survived the restart.
-    const kept = (await fetch(`http://localhost:${port}/api/deep-cut/${dayKey()}`).then((res) => res.json())) as { total: number };
-    check(kept?.total === 4, `deep cut: the counts did not survive a restart (${JSON.stringify(kept)})`);
+    const read = (part = '') => fetch(`http://localhost:${port}/api/deep-cut/${dayKey()}${part}`).then((res) => res.json());
+    const kept = (await read()) as { rounds: { total: number }[] };
+    check(kept.rounds?.[0]?.total === 2, `deep cut: the counts did not survive a restart (${JSON.stringify(kept)})`);
+    const names = ((await read('/board')) as { rows: { name: string }[] }).rows.map((row) => row.name).join();
+    check(names === 'Last One', `deep cut: after a restart the board reads "${names}"`);
   } finally {
     prod.kill();
   }

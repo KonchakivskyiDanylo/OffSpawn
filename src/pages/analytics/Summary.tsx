@@ -523,7 +523,7 @@ const MEANINGS: { term: string; meaning: string }[] = [
   {
     term: 'Where it comes from',
     meaning:
-      'Anonymous counts sent by the site as people play: no cookies, no accounts, no IP addresses. Your own plays on the live site count too. Days are in UTC; the hours chart is Berlin time.',
+      'Anonymous counts sent by the site as people play: no names, no device ids, no IP addresses. Your own plays on the live site count too. Days are in UTC; the hours chart is Berlin time.',
   },
 ];
 

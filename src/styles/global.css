@@ -1335,3 +1335,25 @@ textarea {
   height: 52px;
   font-size: 1.55rem;
 }
+
+/* --------------------------------------------------------------- account -- */
+
+.account-hint {
+  margin: -2px 0 4px;
+}
+.account-ways {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin: 0;
+}
+.account-code {
+  padding: 12px;
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  font-family: var(--mono);
+  font-size: 1.05rem;
+  text-align: center;
+  user-select: all;
+  overflow-wrap: anywhere;
+}

@@ -1,5 +1,6 @@
-# Every push and pull request: the typecheck, the game and server checks, a
-# production build, and the Liquipedia and socials syncs' own tests against their fake APIs.
+# Every push and pull request: a production build (which typechecks first),
+# every `scripts/check-*.ts`, the server check again on Postgres as the live
+# site runs it, and the Liquipedia and socials syncs' own tests against their fake APIs.
 # Heroku only waits for this if "Wait for CI to pass before deploy" is ticked
 # under Deploy → Automatic deploys.
 name: Checks
@@ -11,6 +12,18 @@ on:
 jobs:
   site:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: check
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -18,10 +31,12 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npm run typecheck
-      - run: npm run check:games
-      - run: npm run check:server
+      # First: the server check also reads the built pages.
       - run: npm run build
+      - run: npm run check
+      - run: npm run check:server
+        env:
+          CHECK_DATABASE_URL: postgres://postgres:check@localhost:5432/postgres
 
   data-sync:
     runs-on: ubuntu-latest

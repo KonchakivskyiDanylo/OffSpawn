@@ -78,7 +78,7 @@ const LEVEL_OPTIONS: Record<Mode, LevelOption<Difficulty>[]> = {
   sort: [
     { id: 'easy', label: '🟢 Easy', hint: 'The Globals, the World Cup and recent EU and NA finals. Check as often as you like; sooner scores more.' },
     { id: 'medium', label: '🟡 Medium', hint: `Any European, NA or Brazilian final since 2019. ${LEVELS.medium.checks} checks.` },
-    { id: 'hard', label: '🔴 Hard', hint: 'Every region, every year. One check.' },
+    { id: 'hard', label: '🔴 Hard', hint: 'Every region and year, plus DreamHack and the other big LANs. One check.' },
   ],
   h2h: [
     { id: 'easy', label: '🟢 Easy', hint: `Famous events, teams at least ${LEVELS.easy.gap[0]} places apart.` },
@@ -87,25 +87,9 @@ const LEVEL_OPTIONS: Record<Mode, LevelOption<Difficulty>[]> = {
       label: '🟡 Medium',
       hint: `European, NA and Brazilian finals, ${LEVELS.medium.gap[0]} to ${LEVELS.medium.gap[1]} places apart.`,
     },
-    { id: 'hard', label: '🔴 Hard', hint: `Any final, ${LEVELS.hard.gap[0]} to ${LEVELS.hard.gap[1]} places apart.` },
+    { id: 'hard', label: '🔴 Hard', hint: `Any final or big LAN, ${LEVELS.hard.gap[0]} to ${LEVELS.hard.gap[1]} places apart.` },
   ],
 };
-
-/** Which tournaments a top ten is dealt from. */
-type Pool = 'majors' | 'lans';
-const POOLS: { id: Pool; label: string; hint: string }[] = [
-  { id: 'majors', label: '🎮 Epic’s events', hint: 'The FNCS, the Globals and the World Cup. Hard adds DreamHack and the big LANs.' },
-  {
-    id: 'lans',
-    label: '🏟️ DreamHack & big LANs',
-    hint: 'DreamHack, Gamers8, the Esports World Cup and the other big LANs Epic did not run. The hard one.',
-  },
-];
-const LAN_LEVELS: LevelOption<Difficulty>[] = [
-  { id: 'easy', label: '🟢 Easy', hint: 'The LANs whose top ten are mostly names you know. Check as often as you like.' },
-  { id: 'medium', label: '🟡 Medium', hint: `Every LAN, from DreamHack Winter 2019 to Games of the Future. ${LEVELS.medium.checks} checks.` },
-  { id: 'hard', label: '🔴 Hard', hint: 'The online DreamHack Open finals of 2020 and 2021 too. One check.' },
-];
 
 const MODES: { id: Mode; label: string; hint: string }[] = [
   { id: 'sort', label: '🏆 Top 10', hint: 'One tournament’s top ten, shuffled. Put it back in order.' },
@@ -143,7 +127,6 @@ function Game({ roster, majors }: { roster: Roster; majors: Majors }) {
     () => [...buildEvents(majors, roster), ...(side ? buildSideEvents(side, roster) : [])],
     [majors, roster, side],
   );
-  const [pool, setPool] = useState<Pool>('majors');
   const { challenge, clear: clearChallenge } = useChallenge();
   const [level, setLevel] = useState<Difficulty>('easy');
   const [mode, setMode] = useState<Mode>('sort');
@@ -177,8 +160,8 @@ function Game({ roster, majors }: { roster: Roster; majors: Majors }) {
   }));
 
   const startSort = useCallback(
-    (lvl: Difficulty, event: StandingsEvent | null = null, seed: string = newSeed(), fromChallenge = false, lans = false) => {
-      const chosen = event ?? drawEvent(events, lvl, seed, recent.current, lans);
+    (lvl: Difficulty, event: StandingsEvent | null = null, seed: string = newSeed(), fromChallenge = false) => {
+      const chosen = event ?? drawEvent(events, lvl, seed, recent.current);
       if (!chosen) {
         setError('Could not find a tournament with a full top ten in this data.');
         return;
@@ -231,7 +214,6 @@ function Game({ roster, majors }: { roster: Roster; majors: Majors }) {
     }
     const event = events.find((each) => each.name === challenge.s && each.complete);
     const seed = challenge.o?.seed;
-    if (event?.series) setPool('lans');
     if (event && seed !== undefined) startSort(lvl, event, String(seed), true);
     else {
       clearChallenge();
@@ -252,10 +234,10 @@ function Game({ roster, majors }: { roster: Roster; majors: Majors }) {
           <LevelSetup
             pools={pools}
             event={null}
-            levels={mode === 'sort' && pool === 'lans' ? LAN_LEVELS : LEVEL_OPTIONS[mode]}
+            levels={LEVEL_OPTIONS[mode]}
             value={level}
             onChange={setLevel}
-            onStart={() => (mode === 'sort' ? startSort(level, null, newSeed(), false, pool === 'lans') : startH2H(level))}
+            onStart={() => (mode === 'sort' ? startSort(level) : startH2H(level))}
             startLabel={mode === 'sort' ? 'Deal a top 10' : 'Start Head to Head'}
             extra={
               <section className="card stack">
@@ -271,22 +253,6 @@ function Game({ roster, majors }: { roster: Roster; majors: Majors }) {
                     />
                   ))}
                 </OptionGrid>
-                {mode === 'sort' && side ? (
-                  <>
-                    <div className="card__title">Events</div>
-                    <OptionGrid>
-                      {POOLS.map((item) => (
-                        <OptionCard
-                          key={item.id}
-                          label={item.label}
-                          hint={item.hint}
-                          selected={pool === item.id}
-                          onClick={() => setPool(item.id)}
-                        />
-                      ))}
-                    </OptionGrid>
-                  </>
-                ) : null}
               </section>
             }
           />
@@ -316,7 +282,7 @@ function Game({ roster, majors }: { roster: Roster; majors: Majors }) {
           game={round.state}
           setGame={(state) => setRound({ kind: 'sort', state })}
           challenge={challenged ? challenge : null}
-          onNext={() => startSort(round.state.difficulty, null, newSeed(), false, pool === 'lans')}
+          onNext={() => startSort(round.state.difficulty)}
         />
       ) : (
         <H2HRound
