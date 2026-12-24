@@ -1,47 +1,114 @@
-import { plural } from '@/lib/format';
+import { ROUNDS } from './questions';
 
 /**
  * A day of Deep Cut as the browser keeps it, and the lines drawn from it.
  *
- * Apart from `engine.ts` so the home page card can read your result without
- * pulling in the data code behind the answers.
+ * Seven questions, 25 seconds each, as in Krillion's daily: a wrong name costs
+ * only the time it took, the first right one is your answer, and running out
+ * of time scores nothing. Pure, and apart from `engine.ts` so the home page
+ * card can read your result without pulling in the data code behind the answers.
  */
 
-/** Tries to land on a right answer. */
-export const TRIES = 3;
+/** Time to answer one question. */
+export const SECONDS = 25;
+/** The most one answer scores, and a whole dive. */
+export const MAX_POINTS = 100;
+export const MAX_TOTAL = MAX_POINTS * ROUNDS;
+/** Each point is ten metres down. */
+export const METRES = 10;
 
-export interface Try {
-  id: string;
-  correct: boolean;
-}
-
-/** One day's play, as kept in local storage: the names tried, and the score once there is one. */
-export interface DayState {
-  tries: Try[];
-  /** The right answer you landed on, or null while playing or after three misses. */
+/** One question, answered or timed out. */
+export interface RoundResult {
+  /** The right answer you landed on, or null when the time ran out. */
   pick: string | null;
-  /** Set once the round is over. */
-  points: number | null;
+  points: number;
   share: number | null;
   /** Whether the score came from the live counts (false: the prior alone). */
   live: boolean;
+  /** The wrong names tried, in order. */
+  misses: string[];
 }
 
-export const FRESH: DayState = { tries: [], pick: null, points: null, share: null, live: false };
-
-export const isOver = (state: DayState): boolean => state.points !== null;
-
-/** Out of tries without a right answer. */
-export const isOut = (state: DayState): boolean => !state.pick && state.tries.length >= TRIES;
-
-/** "🟥🟩" — each try, red for wrong and green for the right one. */
-export function tryRow(state: DayState): string {
-  return state.tries.map((t) => (t.correct ? '🟩' : '🟥')).join('');
+export interface DayState {
+  /** The questions finished so far, in order. */
+  rounds: RoundResult[];
+  /**
+   * When the question on screen runs out (epoch ms), or null between
+   * questions. Kept with the rest, so a reload does not buy more time.
+   */
+  deadline: number | null;
+  /** Wrong names on the question on screen. */
+  misses: string[];
+  /** This dive's id on the server, which times and scores it for the leaderboard (`server/deep-cut.ts`). */
+  run: string | null;
 }
 
-/** The share-card line under "OffSpawn · Deep Cut": no answer in it. */
-export function shareLine(label: string, state: DayState): string {
-  const n = state.tries.length;
-  const result = state.pick ? `${state.points} points` : 'no right answer';
-  return `${label} · ${result} · ${tryRow(state)} (${plural(n, 'try', 'tries')})`;
+export const FRESH: DayState = { rounds: [], deadline: null, misses: [], run: null };
+
+export const isOver = (state: DayState): boolean => state.rounds.length >= ROUNDS;
+
+export const hasStarted = (state: DayState): boolean => state.rounds.length > 0 || state.deadline !== null;
+
+/** Shows the next question and starts its clock. `run` names the dive, on its first question. */
+export function begin(state: DayState, now: number, run: string | null = null): DayState {
+  if (isOver(state) || state.deadline !== null) return state;
+  return { ...state, deadline: now + SECONDS * 1000, misses: [], run: state.run ?? run };
+}
+
+/** Milliseconds left, never more than a full clock (a device whose time was turned back). */
+export function timeLeft(state: DayState, now: number): number {
+  if (state.deadline === null) return 0;
+  return Math.max(0, Math.min(SECONDS * 1000, state.deadline - now));
+}
+
+/** A wrong name: noted, and the clock runs on. */
+export function miss(state: DayState, id: string): DayState {
+  if (state.deadline === null || state.misses.includes(id)) return state;
+  return { ...state, misses: [...state.misses, id] };
+}
+
+/** The question on screen ends, with an answer or without one. */
+export function settle(state: DayState, answer: Omit<RoundResult, 'misses'> | null): DayState {
+  if (state.deadline === null || isOver(state)) return state;
+  const result = answer ?? { pick: null, points: 0, share: null, live: false };
+  return { ...state, rounds: [...state.rounds, { ...result, misses: state.misses }], deadline: null, misses: [] };
+}
+
+/** The live score for a question already settled on the prior alone. */
+export function rescore(state: DayState, round: number, points: number, share: number): DayState {
+  return {
+    ...state,
+    rounds: state.rounds.map((r, i) => (i === round ? { ...r, points, share, live: true } : r)),
+  };
+}
+
+export const totalOf = (state: DayState): number => state.rounds.reduce((n, r) => n + r.points, 0);
+
+/** "4,120 m". */
+export const depth = (points: number): string => `${(points * METRES).toLocaleString('en-US')} m`;
+
+/** What an answer's points are called, and its square on the share card. */
+export interface Tier {
+  id: 'none' | 'surface' | 'common' | 'solid' | 'rare' | 'deep' | 'bottom';
+  label: string;
+  emoji: string;
+}
+
+export function tierOf(points: number): Tier {
+  if (points <= 0) return { id: 'none', label: 'No answer', emoji: '⬛' };
+  if (points < 20) return { id: 'surface', label: 'Everyone’s pick', emoji: '🟥' };
+  if (points < 40) return { id: 'common', label: 'Common', emoji: '🟧' };
+  if (points < 60) return { id: 'solid', label: 'Solid', emoji: '🟨' };
+  if (points < 80) return { id: 'rare', label: 'Rare', emoji: '🟩' };
+  if (points < 95) return { id: 'deep', label: 'Deep cut', emoji: '🟦' };
+  return { id: 'bottom', label: 'Rock bottom', emoji: '💎' };
+}
+
+/** "🟥🟩💎⬛🟦🟨🟩" — a square per question, in order. */
+export const roundRow = (state: DayState): string => state.rounds.map((r) => tierOf(r.points).emoji).join('');
+
+/** The share card's lines under "OffSpawn · Deep Cut": no answer in them. */
+export function shareLines(label: string, state: DayState): string[] {
+  const total = totalOf(state);
+  return [`${label} · ${total}/${MAX_TOTAL} · ${depth(total)} deep`, roundRow(state)];
 }

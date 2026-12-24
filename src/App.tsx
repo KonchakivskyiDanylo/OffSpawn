@@ -2,12 +2,14 @@ import { lazy, Suspense } from 'react';
 import { Link, Navigate, Route, Routes, useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { useOpen } from '@/analytics/client';
 import type { GameId } from '@/analytics/types';
+import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { Layout } from '@/components/Layout';
 import { isDailyOn } from '@/daily/types';
 import { PUZZLE_PARAM, useToday } from '@/daily/useDay';
 import { usePlayMode } from '@/daily/useDailyRound';
 import { getGame, OPEN_HIDDEN } from '@/games/registry';
 import { gameMeta, HOME_META, NOT_FOUND_META, usePageMeta } from '@/lib/seo';
+import { Account } from '@/pages/Account';
 import { Credits } from '@/pages/Credits';
 import { Home } from '@/pages/Home';
 import { Privacy } from '@/pages/Privacy';
@@ -67,24 +69,28 @@ function NotFound() {
 }
 
 export function App() {
+  const { pathname } = useLocation();
   return (
     <Layout>
-      <Routes>
-        <Route path="/" element={<Home />} />
-        <Route path="/credits" element={<Credits />} />
-        <Route path="/privacy" element={<Privacy />} />
-        <Route path="/stats" element={<Stats />} />
-        <Route
-          path="/analytics/*"
-          element={
-            <Suspense fallback={<div className="page center muted">Loading…</div>}>
-              <Analytics />
-            </Suspense>
-          }
-        />
-        <Route path="/game/:slug" element={<GamePage />} />
-        <Route path="*" element={<NotFound />} />
-      </Routes>
+      <ErrorBoundary resetOn={pathname}>
+        <Routes>
+          <Route path="/" element={<Home />} />
+          <Route path="/credits" element={<Credits />} />
+          <Route path="/privacy" element={<Privacy />} />
+          <Route path="/stats" element={<Stats />} />
+          <Route path="/account" element={<Account />} />
+          <Route
+            path="/analytics/*"
+            element={
+              <Suspense fallback={<div className="page center muted">Loading…</div>}>
+                <Analytics />
+              </Suspense>
+            }
+          />
+          <Route path="/game/:slug" element={<GamePage />} />
+          <Route path="*" element={<NotFound />} />
+        </Routes>
+      </ErrorBoundary>
     </Layout>
   );
 }

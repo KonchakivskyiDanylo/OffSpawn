@@ -964,21 +964,21 @@ export const GAMES: GameMeta[] = [
     Component: lazy(() => import('./trivia/TriviaGame')),
   },
   // 20 Dec 2026 (the user: "it's for daily, and do it in the beginning of the
-  // website… let's start with earnings and maybe something else"). One question
-  // a day for everyone, with its own day logic (`deep-cut/questions.ts`): it is
+  // website… let's start with earnings and maybe something else"). Seven questions
+  // a day for everyone since 24 Dec 2026 (it was one), with its own day logic (`deep-cut/questions.ts`): it is
   // not one of the `LIVE_DAILY` games, which stay off. Top of the home page.
   {
     id: 'deep-cut',
     slug: 'deep-cut',
     title: 'Deep Cut',
-    tagline: 'One question a day. Name the right answer nobody else will.',
+    tagline: 'Seven questions a day, 25 seconds each. Name the pro nobody else will.',
     // "Krillion-style" in the search text only as a description of the kind of
     // game, never as its name, and the page says it is not connected to Krillion
     // (the user, 20 Dec 2026: "Can you have it at least somewhere… I need it").
     seo: {
       title: 'Deep Cut: a Krillion-style daily Fortnite game — name the pro nobody else will',
       description:
-        'A Krillion-style daily game for competitive Fortnite: name a pro with $1M+ in earnings, an FNCS winner, a World Cup finalist. Every right answer scores, and the rarer your pick, the more points.',
+        'A Krillion-style daily game for competitive Fortnite: seven questions, 25 seconds each. Name a $1M+ earner, an FNCS winner, a FaZe player. The rarer your answer, the more points.',
     },
     icon: '💎',
     ...DEEP_CUT_RULES,

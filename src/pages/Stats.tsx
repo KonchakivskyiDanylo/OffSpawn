@@ -66,7 +66,7 @@ export function Stats() {
         </Link>
         <h1>Your stats</h1>
         <p className="muted small" style={{ margin: 0, maxWidth: '60ch' }}>
-          Kept in this browser only: no account, and nobody else sees them. Another phone or browser keeps its own.
+          Kept in this browser only, with or without an account, and nobody else sees them. Another phone or browser keeps its own.
         </p>
       </div>
 

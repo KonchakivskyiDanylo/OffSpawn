@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import { installErrorReporting } from './analytics/client';
 import { App } from './App';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import './styles/global.css';
 import './styles/board.css';
 
@@ -32,8 +33,11 @@ if (!container) throw new Error('Missing #root element');
 // engines (scripts/prerender.ts); the first render replaces it.
 createRoot(container).render(
   <StrictMode>
-    <BrowserRouter>
-      <App />
-    </BrowserRouter>
+    {/* A second one inside keeps the header up; this catches the header itself. */}
+    <ErrorBoundary>
+      <BrowserRouter>
+        <App />
+      </BrowserRouter>
+    </ErrorBoundary>
   </StrictMode>,
 );

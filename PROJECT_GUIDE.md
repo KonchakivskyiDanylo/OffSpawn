@@ -4,7 +4,7 @@ As of 26 September 2026: every game and how it chooses its players, the data, th
 
 ## What OffSpawn is
 
-OffSpawn is nineteen browser puzzle games about competitive Fortnite players, all of them on the live site and all unlimited since 24 Nov 2026. They are built on a Liquipedia export of 5,678 players, 14,645 tournaments and 442,736 placements.
+OffSpawn is twenty-five browser puzzle games about competitive Fortnite players, all of them on the live site. All are unlimited but Deep Cut, which is one dive a day. They are built on a Liquipedia export of 5,678 players, 14,645 tournaments and 442,736 placements.
 
 The site is React, Vite and TypeScript. Every game splits in two: a pure `engine.ts` with the rules and no React, and a component that draws it. That split is what lets a script play every game to the end in Node.
 
@@ -29,6 +29,12 @@ The site is React, Vite and TypeScript. Every game splits in two: a pure `engine
 | IRL | Name the player behind a real name, their file filled in a line at a time | `irl` |
 | Transfer Window | Name the player from the organisations they have played for | `transfer-window` |
 | Which Lobby? | Name the tournament from its leaderboard, revealed from the bottom up | `which-lobby` |
+| Standings | Put a tournament's top 10 in order, or say who finished higher, head to head | `standings` |
+| Cash Out | Guess how much a player has won | `cash-out` |
+| Link Up | Connect two pros through teammates, or chain teammates as far as you can | `link-up` |
+| Team Match | Put one tournament's players back into their duos, trios or squads | `duo-match` |
+| Trivia | Ten questions, four answers each | `trivia` |
+| Deep Cut | Seven questions a day, 25 seconds each: name the right answer nobody else will | `deep-cut` |
 
 **Every game is open since 24 Nov 2026** (the user: "stop dailies and do all of the games, open all of them as they are right now and do them unlimited on the website"). Until then these were hidden: Guess the Player, Connections and Griefer (26 Sep 2026), Pyramid and Bingo (new, 30 Sep 2026), the seven October games but Contextinho (new, 2 Oct 2026 — see their section; Contextinho public since 22 Oct), and List (4 Oct 2026: too close to Tenite). The reasons below still hold for them; they went up as they were. A `hidden` flag in the registry takes a game off the home page and the side nav, and the live site sends its address home. A dev server still opens it by URL, and `check:games` still plays it. Guess the Player needs more than it has. Of the three rule-grid games only one is kept, Tic Tac Toe: every board builds at every level and none repeats over 200 deals. Its Easy level is the thin one, with 30 distinct rules, and "won the EU FNCS" and "$1M+ earner" each sit on 41% of Easy boards. Delete the flag to bring a game back.
 
@@ -38,8 +44,8 @@ How it runs:
 
 - **Locally:** `npm run dev:all` starts the site on port 5173 and the API on port 3000. The analytics page opens without a password, and rounds you play are recorded to `server/.data` on your machine.
 - **In production:** Heroku, live since the end of September 2026. `npm start` serves the built site and the API from one Node process, stores records in Postgres, and puts `/analytics` behind `ADMIN_PASSWORD`.
-- **No accounts yet.** Best scores, daily progress and streaks live in each browser's local storage.
-- **No daily puzzles since 12 Nov 2026**: `LIVE_DAILY` is empty, so every game plays unlimited with its setup screens and the home page is one grid of all nineteen. Before that, Tenite was a daily from 5 Oct, Fortnitedle, Career Path and Ready Up from 19 Oct and Contextinho from 26 Oct. The daily code and its checks are kept; see "Daily puzzles" below to turn them back on.
+- **Accounts are only for Deep Cut's leaderboard** (since 24 Dec 2026, see its section). Best scores, daily progress and streaks live in each browser's local storage, account or not.
+- **No daily puzzles since 12 Nov 2026**: `LIVE_DAILY` is empty, so every game plays unlimited with its setup screens and the home page is one grid of all of them. Before that, Tenite was a daily from 5 Oct, Fortnitedle, Career Path and Ready Up from 19 Oct and Contextinho from 26 Oct. The daily code and its checks are kept; see "Daily puzzles" below to turn them back on.
 
 ## The data
 
@@ -688,9 +694,9 @@ Three modes (the user, 14 Oct 2026: "2 modes. One is which is now with amount of
 - **How a card is drawn:** weighted by kind like Tic Tac Toe, at most two of a kind, no two nearly the same, and no player fitting more than 5 squares (one name used to fit 7–10).
 - **Not possible from the export:** "is a controller player" (no input device in the data) and "was in a trio with X" (teammates are not split by mode).
 
-## The October games (hidden)
+## The October games
 
-Seven games added on 2 October 2026 from the user's roadmaps, all `hidden` in the registry. They share three pieces:
+Seven games added on 2 October 2026 from the user's roadmaps, hidden in the registry until 24 Nov 2026. They share three pieces:
 
 - **One Easy / Medium / Hard** (`LevelSetup`), with pools that widen rather than slice (`games/shared/levels.ts`): Easy the Easy tier, Medium Easy + Medium, Hard everyone. The secret comes from a no-repeat bag per game and level (`dealFresh`).
 - **The clue loop** (`games/shared/clue-round.ts`) for the five that reveal clues: a wrong guess or a skip reveals the next, a wrong guess with everything showing ends the round, and a hand shorter than its `minGuesses` makes the difference up with guesses that reveal nothing. Career Path and Who Are Ya keep their own copies of the same loop.
@@ -889,7 +895,12 @@ Watch for React running effects twice in development: an effect that clears the 
 - **Dashboards:** detail tables for Standings, Cash Out, Link Up, Team Match and Trivia (`analytics/aggregate.ts`, `pages/analytics/GameDetail.tsx`).
 
 **Later the same day:**
-- **Deep Cut** (`games/deep-cut/`, `scripts/check-deep-cut.ts`), a daily "rarest right answer" game (the user: "Let's add krillion, it's for daily, and do it in the beginning of the website"). Its own daily, separate from the switched-off `LIVE_DAILY` machinery: one question a day for everyone (Berlin day, #1 on 21 Dec 2026; 20 Dec shows as a preview), from 74 questions (`questions.ts`: career and yearly earnings, region and country earnings, FNCS winners, Globals and World Cup finalists…), each with 15–120 right answers; the schedule depends only on the day and never repeats a question within 60 days. **Adding questions later needs a `since` date** or the schedule reshuffles. 3 tries; your first right answer scores 1–99 by rarity: share = (picks + 150 × prior) / (total + 150), where the prior comes from fame, so day one works with no traffic and real picks take over as they come in. Server: `GET/POST /api/deep-cut/:day` (today or yesterday, rate-limited, counts only — no ids or IPs), stored by `bump`/`counts` in `server/store.ts` (Postgres table `counters`, or `server/.data/counters.jsonl`). The home page opens on its card. Not called Krillion: that is another game's name.
+- **Deep Cut** (`games/deep-cut/`, `scripts/check-deep-cut.ts`), a daily "rarest right answer" game (the user: "Let's add krillion, it's for daily, and do it in the beginning of the website"). Its own daily, separate from the switched-off `LIVE_DAILY` machinery (Berlin day, #1 on 21 Dec 2026). One question a day until 24 Dec 2026, then as below. Not called Krillion: that is another game's name.
+  - **Seven questions, 25 seconds each** (24 Dec 2026, the user: "as similar to krillion as possible. So daily with 5 rounds or even more"; Krillion's daily is seven prompts of 25 seconds). A wrong name says why and costs only time, the first right one is locked in, no answer scores 0. Up to 100 an answer, 700 a dive, shown as depth at 10 m a point. The clock stops between questions; the deadline is in the saved state (`play.ts`), so a reload does not reset it. The home card never shows a question, which would be free thinking time.
+  - **Questions:** 225 (`questions.ts`), each with 15–120 right answers, in five families: money, country, events, organisations, and the player (first letter, name length, birth year). `PLAN` says which family each of the seven slots takes. The schedule depends only on the day, and nothing repeats within 21 days. **Adding or removing questions later reshuffles the schedule unless new ones get a `since` date.**
+  - **Points:** share = (picks + 150 × prior) / (total + 150), where the prior comes from fame, so day one works with no traffic and real picks take over as they come in.
+  - **Leaderboard** (24 Dec 2026, the user: "What about making a leaderboard for daily challenge? I think it's time"): `server/deep-cut.ts`. The browser never sends a score: it says which question came on screen and what the answer is, and the server keeps the clock (25 s + 4 s grace), checks the answer and scores it. A dive has a random id its browser made. When its player is logged in, a finished dive goes on the board by itself, one per account and day; they can take it off and put it back. On `/analytics/daily`, **Remove** takes one dive off for good and **Ban** takes the account off every board. What it cannot stop: looking answers up, or practising logged out in another browser first. Stored in Postgres `deep_cut_runs` (or `server/.data/deep-cut-runs.jsonl`).
+  - **Accounts** (24 Dec 2026, the user: "if you want to appear in the leaderboard create an account"): `server/accounts.ts`, `src/account/`, the `/account` page and the same form under a finished dive. A nickname (`names.ts`: 2–20 characters, a word filter, unique) and a password of 8 or more. **No email**, so nothing says who a player is and there is no mail to send; a recovery code, shown once, sets a new password instead. Lose both and the account is lost. Passwords go through scrypt; the code and session tokens are kept only as hashes. Sessions are an HttpOnly, SameSite=Strict cookie for 180 days. Twenty tries per address in 15 minutes, 60 an hour per nickname. Deleting an account takes its name off every board. Tables `accounts` and `sessions`.
 - **The mark** (`public/mark.svg`): a drop-in pin on the site's blue-to-purple, in the header, the footer, the favicon, the link-preview cards and `public/apple-touch-icon.png` (drawn by `og-images.ts`). It replaced `public/logo.jpg`, a 2.8 MB photo every page downloaded to show at 34 px; the file is kept. Pages without a card of their own now preview with `og/home.png`.
 - **Home page:** after "Start here", the newest games under "New" (`NEW_UNTIL`, until 20 Jan 2027, with a New tag), then the rest grouped by kind (`HOME_GROUPS`: Who is it?, Grids and groups, Put it in order, Quick-fire).
 - **UK, not GB,** on country badges (`countryLabel` in `CountryBadge.tsx`; data keeps `gb`).
@@ -906,7 +917,7 @@ Watch for React running effects twice in development: an effect that clears the 
 
 - `scripts/pipeline/derived.py` has a new section before rankings.json is written: it picks the events (all DreamHack Open finals; non-Epic offline main events from 2018 with $100K+; smaller ones only with a well-known top ten), writes **`side_events.json`** (career_path's shape, plus `series` and `online`), and adds their boards and lists. `build_data.py` copies the new file; `.gitignore` lets it be committed.
 - They are deliberately **not majors**: `loadSideEvents()` in `data/liquipedia/majors.ts` is a second `Majors`, read only by Standings and Pyramid.
-- Standings: side events join Hard; an "Events" choice deals only them (`inLanLevel`). Pyramid: a "lans" kind on Hard when the file is loaded (old challenge links without `side` deal as before).
+- Standings: side events are part of Hard, in Top 10 and Head to Head. The separate "Events" choice was removed on 24 Dec 2026 (the user: "I don't like this choice… dreamhack and other lans should be in a more difficult mode"). Pyramid: a "lans" kind on Hard when the file is loaded (old challenge links without `side` deal as before).
 - Rankings: 177 new boards (948 → 1,125), none of the old ones changed; facts.json: 33 new lists (157 → 190), none changed. Groups "DreamHack Open", "DreamHack and other LANs", "By country and year". Scores in `board-quality.ts` and List's `quality.ts`; search knows "dh", "dreamhack", "gamers8"/"g8", "ewc".
 - Checks: `check-standings` and `check-games` (Pyramid) cover the side events.
 
@@ -930,13 +941,13 @@ The site has its own small server (`server/index.ts`): plain Node HTTP with one 
 
 Opens and starts go to `POST /api/funnel` and are kept in the `funnel` table as `(hour, page, step, mode) → n`, never as rows per visit (added 4 Oct 2026, the user: "I want people to play to see response"). They are counts of page loads and opens, not of people — a reload is another visit.
 
-**Privacy.** There are no cookies for players, no device id, nothing stored in the browser for the analytics, and no stored IP addresses, and every total is global. Records are shaped so a user id can be attached later if accounts arrive.
+**Privacy.** Players get no cookie but the login one, which nothing here reads, no device id, nothing stored in the browser for the analytics, and no stored IP addresses, and every total is global. A record never says which account played it.
 
 **Spam.** The support form has a hidden trap field. When a bot fills it, the server accepts the request and throws it away.
 
 ### The dashboard
 
-`/analytics` is linked from nowhere and computed live from the stored rounds and funnel counts on every load (`aggregate.ts`, `traffic()` for the funnel). Rounds were recorded from the launch and starts only from 4 Oct 2026, so a range reaching back before that read "579 of 487 rounds started"; the finish rate now sets starts against `tracked`, the rounds finished since the first funnel count, and says how many it leaves out. It has a page per question (`src/pages/analytics/`):
+`/analytics` is linked from nowhere and computed live from the stored rounds and funnel counts on every load (`aggregate.ts` and the files in `aggregate/`, `traffic()` for the funnel). Since 24 Dec 2026 the overview reads only each round's heading (game, setup, outcome), a game's page reads whole rounds of that one game, and the player pages read a thousand at a time; before, every load held every whole round in memory. Rounds were recorded from the launch and starts only from 4 Oct 2026, so a range reaching back before that read "579 of 487 rounds started"; the finish rate now sets starts against `tracked`, the rounds finished since the first funnel count, and says how many it leaves out. It has a page per question (`src/pages/analytics/`):
 
 | Page | Shows |
 | --- | --- |
@@ -981,7 +992,7 @@ Locally, `npm run dev:all` sets `ADMIN_OPEN=1` for the API and `VITE_RECORD=1` f
 
 **Search engines.** Since 1 Oct 2026 every page has a real address — `/game/tenaball`, `/credits`, `/analytics` — instead of a `#/` hash, which a search engine reads as the home page. Old hash links are rewritten on load (`src/main.tsx`). After `vite build`, `scripts/prerender.ts` writes `dist/game/<slug>/index.html` for every game the site shows, plus the home and credits pages: each with its own title, description, canonical link and share tags (`src/lib/seo.ts`, the `seo` field in the registry), and the game's pitch and rules as plain HTML that the app replaces on its first render. It also writes `dist/sitemap.xml`; `public/robots.txt` keeps crawlers off `/analytics` and `/api/`. The server answers any other path with the home page and a 404, so a stray address is never indexed as a copy of the home page. Hidden games get no page until they are unhidden. **One address** (13 Oct 2026): Search Console had crawled `http://` and `www.` copies of every page and listed them as "Alternative page with proper canonical tag". The server now answers a page on `www.offspawn.app`, or on `http://offspawn.app` (Heroku's `x-forwarded-proto`), with a 301 to `https://offspawn.app` and the same path (`canonicalTarget` in `server/index.ts`; the address is `src/lib/site.ts`). API calls and the herokuapp.com address are left alone. Those copies then show in Search Console as "Page with redirect", which is the expected end state, not an error.
 
-Three commands must pass before anything ships: `npm run typecheck`, `npm run check:games` and `npm run check:server`. `npm run build` runs the typecheck again and then builds the site. GitHub Actions runs all of them, the build, `scripts/check_liquipedia_api.py` and `scripts/check_socials_api.py` on every push (`.github/workflows/checks.yml`); Heroku waits for it only with "Wait for CI to pass before deploy" ticked.
+Two commands must pass before anything ships: `npm run build`, which typechecks and then builds the site, and `npm run check`, which runs every `scripts/check-*.ts`. A new check script is picked up by its name. GitHub Actions runs both, the server check again on a real Postgres, `scripts/check_liquipedia_api.py` and `scripts/check_socials_api.py` on every push (`.github/workflows/checks.yml`); Heroku waits for it only with "Wait for CI to pass before deploy" ticked.
 
 The code is GNU AGPL-3.0 or later (`LICENSE`, since 30 Sep 2026; MIT before); the data is CC BY-SA 3.0.
 
@@ -992,10 +1003,13 @@ The code is GNU AGPL-3.0 or later (`LICENSE`, since 30 Sep 2026; MIT before); th
 | `npm run api` | the API alone, restarting on changes |
 | `npm run build` | typecheck, production build into `dist/`, then a page per game and the sitemap (`scripts/prerender.ts`) |
 | `npm start` | the production server: `dist/` plus the API (what Heroku will run) |
-| `npm run check:games` | plays all ten games to the end in Node and checks what each promises |
+| `npm run check` | every check script, a few at a time |
+| `npm run check:games` | plays the first nineteen games to the end in Node and checks what each promises |
 | `npm run check:server` | starts the server on a spare port with a throwaway store and checks every endpoint |
 
 ### What check:games holds the games to
+
+Its sections are in `scripts/check-games/`; `setup.ts` there loads the data. The six newest games have scripts of their own (`check-standings.ts` and so on).
 
 It plays every game with a perfect player, generating the random games many times over to catch a board that is rare but impossible:
 
@@ -1041,7 +1055,7 @@ From **5 October 2026** (`DAILY_START`) the live site is **daily puzzles only** 
 | The puzzles | `src/daily/generate.ts`, `src/games/<game>/daily.ts` | A day's set is one small descriptor per game: a secret player and the clues in order, a Tenite board id, a List id, Tic Tac Toe's six rule ids. Each game's `daily.ts` picks one (`pickDaily`) and rebuilds a round from one (`restoreDaily`) |
 | Kept once made | `server/index.ts` `GET /api/daily/<day>`, table `daily_puzzles` | The first request for a day makes its set and the store keeps it; every later request reads the kept one. Never a day after today on the live site |
 | Pinned on the day | `freezeDay` in `generate.ts`, `freezeDaily` in `tenaball/daily.ts` and `higher-lower/daily.ts` | Higher or Lower's numbers are pinned the same way since 22 Oct 2026 (see its section). Until 14 Oct 2026 a Tenite day kept only its board's id and rebuilt the board from whatever data was live, so a data update changed past days, and today's too. Now the first request on or after a day's date copies the whole board, rows and numbers, into its descriptor (`frozen`), with `asOf` — the export's date, or the day itself for a follower board — shown beside the title, "Top 10 by career earnings (as of 13 Oct 2026)" (the user: "career earnings (As of ...) Or something like that, so it's clear from what date it is"). Every other board shows the data's date the same way (`asOfFor` in `TenaballGame.tsx`), today's for a follower board; a board about one event shows none. Days made ahead stay unpinned until their date, so they play on their own day's data. Moving a pinned puzzle in the schedule editor unpins it (`unpinned`). Saved rounds are matched on `puzzleId`, the descriptor without `frozen` and `sig`, so pinning orphans nobody. The days served before 14 Oct (#1 to #10) are pinned on the data live when each is next asked for — the 13 Oct export, not the 5 Oct one most were played on |
-| Your progress | `src/daily/progress.ts`, `useDailyRound.ts` | The round in progress is saved on every move (`daily:<game>`, earlier days in `daily-past:<game>`), so a reload carries on; every finished day goes in `daily-log:<game>`. Browser only — no accounts yet |
+| Your progress | `src/daily/progress.ts`, `useDailyRound.ts` | The round in progress is saved on every move (`daily:<game>`, earlier days in `daily-past:<game>`), so a reload carries on; every finished day goes in `daily-log:<game>`. Browser only — accounts do not carry it |
 | The end | `src/components/DailyEnd.tsx` | Score, a Wordle-style emoji grid, **Share** (the phone's share sheet, or the clipboard), played / won / streak / best, and the countdown |
 
 **Each game's daily:**

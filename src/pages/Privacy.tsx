@@ -35,8 +35,8 @@ export function Privacy() {
       <section className="card stack-sm">
         <div className="card__title">The short version</div>
         <ul className="small stack-sm" style={{ margin: 0, paddingLeft: 18 }}>
-          <li>No accounts, no ads, no tracking cookies, nothing loaded from other sites.</li>
-          <li>Your results and streaks stay in your browser.</li>
+          <li>No ads, no tracking cookies, nothing loaded from other sites. You can play everything without an account.</li>
+          <li>Your results and streaks stay in your browser. Deep Cut’s leaderboard shows your nickname only if you create an account.</li>
           <li>The site counts which games are opened, started and finished, and how rounds went — without knowing who you are.</li>
         </ul>
       </section>
@@ -45,7 +45,7 @@ export function Privacy() {
         <div className="card__title">Kept in your browser</div>
         <p className="small">
           Your daily results, streaks, best scores and settings are saved in your browser’s local storage, on
-          your device only. They are never sent anywhere. Clearing your browser’s data for this site deletes
+          your device only. Clearing your browser’s data for this site deletes
           them, and they do not follow you to another browser or device.
         </p>
       </section>
@@ -55,7 +55,7 @@ export function Privacy() {
         <p className="small">
           When you finish a round, the site sends a short record of it: the game, the puzzle, how you set it up,
           your answers and whether you won. It is used to see which puzzles are too hard or too easy. Nothing in
-          it says who you are: there is no account, no device id and no cookie, and IP addresses are not saved.
+          it says who you are, logged in or not: no account name, no device id, and IP addresses are not saved.
         </p>
         <p className="small">
           It also counts when a page is opened and when a round is started, to see which games people open and
@@ -65,6 +65,35 @@ export function Privacy() {
         <p className="small">
           If a page breaks, the site may send the error message and the page it happened on, so it can be
           fixed. It holds nothing about you either.
+        </p>
+      </section>
+
+      <section className="card stack-sm">
+        <div className="card__title">Deep Cut’s leaderboard</div>
+        <p className="small">
+          While you play Deep Cut, the site keeps your dive: when each question came up, your right answers and
+          your points, under a random number that only your browser knows. That is how it keeps scores honest.
+          If you are logged in, a finished dive goes on the leaderboard: anyone can see your nickname and your
+          score for the day. You can take it off again under the leaderboard, that day or the next, from the
+          same browser.
+        </p>
+      </section>
+
+      <section className="card stack-sm">
+        <div className="card__title">Accounts</div>
+        <p className="small">
+          An account is a nickname, a password and a recovery code. The site asks for no email and no real name;
+          please do not use yours as a nickname. The password and the code are kept only in scrambled form, so
+          nobody can read them, us included. With your account the site keeps the day it was made and which
+          Deep Cut dives are yours. Nothing else you play is tied to it.
+        </p>
+        <p className="small">
+          Logging in stores one cookie, which only keeps you logged in, for up to 180 days or until you log out.
+          You can delete your account at any time on the{' '}
+          <Link to="/account" className="link">
+            account page
+          </Link>
+          ; that also takes your name off every leaderboard.
         </p>
       </section>
 

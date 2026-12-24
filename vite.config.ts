@@ -71,6 +71,11 @@ export default defineConfig({
       '@data': fileURLToPath(new URL('./liquipedia_data/clean_data/fortnite', import.meta.url)),
     },
   },
+  build: {
+    // Vite 8 raised its own default to browsers from 2023 on; these are the ones
+    // the site has always been built for, so an older phone keeps working.
+    target: ['es2020', 'edge88', 'firefox78', 'chrome87', 'safari14'],
+  },
   server: {
     port: 5173,
     // The analytics and support endpoints live in `server/`. Run `npm run api`

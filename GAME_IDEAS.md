@@ -276,7 +276,7 @@ What it would be, in more detail (discussed 20 Dec 2026, not built):
 
 - Not as majors: a separate file, `side_events.json` (same shape as `career_path.json`), so Career Path, Link Up, Which Lobby and the rest are unchanged.
 - The events: all 27 DreamHack Open finals (10 Europe, 10 NA East, 7 NA West); every other offline main event not run by Epic from 2018 with $100K+ (DreamHack's LANs, Gamers8 2022 and 2023, EWC 2024, the Australian Opens, WSOE 3, Red Bull Contested, The Milk Cup, Erazer, Games of the Future 2025); and a smaller one ($10K+) only if its top ten is well known (famous players count 1, known ones a half, average 0.45+): DreamHack Winter 2022 and 2023, Gotaga On Tour, AussieAntics' LAN. 51 events.
-- Standings: on Hard, plus an "Events" choice, "🏟️ DreamHack & big LANs" (Easy the best-known LANs, Medium every LAN, Hard the DreamHack Opens too). Pyramid: a category of their own on Hard, ten drawn from the whole field.
+- Standings: on Hard (until 24 Dec 2026 also an "Events" choice of their own). Pyramid: a category of their own on Hard, ten drawn from the whole field.
 - Tenite: a top 10 for each event that can be sorted (36), DreamHack Open wins, podiums, finals played and earnings by region, DreamHack earnings, earnings and wins at LANs Epic did not run. List: DreamHack Open winners (all and by region), players with N+ DreamHack Open finals per region, DreamHack LAN winners, Gamers8 and EWC winners, the field of each big LAN, DreamHack Open and FNCS winners.
 - EWC 2024 and DreamHack Dallas 2024 gave places to more than one squad, so they have no top 10 to sort; their money still counts.
 
@@ -318,6 +318,6 @@ Built 20 Dec 2026: the play streak (🔥 in the header) and the "Your stats" pag
 2. Its id in `GAME_IDS` and its payload in `GamePayloads` (`src/analytics/types.ts`). Trivia's was to be `{ theme: Ref; questions: { kind: string; text: string; correct: boolean }[]; score: number }`.
 3. An entry in `GAMES` (`src/games/registry.ts`) with an `seo` title and description.
 4. Share and challenge links (`ShareRound`, `useChallenge`), `sendStart` on every round (that also keeps the play streak) and `useRoundRecorder` at the end.
-5. A `scripts/check-<id>.ts`; then `npx tsc --noEmit`, `npx tsx scripts/check-games.ts`, and a play in the browser, on a phone width too.
+5. A `scripts/check-<id>.ts`; then `npm run build`, `npm run check`, and a play in the browser, on a phone width too.
 6. `npx tsx scripts/og-images.ts` for its preview picture.
 7. Deploy the server with the site: it only accepts rounds from ids in `GAME_IDS`.
