@@ -88,7 +88,7 @@
 .cx-tile--selected:hover {
   background: var(--primary);
   border-color: var(--primary);
-  color: #fff;
+  color: var(--on-primary);
 }
 
 /* A solved group is one row of the board: the tiles' height, the board's width. */
@@ -115,7 +115,7 @@
 }
 .cx-group--c {
   background: var(--primary-soft);
-  border-color: rgba(91, 140, 255, 0.45);
+  border-color: color-mix(in srgb, var(--primary) 45%, transparent);
 }
 .cx-group--d {
   background: rgba(168, 85, 247, 0.16);

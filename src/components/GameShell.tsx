@@ -6,7 +6,9 @@ import { puzzleHref, usePuzzleDay } from '@/daily/useDay';
 import { DEV_TOGGLE } from '@/daily/useDailyRound';
 import { readLocal, writeLocal } from '@/lib/storage';
 import { rulesFor, type GameMeta } from '@/games/registry';
+import { gameStyle } from '@/games/theme';
 import './daily.css';
+import { GameArt } from './GameArt';
 import { Glossary } from './Glossary';
 import { RosterNote } from './LiquipediaGate';
 import { PastPuzzlesButton } from './PastPuzzles';
@@ -23,6 +25,7 @@ export function GameShell({
   dataNote,
   examples,
   daily: dailyProp,
+  backdrop,
   children,
 }: {
   game: GameMeta;
@@ -46,6 +49,8 @@ export function GameShell({
    * sentences as prose, and three tiles as a picture.
    */
   examples?: ReactNode;
+  /** Drawn behind the whole page instead of the game's scene behind its title. Always dark: Deep Cut's sea. */
+  backdrop?: ReactNode;
   children: ReactNode;
 }) {
   const puzzle = usePuzzleDay(isLiveDaily(game.id) ? game.id : undefined);
@@ -65,70 +70,69 @@ export function GameShell({
     // boards cap themselves and were left floating in white space; the rules
     // ran to 140-character lines. The home page keeps the wide column, because
     // a grid of ten cards is the one thing here that wants it.
-    <div className="page page--game stack-lg">
-      <div className="stack">
-        <Link to="/" className="small muted" style={{ width: 'fit-content' }}>
-          ← All games
-        </Link>
-        <div className="row-between">
-          <div>
-            <h1>
-              <span aria-hidden="true" style={{ marginRight: 10 }}>
-                {game.icon}
-              </span>
-              {game.title}{' '}
-              {daily ? (
-                <span className={`daily-chip${daily.on ? '' : ' daily-chip--practice'}`}>
-                  {daily.on ? `Daily ${puzzleLabel(daily.number)}` : 'Practice'}
-                </span>
+    <div className="game-root" data-game={game.id} data-theme={backdrop ? 'dark' : undefined} style={gameStyle(game.id)}>
+      {backdrop ? <div className="game-sea">{backdrop}</div> : null}
+      <header className="game-hero">
+        {backdrop ? null : <GameArt id={game.id} className="game-hero__art" />}
+        <div className="page page--game game-head">
+          <div className="game-head__bar">
+            <Link to="/" className="game-head__back">
+              ← All games
+            </Link>
+            <div className="row">
+              {daily?.on ? <PastPuzzlesButton games={[game.id as DailyGame]} label="📅 Earlier" /> : null}
+              {daily && DEV_TOGGLE ? (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  title="Dev servers only: the live site is daily puzzles only"
+                  onClick={() => daily.setOn(!daily.on)}
+                >
+                  {daily.on ? '🛠 Practice' : '📅 Daily'}
+                </button>
               ) : null}
-            </h1>
-            <p className="muted small" style={{ marginTop: 4 }}>
-              {game.tagline}
-            </p>
-          </div>
-          <div className="row">
-            {daily?.on ? <PastPuzzlesButton games={[game.id as DailyGame]} label="📅 Earlier" /> : null}
-            {daily && DEV_TOGGLE ? (
-              <button
-                type="button"
-                className="icon-btn"
-                title="Dev servers only: the live site is daily puzzles only"
-                onClick={() => daily.setOn(!daily.on)}
-              >
-                {daily.on ? '🛠 Practice' : '📅 Daily'}
+              {toolbar}
+              <button type="button" className="icon-btn" onClick={() => setShowRules(true)}>
+                ? How to play
               </button>
-            ) : null}
-            {toolbar}
-            <button type="button" className="icon-btn" onClick={() => setShowRules(true)}>
-              ? How to play
-            </button>
+            </div>
           </div>
+          <h1>
+            {game.title}{' '}
+            {daily ? (
+              <span className={`daily-chip${daily.on ? '' : ' daily-chip--practice'}`}>
+                {daily.on ? `Daily ${puzzleLabel(daily.number)}` : 'Practice'}
+              </span>
+            ) : null}
+          </h1>
+          <p className="game-head__tagline">{game.tagline}</p>
         </div>
+      </header>
+      <div className="page page--game game-body stack-lg">
         {daily?.on && puzzle.past ? (
           <p className="daily-past-note">
             {/* Just the day (the user, 14 Oct 2026: "Just write puzzles from . Today's puzzle, no of this played late"). */}
             📅 The puzzle from {shortDate(puzzle.day)} · <Link to={puzzleHref(game.slug)}>Today’s puzzle →</Link>
           </p>
         ) : null}
+
+        {children}
+
+        <RulesCard game={game} daily={daily?.on ?? false} dataNote={dataNote} examples={examples} />
+
+        <Modal
+          open={showRules}
+          title={`How to play ${game.title}`}
+          onClose={dismiss}
+          footer={
+            <button type="button" className="btn btn--primary btn--block" onClick={dismiss}>
+              Got it
+            </button>
+          }
+        >
+          <Rules game={game} daily={daily?.on ?? false} dataNote={dataNote} examples={examples} folded />
+        </Modal>
       </div>
-
-      {children}
-
-      <RulesCard game={game} daily={daily?.on ?? false} dataNote={dataNote} examples={examples} />
-
-      <Modal
-        open={showRules}
-        title={`How to play ${game.title}`}
-        onClose={dismiss}
-        footer={
-          <button type="button" className="btn btn--primary btn--block" onClick={dismiss}>
-            Got it
-          </button>
-        }
-      >
-        <Rules game={game} daily={daily?.on ?? false} dataNote={dataNote} examples={examples} folded />
-      </Modal>
     </div>
   );
 }

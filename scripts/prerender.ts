@@ -49,8 +49,8 @@ function homeBody(): string {
     `<p>${esc(HOME_META.description)}</p>`,
     '<h2>The games</h2>',
     gameLinks(),
-    '<h2>Looking for games like Krillion?</h2>',
-    `<p>${link('/game/far-out', 'Far Out')} is our general-knowledge game where rare answers score most, and ${link('/game/deep-cut', 'Deep Cut')} does it with Fortnite pros. OffSpawn is not connected to Krillion or its makers.</p>`,
+    '<h2>Looking for a game like Krillion?</h2>',
+    `<p>${link('/game/deep-cut', 'Deep Cut')} is our daily where rare answers score most, played with Fortnite pros. OffSpawn is not connected to Krillion or its makers.</p>`,
     `<p>${link('/credits', 'Credits & licence')}</p>`,
   ].join('');
 }
@@ -107,7 +107,7 @@ function homeLd(): unknown {
     {
       '@context': 'https://schema.org',
       '@type': 'ItemList',
-      name: 'Fortnite puzzle and daily trivia games',
+      name: 'Competitive Fortnite puzzle games',
       itemListElement: VISIBLE_GAMES.map((game, index) => ({
         '@type': 'ListItem',
         position: index + 1,

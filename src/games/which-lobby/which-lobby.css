@@ -9,7 +9,7 @@
   overflow: hidden;
   border: 1px solid var(--border-strong);
   background:
-    linear-gradient(180deg, rgba(91, 140, 255, 0.12), transparent 140px),
+    linear-gradient(180deg, color-mix(in srgb, var(--primary) 12%, transparent), transparent 140px),
     #0c0f18;
   color: #e9edf7;
   box-shadow: var(--shadow-sm);
@@ -68,7 +68,7 @@
   color: rgba(151, 161, 186, 0.35);
 }
 .wl-row--new {
-  background: rgba(91, 140, 255, 0.14);
+  background: color-mix(in srgb, var(--primary) 14%, transparent);
   animation: wl-rise 0.4s ease-out;
 }
 .wl-row--late {

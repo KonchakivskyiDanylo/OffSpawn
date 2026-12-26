@@ -157,14 +157,10 @@
 
 /* A daily game's own streak, under its tagline on the home page card. */
 .game-card__streak {
-  width: fit-content;
-  margin-top: 4px;
-  padding: 1px 8px;
-  border-radius: 999px;
+  font-family: var(--font);
   font-weight: 700;
-  font-size: 0.76rem;
-  background: rgba(249, 115, 22, 0.14);
-  border: 1px solid rgba(249, 115, 22, 0.35);
+  font-size: 0.8rem;
+  line-height: 1;
 }
 
 .home-today__next {
@@ -177,36 +173,23 @@
   color: var(--text);
 }
 
-.game-card--done {
-  border-color: color-mix(in srgb, var(--success) 40%, var(--border));
-}
 
 .game-card__done {
-  margin-left: auto;
-  flex: none;
-  padding: 4px 10px;
-  border-radius: 999px;
-  font-size: 0.82rem;
+  padding: 4px 8px;
+  border-radius: 5px;
+  font-family: var(--font);
+  font-size: 0.8rem;
   font-weight: 700;
-  color: var(--success);
-  background: var(--success-soft);
+  line-height: 1;
+  color: #06210f;
+  background: #5fe08d;
   white-space: nowrap;
 }
 
-.game-card__play {
-  margin-left: auto;
-  flex: none;
-  padding: 4px 12px;
-  border-radius: 999px;
-  font-size: 0.82rem;
-  font-weight: 700;
-  color: var(--primary);
-  background: var(--primary-soft);
-}
 
 .game-card__done--lost {
-  color: var(--text-muted);
-  background: var(--surface-3);
+  color: #fff;
+  background: rgba(255, 255, 255, 0.2);
 }
 
 /* The line on the home page before the dailies start. */

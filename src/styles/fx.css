@@ -1,0 +1,300 @@
+/*
+ * What a move feels like, in every game: a right answer lands, a wrong one
+ * shakes, a new board is dealt out. Each game's own stylesheet says what its
+ * pieces look like; this only moves them, and sets their names and numbers in
+ * the display face. `.game-root` before each, because a game's stylesheet loads
+ * after this one. All of it is off with reduced motion
+ * (the rule at the end of global.css).
+ */
+
+@keyframes fx-land {
+  0% {
+    transform: scale(0.94);
+  }
+  45% {
+    transform: scale(1.035);
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--success) 26%, transparent);
+  }
+  100% {
+    transform: none;
+    box-shadow: 0 0 0 16px transparent;
+  }
+}
+@keyframes fx-shake {
+  20% {
+    transform: translateX(-7px);
+  }
+  40% {
+    transform: translateX(6px);
+  }
+  60% {
+    transform: translateX(-4px);
+  }
+  80% {
+    transform: translateX(2px);
+  }
+}
+@keyframes fx-deal {
+  from {
+    opacity: 0;
+    transform: translateY(14px) rotate(-1.5deg);
+  }
+}
+@keyframes fx-turn {
+  from {
+    transform: rotateX(80deg);
+    filter: brightness(1.8);
+  }
+}
+
+/* ----------------------------------------------------------- right, wrong -- */
+
+.game-root .banner--success,
+.game-root .hl-panel--right,
+.game-root .tv-option--right,
+.game-root .bingo-sq--marked,
+.game-root .cx-group,
+.game-root .pyr-tile--right,
+.game-root .lu-player--reached,
+.game-root .cash-reveal--good,
+.game-root .wl-guess--right {
+  animation: fx-land 0.5s ease-out;
+}
+.game-root .banner--danger,
+.game-root .hl-panel--wrong,
+.game-root .tv-option--wrong,
+.game-root .pyr-tile--wrong,
+.game-root .lu-player--missed,
+.game-root .cash-reveal--far,
+.game-root .lu-feedback--danger {
+  animation: fx-shake 0.4s ease;
+}
+
+/* ------------------------------------------------------------------ setup -- */
+
+.game-root .option {
+  transition: border-color 0.12s ease, background 0.12s ease, transform 0.12s ease;
+}
+.game-root .option:hover:not(:disabled) {
+  transform: translateY(-2px);
+}
+.game-root .option:active:not(:disabled) {
+  transform: scale(0.98);
+}
+.game-root .option__label {
+  font-size: 1.08rem;
+}
+
+/* ------------------------------------------------------------- the games -- */
+
+/* Names are what every game is about: set like a scoreboard's. */
+.game-root .hl-panel__name,
+.game-root .bingo-deal__name,
+.game-root .cash-card__name,
+.game-root .irl-file__name,
+.game-root .tv-question__text,
+.game-root .pyr-head__title,
+.game-root .tb-head__title,
+.game-root .wl-row__who,
+.game-root .cx-tile,
+.game-root .cx-group__label,
+.game-root .lu-player__name,
+.game-root .tb-slot__name {
+  font-family: var(--display);
+  font-weight: 800;
+  letter-spacing: 0;
+}
+.game-root .hl-panel__value,
+.game-root .cash-guess__value,
+.game-root .cash-total__value,
+.game-root .cash-reveal__real,
+.game-root .cash-reveal__guess,
+.game-root .cash-reveal__points,
+.game-root .daily-end__score,
+.game-root .daily-end__stat-value,
+.game-root .medal,
+.game-root .board-card__title,
+.game-root .list-meter__count {
+  font-family: var(--display);
+  letter-spacing: 0;
+}
+
+/* Higher or Lower: two corners of a face-off, in the game's two colours. */
+.game-root .hl-panel {
+  padding: 30px 16px;
+  border-width: 2px;
+}
+.game-root .hl-panel:first-child:not(.hl-panel--right, .hl-panel--wrong) {
+  background: linear-gradient(160deg, color-mix(in srgb, var(--game) 26%, var(--surface)), var(--surface) 65%);
+}
+.game-root .hl-panel:last-child:not(.hl-panel--right, .hl-panel--wrong) {
+  background: linear-gradient(200deg, color-mix(in srgb, var(--game-2) 26%, var(--surface)), var(--surface) 65%);
+}
+.game-root .hl-panel__name {
+  font-size: clamp(1.7rem, 4.6vw, 2.5rem);
+  line-height: 1;
+}
+.game-root .hl-panel__value {
+  font-size: clamp(1.9rem, 5vw, 2.7rem);
+  line-height: 1;
+}
+.game-root .hl-vs {
+  margin: 0 -26px;
+  z-index: 1;
+  width: 54px;
+  height: 54px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  font-family: var(--display);
+  font-size: 1.35rem;
+  letter-spacing: 0;
+  color: #0d1017;
+  background: var(--game);
+  border: 0;
+  box-shadow: 0 0 0 5px var(--bg);
+}
+.game-root .hl-answer {
+  min-height: 60px;
+  font-family: var(--display);
+  font-size: 1.4rem;
+  font-weight: 800;
+}
+@media (max-width: 640px) {
+  .game-root .hl-vs {
+    margin: -26px 0;
+  }
+  .game-root .hl-panel {
+    padding: 22px 12px;
+  }
+}
+
+/* Fortnitedle: keys with an edge, so typing on them feels like pressing. */
+.game-root .wordle-key {
+  border: 0;
+  box-shadow: 0 3px 0 rgba(0, 0, 0, 0.3);
+  transition: transform 0.06s ease, box-shadow 0.06s ease;
+}
+.game-root .wordle-key:active {
+  transform: translateY(3px);
+  box-shadow: none;
+}
+.game-root .wordle-tile {
+  font-family: var(--display);
+  font-size: clamp(1rem, 5.4vw, 2rem);
+}
+
+/* Squads and Bingo: the board is dealt out, tile after tile. */
+.game-root .cx-tile,
+.game-root .bingo-sq {
+  animation: fx-deal 0.3s ease-out backwards;
+}
+.game-root .cx-tile:nth-child(4n + 2),
+.game-root .bingo-sq:nth-child(4n + 2) {
+  animation-delay: 0.04s;
+}
+.game-root .cx-tile:nth-child(4n + 3),
+.game-root .bingo-sq:nth-child(4n + 3) {
+  animation-delay: 0.08s;
+}
+.game-root .cx-tile:nth-child(4n + 4),
+.game-root .bingo-sq:nth-child(4n + 4) {
+  animation-delay: 0.12s;
+}
+.game-root .bingo-sq--marked {
+  animation: fx-land 0.5s ease-out;
+}
+.game-root .cx-tile {
+  font-size: clamp(0.9rem, 3.9cqi, 1.32rem);
+  box-shadow: 0 3px 0 color-mix(in srgb, var(--surface-3) 60%, #05070d);
+}
+.game-root .cx-tile--long {
+  font-size: clamp(0.78rem, 3.1cqi, 1.08rem);
+}
+.game-root .cx-tile--selected {
+  transform: translateY(3px);
+  box-shadow: none;
+}
+[data-theme='light'] .game-root .cx-tile {
+  box-shadow: 0 3px 0 color-mix(in srgb, var(--game) 30%, #b9c1d3);
+}
+[data-theme='light'] .game-root .cx-tile--selected {
+  box-shadow: none;
+}
+
+/* Clue cards turn over as they come up. */
+.game-root .board-card--new {
+  animation: fx-turn 0.45s cubic-bezier(0.2, 1.3, 0.4, 1);
+}
+.game-root .board-card__title {
+  font-size: 1.2rem;
+}
+
+/* Trivia: the question first, the letters as buzzers. */
+.game-root .tv-question__text {
+  font-size: clamp(1.6rem, 4.6vw, 2.1rem);
+  line-height: 1.1;
+}
+.game-root .tv-option__mark {
+  border-radius: 6px;
+  border: 0;
+  background: var(--game);
+  color: #0d1017;
+}
+.game-root .tv-option:hover:not(:disabled) {
+  transform: translateX(5px);
+}
+.game-root .tv-option {
+  transition: border-color 0.12s ease, background 0.12s ease, opacity 0.12s ease, transform 0.12s ease;
+}
+
+/* Cash Out: the guess, as big as the money. */
+.game-root .cash-guess__value {
+  font-size: clamp(3.2rem, 11vw, 4.6rem);
+  line-height: 1;
+  color: var(--primary);
+}
+.game-root .cash-card__name,
+.game-root .irl-file__name,
+.game-root .bingo-deal__name {
+  font-size: clamp(1.9rem, 6vw, 2.6rem);
+  line-height: 1;
+}
+.game-root .cash-total__value {
+  font-size: 4.6rem;
+}
+
+/* Box Fight: a build going up on each square you take. */
+.game-root .ttt-cell:hover:not(:disabled) .ttt-cell__plus {
+  color: var(--primary);
+  transform: scale(1.4);
+}
+.game-root .ttt-cell__plus {
+  transition: transform 0.14s ease;
+}
+.game-root .ttt-cell--filled {
+  background:
+    linear-gradient(45deg, transparent 49%, color-mix(in srgb, var(--success) 30%, transparent) 49% 51%, transparent 51%),
+    var(--success-soft);
+}
+
+/* Tenite: the ten as a scoreboard. */
+.game-root .tb-slot__name {
+  font-size: 1.2rem;
+  line-height: 1.1;
+}
+.game-root .tb-slot__rank {
+  border-radius: 5px;
+  font-family: var(--display);
+  font-size: 1.05rem;
+}
+
+/* Which Lobby?: the board's own colour, not the site's. */
+.game-root .wl-row__who {
+  font-size: 1.25rem;
+  line-height: 1.15;
+}
+
+.game-root .daily-end__score {
+  font-size: 3.4rem;
+}

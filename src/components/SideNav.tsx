@@ -1,5 +1,6 @@
 import { NavLink } from 'react-router-dom';
 import { VISIBLE_GAMES } from '@/games/registry';
+import { gameStyle } from '@/games/theme';
 
 /**
  * The games list, permanently down the left of every page.
@@ -42,6 +43,7 @@ export function SideNav({
           <NavLink
             key={game.id}
             to={`/game/${game.slug}`}
+            style={gameStyle(game.id)}
             className={({ isActive }) => `side-nav__item${isActive ? ' side-nav__item--active' : ''}`}
             // On the rail the label is clipped away, so the only name left is
             // the tooltip and the accessible one.

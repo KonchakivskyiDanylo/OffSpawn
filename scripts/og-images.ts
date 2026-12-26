@@ -21,6 +21,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { VISIBLE_GAMES } from '@/games/registry';
+import { gameColours } from '@/games/theme';
 
 const ROOT = process.cwd();
 const OUT = path.join(ROOT, 'public', 'og');
@@ -45,25 +46,31 @@ const esc = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').
 const markSvg = await readFile(path.join(ROOT, 'public', 'mark.svg'), 'utf8');
 const logo = `data:image/svg+xml;base64,${Buffer.from(markSvg).toString('base64')}`;
 
-/** One card: the icon, the name and the pitch, with the site's name and colours. */
-function card(icon: string, title: string, line: string, kicker: string): string {
-  const foot = kicker === 'Daily trivia game' ? 'general knowledge' : 'real FNCS, World Cup and LAN results';
+const fontFile = async (name: string) =>
+  `data:font/woff2;base64,${(await readFile(path.join(ROOT, 'node_modules', '@fontsource', name))).toString('base64')}`;
+const display = await fontFile('barlow-condensed/files/barlow-condensed-latin-800-normal.woff2');
+const text = await fontFile('barlow/files/barlow-latin-600-normal.woff2');
+
+/** One card: the icon, the name and the pitch, in the game's own colours. */
+function card(icon: string, title: string, line: string, kicker: string, [a, b]: readonly [string, string]): string {
   return `<!doctype html><html><head><meta charset="utf-8"><style>
+  @font-face { font-family: Display; src: url(${display}); }
+  @font-face { font-family: Text; src: url(${text}); }
   * { box-sizing: border-box; margin: 0; }
   html, body { width: 1200px; height: 630px; overflow: hidden; }
   body {
-    font-family: 'Segoe UI', Inter, system-ui, -apple-system, sans-serif;
+    font-family: Text, 'Segoe UI', system-ui, sans-serif;
     color: #f3f5fb;
     background:
-      radial-gradient(700px 420px at 0% 0%, rgba(91, 140, 255, 0.35), transparent 70%),
-      radial-gradient(640px 400px at 100% 100%, rgba(168, 85, 247, 0.3), transparent 70%),
-      #0a0c13;
+      radial-gradient(700px 420px at 0% 0%, ${a}59, transparent 70%),
+      radial-gradient(640px 400px at 100% 100%, ${b}40, transparent 70%),
+      #0d111b;
     padding: 64px 72px;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
   }
-  .brand { display: flex; align-items: center; gap: 16px; font-size: 34px; font-weight: 800; letter-spacing: -0.5px; }
+  .brand { display: flex; align-items: center; gap: 16px; font-family: Display; font-size: 46px; }
   .brand img { width: 64px; height: 64px; border-radius: 14px; }
   .brand b { color: #5b8cff; }
   .main { display: flex; align-items: center; gap: 44px; }
@@ -73,8 +80,8 @@ function card(icon: string, title: string, line: string, kicker: string): string
     background: rgba(255, 255, 255, 0.06); border: 2px solid rgba(255, 255, 255, 0.12);
     font-family: 'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji', sans-serif;
   }
-  .kicker { font-size: 26px; font-weight: 700; color: #9db8ff; text-transform: uppercase; letter-spacing: 3px; margin-bottom: 10px; }
-  h1 { font-size: 86px; line-height: 1.02; font-weight: 800; letter-spacing: -2px; }
+  .kicker { font-size: 30px; color: ${a}; margin-bottom: 8px; }
+  h1 { font-family: Display; font-size: 118px; line-height: 0.95; font-weight: 800; text-transform: uppercase; }
   p { font-size: 34px; line-height: 1.3; color: #c4cbe0; margin-top: 18px; max-width: 820px; }
   .foot { display: flex; justify-content: space-between; font-size: 26px; color: #8a93ad; }
   .foot strong { color: #f3f5fb; }
@@ -84,7 +91,7 @@ function card(icon: string, title: string, line: string, kicker: string): string
     <div class="icon">${icon}</div>
     <div><div class="kicker">${esc(kicker)}</div><h1>${esc(title)}</h1><p>${esc(line)}</p></div>
   </div>
-  <div class="foot"><span>Free · no sign-up · ${foot}</span><strong>offspawn.app</strong></div>
+  <div class="foot"><span>Free · no sign-up · real FNCS, World Cup and LAN results</span><strong>offspawn.app</strong></div>
 </body></html>`;
 }
 
@@ -109,7 +116,7 @@ async function shoot(name: string, html: string, work: string, size = '1200,630'
   if (!existsSync(out)) throw new Error(`og-images: ${name}.png was not written`);
 }
 
-/** `npx tsx scripts/og-images.ts far-out` draws only that game's card. */
+/** `npx tsx scripts/og-images.ts deep-cut` draws only that game's card. */
 const only = process.argv.slice(2);
 const games = VISIBLE_GAMES.filter((game) => !only.length || only.includes(game.slug));
 
@@ -119,11 +126,11 @@ await mkdir(work, { recursive: true });
 try {
   if (!only.length) await shoot(
     'home',
-    card('🎮', 'Competitive Fortnite puzzles', `Guess the pros from their FNCS results, teammates and earnings. ${VISIBLE_GAMES.length} games.`, 'OffSpawn'),
+    card('🎮', 'Competitive Fortnite puzzles', `Guess the pros from their FNCS results, teammates and earnings. ${VISIBLE_GAMES.length} games.`, 'OffSpawn', ['#5b8cff', '#ffcf3a']),
     work,
   );
   for (const game of games) {
-    await shoot(game.slug, card(game.icon, game.title, game.tagline, game.id === 'far-out' ? 'Daily trivia game' : 'Competitive Fortnite game'), work);
+    await shoot(game.slug, card(game.icon, game.title, game.tagline, 'Competitive Fortnite game', gameColours(game.id)), work);
     console.log(`og-images: ${game.slug}.png`);
   }
   // The icons a phone puts on its home screen ("Add to Home Screen"): the mark,

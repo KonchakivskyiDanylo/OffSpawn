@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { sendStart, useRoundRecorder } from '@/analytics/client';
 import { CountryBadge } from '@/components/CountryBadge';
+import { GameCard } from '@/components/GameArt';
 import { GameShell } from '@/components/GameShell';
 import { LiquipediaGate } from '@/components/LiquipediaGate';
 import { PlayerSearch } from '@/components/PlayerSearch';
@@ -49,6 +49,7 @@ import {
 } from './play';
 import { deepCutLabel, deepCutNumber, questionsFor, questionText, ROUNDS, stateKey, type Question } from './questions';
 import { Leaderboard } from './Leaderboard';
+import { Ocean, useCountUp } from './Ocean';
 import './deep-cut.css';
 
 const meta = getGame('deep-cut')!;
@@ -158,8 +159,13 @@ function Game({ data, day, onToday }: { data: DeepCutData; day: string; onToday:
     },
   }));
 
+  // The sea waits for the live score, so it sinks once and to the right place.
+  const landed = scoring ? state.rounds.slice(0, -1) : state.rounds;
+  const sunk = landed.reduce((n, r) => n + r.points, 0);
+  const rare = landed.filter((r) => r.points >= 60).length;
+
   return (
-    <GameShell game={meta}>
+    <GameShell game={meta} backdrop={<Ocean points={sunk} flash={rare} />}>
       <div className="stack dc-play">
         {!hasStarted(state) ? (
           <Intro label={label} day={day} onStart={start} />
@@ -229,7 +235,8 @@ function Intro({ label, day, onStart }: { label: string; day: string; onStart: (
 
 /** How far down you are: a bar to the 7,000 m floor, and a square per question. */
 function Depth({ state, pending = false }: { state: DayState; pending?: boolean }) {
-  const total = totalOf(state);
+  const waiting = pending ? (state.rounds[state.rounds.length - 1]?.points ?? 0) : 0;
+  const total = useCountUp(totalOf(state) - waiting);
   return (
     <div className="dc-depth">
       <div className="dc-depth__line">
@@ -237,9 +244,6 @@ function Depth({ state, pending = false }: { state: DayState; pending?: boolean 
         <span className="tiny muted">
           {total}/{MAX_TOTAL} points
         </span>
-      </div>
-      <div className="dc-depth__bar" aria-hidden="true">
-        <span style={{ width: `${(100 * total) / MAX_TOTAL}%` }} />
       </div>
       <div className="dc-depth__rounds" role="img" aria-label={`${state.rounds.length} of ${ROUNDS} questions done`}>
         {Array.from({ length: ROUNDS }, (_, i) => {
@@ -347,6 +351,7 @@ function Answered({
 }) {
   const pick = result.pick ? people.get(result.pick) : undefined;
   const next = useRef<HTMLButtonElement>(null);
+  const points = useCountUp(scoring ? 0 : result.points, 0);
   useEffect(() => {
     if (!scoring) next.current?.focus({ preventScroll: true });
   }, [scoring]);
@@ -355,10 +360,10 @@ function Answered({
   return (
     <section className="card dc-result" aria-live="polite">
       <div className="dc-result__points">
-        <span className="dc-result__number">{scoring ? '…' : result.points}</span>
+        <span className="dc-result__number">{scoring ? '…' : points}</span>
         <span className="dc-result__unit">points</span>
       </div>
-      <p className={`dc-tier dc-tier--${tierOf(result.points).id}`}>
+      <p key={String(scoring)} className={`dc-tier dc-tier--${scoring ? 'none' : tierOf(result.points).id}`}>
         {scoring ? 'Counting today’s picks…' : pick ? tierOf(result.points).label : 'Out of time'}
       </p>
       {pick ? (
@@ -403,14 +408,15 @@ function End({
   const countdown = useCountdown();
   const counts = useCounts(day, true);
   const total = totalOf(state);
+  const shown = useCountUp(total, 0);
   return (
     <div className="stack">
-      <section className="card dc-result">
+      <section className="card dc-result dc-result--end">
         <span className="dc-kicker">
           Deep Cut {label} · {shortDate(day)}
         </span>
         <div className="dc-result__points">
-          <span className="dc-result__number">{depth(total)}</span>
+          <span className="dc-result__number">{depth(shown)}</span>
           <span className="dc-result__unit">deep</span>
         </div>
         <Depth state={state} />
@@ -637,18 +643,7 @@ function MoreGames() {
       </div>
       <div className="game-grid">
         {games.map((game) => (
-          <Link key={game.id} to={`/game/${game.slug}`} className="game-card">
-            <span className="game-card__icon" aria-hidden="true">
-              {game.icon}
-            </span>
-            <span className="game-card__body">
-              <span className="game-card__title">{game.title}</span>
-              <span className="game-card__tagline">{game.tagline}</span>
-            </span>
-            <span className="game-card__go" aria-hidden="true">
-              →
-            </span>
-          </Link>
+          <GameCard key={game.id} game={game} />
         ))}
       </div>
     </section>

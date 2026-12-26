@@ -4,8 +4,19 @@ import { BrowserRouter } from 'react-router-dom';
 import { installErrorReporting } from './analytics/client';
 import { App } from './App';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import '@fontsource/barlow/latin-500.css';
+import '@fontsource/barlow/latin-ext-500.css';
+import '@fontsource/barlow/latin-600.css';
+import '@fontsource/barlow/latin-ext-600.css';
+import '@fontsource/barlow/latin-700.css';
+import '@fontsource/barlow/latin-ext-700.css';
+import '@fontsource/barlow-condensed/latin-600.css';
+import '@fontsource/barlow-condensed/latin-ext-600.css';
+import '@fontsource/barlow-condensed/latin-800.css';
+import '@fontsource/barlow-condensed/latin-ext-800.css';
 import './styles/global.css';
 import './styles/board.css';
+import './styles/fx.css';
 
 installErrorReporting();
 

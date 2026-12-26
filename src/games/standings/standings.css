@@ -161,7 +161,7 @@ button.std-card:focus-visible {
 .std-card--selected {
   border-color: var(--primary);
   background: var(--primary-soft);
-  box-shadow: 0 6px 18px rgba(91, 140, 255, 0.25);
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--primary) 25%, transparent);
 }
 
 .std-card--dragging {

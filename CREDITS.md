@@ -25,6 +25,11 @@ licensed separately.
 Credit Liquipedia with a link, say what you
 changed, and share under the same licence. Provided as is, without warranty.
 
+## Fonts
+
+[Barlow and Barlow Condensed](https://github.com/jpt/barlow) by Jeremy Tribby, under
+the [SIL Open Font License 1.1](https://openfontlicense.org), served from this site.
+
 ## Trademarks
 
 OffSpawn is unofficial and not affiliated with or endorsed by Epic

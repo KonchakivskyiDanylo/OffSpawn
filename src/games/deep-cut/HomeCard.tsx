@@ -1,7 +1,9 @@
 import { Link } from 'react-router-dom';
 import { shortDate } from '@/daily/day';
 import { useCountdown, useToday } from '@/daily/useDay';
+import { gameStyle } from '@/games/theme';
 import { useLocalState } from '@/lib/storage';
+import { Ocean } from './Ocean';
 import { depth, FRESH, hasStarted, isOver, MAX_TOTAL, roundRow, SECONDS, totalOf, type DayState } from './play';
 import { deepCutLabel, ROUNDS, stateKey } from './questions';
 import './deep-cut.css';
@@ -22,11 +24,9 @@ export function DeepCutHomeCard() {
   const total = totalOf(state);
 
   return (
-    <section className="dc-home" aria-labelledby="dc-home-title">
+    <section className="dc-home" data-theme="dark" style={gameStyle('deep-cut')} aria-labelledby="dc-home-title">
+      <Ocean points={total} small />
       <div className="dc-home__top">
-        <span className="dc-home__badge" aria-hidden="true">
-          💎
-        </span>
         <div className="dc-home__titles">
           <h2 id="dc-home-title" className="dc-home__title">
             Today’s Deep Cut {deepCutLabel(day)}

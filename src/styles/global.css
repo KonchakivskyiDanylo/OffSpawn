@@ -3,13 +3,12 @@
    component classes the games share. Dark by default, light via [data-theme].
    =========================================================================== */
 
-:root {
-  --bg: #0a0c13;
-  --bg-grad: radial-gradient(1200px 600px at 50% -10%, rgba(91, 140, 255, 0.16), transparent 60%),
-    radial-gradient(900px 500px at 85% 0%, rgba(168, 85, 247, 0.12), transparent 55%);
-  --surface: #12151f;
-  --surface-2: #181d2a;
-  --surface-3: #212838;
+:root,
+[data-theme='dark'] {
+  --bg: #0d111b;
+  --surface: #151b29;
+  --surface-2: #1c2436;
+  --surface-3: #283248;
   --border: rgba(255, 255, 255, 0.09);
   --border-strong: rgba(255, 255, 255, 0.18);
   --text: #e9edf7;
@@ -18,9 +17,13 @@
   --text-faint: #838da7;
   --link: var(--primary);
 
-  --primary: #5b8cff;
-  --primary-soft: rgba(91, 140, 255, 0.15);
-  --accent: #a855f7;
+  --primary: #7ea6ff;
+  --primary-soft: rgba(126, 166, 255, 0.16);
+  /* On a fill of --primary. */
+  --on-primary: #0d1017;
+  --accent: #b98cff;
+  /* The main button: always a light fill with dark text, in a game its own colour. */
+  --cta: #ffcf3a;
   --success: #22c55e;
   --success-soft: rgba(34, 197, 94, 0.16);
   --warning: #eab308;
@@ -28,13 +31,14 @@
   --danger: #ef4444;
   --danger-soft: rgba(239, 68, 68, 0.16);
 
-  --radius-sm: 8px;
-  --radius: 14px;
-  --radius-lg: 20px;
+  --radius-sm: 6px;
+  --radius: 10px;
+  --radius-lg: 14px;
   --shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
   --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.22);
 
-  --font: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  --font: 'Barlow', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  --display: 'Barlow Condensed', 'Arial Narrow', 'Roboto Condensed', var(--font);
   --mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
 
   --tap: 48px;
@@ -48,9 +52,7 @@
 }
 
 [data-theme='light'] {
-  --bg: #f4f6fb;
-  --bg-grad: radial-gradient(1100px 560px at 50% -10%, rgba(91, 140, 255, 0.14), transparent 60%),
-    radial-gradient(800px 460px at 85% 0%, rgba(168, 85, 247, 0.1), transparent 55%);
+  --bg: #eceff6;
   --surface: #ffffff;
   --surface-2: #f7f9fd;
   --surface-3: #eef2f9;
@@ -59,11 +61,13 @@
   --text: #10141f;
   --text-muted: #59617a;
   /* Readable as small text on the light surfaces; was #858da3 (3.1–3.3). */
-  --text-faint: #656d83;
+  --text-faint: #596176;
   /* The brand blue is too light for small text on white (3.2:1), and it is
      text in many places (kickers, links, selected labels): the light theme
      uses a deeper one (5:1). The dark theme keeps #5b8cff (6.2:1). */
-  --primary: #3a68d8;
+  --primary: #2f5fd0;
+  --on-primary: #ffffff;
+  --accent: #7a3fd0;
   --link: var(--primary);
   --primary-soft: rgba(91, 140, 255, 0.12);
   --shadow: 0 10px 28px rgba(20, 27, 45, 0.1);
@@ -86,12 +90,11 @@ body {
 body {
   min-height: 100vh;
   background-color: var(--bg);
-  background-image: var(--bg-grad);
-  background-attachment: fixed;
   color: var(--text);
   font-family: var(--font);
-  font-size: 16px;
-  line-height: 1.55;
+  font-size: 17px;
+  font-weight: 500;
+  line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   -webkit-text-size-adjust: 100%;
 }
@@ -101,19 +104,20 @@ h2,
 h3,
 h4 {
   margin: 0;
-  line-height: 1.15;
-  letter-spacing: -0.02em;
-  font-weight: 700;
+  line-height: 1.08;
+  font-family: var(--display);
+  font-weight: 800;
+  text-wrap: balance;
 }
 
 h1 {
-  font-size: clamp(1.7rem, 4.2vw, 2.6rem);
+  font-size: clamp(2.2rem, 5.4vw, 3.5rem);
 }
 h2 {
-  font-size: clamp(1.25rem, 2.6vw, 1.6rem);
+  font-size: clamp(1.45rem, 2.8vw, 1.85rem);
 }
 h3 {
-  font-size: 1.05rem;
+  font-size: 1.25rem;
 }
 
 p {
@@ -182,6 +186,128 @@ textarea {
   min-height: calc(100vh - var(--header-h));
 }
 
+/* ------------------------------------------------------------- game page -- */
+
+/*
+ * A game's page, in its own colours (`games/theme.ts`). Everything inside that
+ * reads --primary, from a selected card to a progress bar, follows them. The
+ * light theme deepens the colour until it reads as text (4.5:1 on white).
+ */
+.game-root {
+  /* No stacking context here: the dialogs inside have to cover the header. */
+  position: relative;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  color: var(--text);
+  --cta: var(--game);
+  --primary: var(--game);
+  --accent: var(--game-2);
+  --primary-soft: color-mix(in srgb, var(--game) 15%, transparent);
+  --link: var(--game);
+  --bg: color-mix(in srgb, var(--game) 5%, #0d111b);
+  --surface: color-mix(in srgb, var(--game) 5%, #151b29);
+  --surface-2: color-mix(in srgb, var(--game) 7%, #1c2436);
+  --surface-3: color-mix(in srgb, var(--game) 9%, #283248);
+  background: var(--bg);
+}
+[data-theme='light'] .game-root:not([data-theme]) {
+  --primary: color-mix(in srgb, var(--game) 38%, #0c1226);
+  --accent: color-mix(in srgb, var(--game-2) 55%, #0c1226);
+  --link: var(--primary);
+  --primary-soft: color-mix(in srgb, var(--game) 26%, transparent);
+  --bg: color-mix(in srgb, var(--game) 9%, #eceff6);
+  --surface: #ffffff;
+  --surface-2: color-mix(in srgb, var(--game) 6%, #f7f9fd);
+  --surface-3: color-mix(in srgb, var(--game) 13%, #eaeef6);
+}
+/* The band the title is on, with the game's scene behind it: dark in both themes. */
+.game-hero {
+  position: relative;
+  isolation: isolate;
+  color: #fff;
+  background: color-mix(in srgb, var(--game) 17%, #0b0f1a);
+}
+.game-hero__art {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+/* The title's side of the picture, kept quiet. */
+.game-hero::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--game) 13%, #0b0f1a) 22%, transparent 78%);
+}
+.game-hero__art + .game-head {
+  position: relative;
+}
+/* Deep Cut's sea: behind the whole page, title and all. */
+.game-sea {
+  position: absolute;
+  inset: 0;
+  background: #04060f;
+}
+.game-sea canvas {
+  position: sticky;
+  top: var(--header-h);
+  height: calc(100vh - var(--header-h));
+}
+.game-sea + .game-hero {
+  background: none;
+}
+.game-sea ~ .game-body {
+  position: relative;
+}
+.game-sea + .game-hero::after {
+  display: none;
+}
+.page.game-head {
+  padding-top: 14px;
+  padding-bottom: 16px;
+}
+.game-head__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.page.game-body {
+  padding-top: 18px;
+}
+.game-head h1 {
+  text-transform: uppercase;
+  font-size: clamp(2.5rem, 6.4vw, 3.7rem);
+  line-height: 0.95;
+}
+.game-head__back {
+  width: fit-content;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.82);
+}
+.game-head__back:hover {
+  color: #fff;
+}
+.game-head__tagline {
+  margin-top: 4px;
+  max-width: 64ch;
+  color: rgba(255, 255, 255, 0.86);
+}
+.game-head .icon-btn {
+  color: #fff;
+  border-color: rgba(255, 255, 255, 0.26);
+  background: rgba(9, 13, 23, 0.72);
+}
+.game-head .icon-btn:hover {
+  border-color: var(--game);
+}
+
 /* ------------------------------------------------------------- games nav -- */
 
 .side-nav {
@@ -225,11 +351,10 @@ textarea {
 }
 
 .side-nav__eyebrow {
-  font-size: 0.66rem;
+  font-family: var(--display);
+  font-size: 1.15rem;
   font-weight: 800;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--accent);
+  color: var(--text);
 }
 
 .side-nav__close {
@@ -268,20 +393,23 @@ textarea {
   color: var(--text);
 }
 .side-nav__item--active {
-  background: var(--primary-soft);
-  box-shadow: inset 2px 0 0 var(--primary);
+  background: color-mix(in srgb, var(--game) 20%, var(--surface));
 }
 
 .side-nav__icon {
-  width: 30px;
-  height: 30px;
+  width: 34px;
+  height: 34px;
   flex: none;
   display: grid;
   place-items: center;
-  font-size: 1rem;
-  border-radius: 9px;
-  background: var(--surface-3);
-  border: 1px solid var(--border);
+  font-size: 1.05rem;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--game) 26%, var(--surface));
+  transition: transform 0.16s ease;
+}
+
+.side-nav__item:hover .side-nav__icon {
+  transform: rotate(-6deg) scale(1.1);
 }
 
 .side-nav__text {
@@ -290,14 +418,14 @@ textarea {
 .side-nav__title {
   display: block;
   font-weight: 700;
-  font-size: 0.9rem;
+  font-size: 0.98rem;
+  line-height: 1.25;
   color: var(--text);
-  letter-spacing: -0.01em;
 }
 .side-nav__tagline {
   display: block;
-  font-size: 0.72rem;
-  line-height: 1.35;
+  font-size: 0.8rem;
+  line-height: 1.3;
   color: var(--text-faint);
 }
 
@@ -386,10 +514,11 @@ textarea {
 .brand {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
+  font-family: var(--display);
   font-weight: 800;
-  letter-spacing: -0.03em;
-  font-size: 1.1rem;
+  font-size: 1.55rem;
+  line-height: 1;
 }
 
 /* The mark, public/mark.svg. */
@@ -411,7 +540,7 @@ textarea {
   color: #fff;
   font-size: 0.85rem;
   font-weight: 900;
-  box-shadow: 0 4px 14px rgba(91, 140, 255, 0.35);
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--primary) 35%, transparent);
 }
 
 .brand__accent {
@@ -467,11 +596,11 @@ textarea {
 }
 
 .card__title {
-  font-size: 0.78rem;
-  font-weight: 700;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
-  color: var(--text-faint);
+  font-family: var(--display);
+  font-size: 1.25rem;
+  font-weight: 800;
+  line-height: 1.15;
+  color: var(--text);
   margin-bottom: 10px;
 }
 
@@ -480,17 +609,17 @@ textarea {
 .btn {
   min-height: var(--tap);
   padding: 0 18px;
-  border-radius: 12px;
-  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  border: 1px solid var(--border-strong);
   background: var(--surface-2);
   color: var(--text);
-  font-weight: 600;
+  font-weight: 700;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  transition: background 0.12s ease, border-color 0.12s ease, transform 0.06s ease;
+  transition: background 0.12s ease, border-color 0.12s ease, transform 0.08s ease, box-shadow 0.08s ease;
   text-align: center;
 }
 .btn:hover:not(:disabled) {
@@ -506,14 +635,22 @@ textarea {
 }
 
 .btn--primary {
-  background: linear-gradient(135deg, var(--primary), var(--accent));
+  /* A key to press: its edge shows under it, and goes when it is pushed down. */
+  --edge: color-mix(in srgb, var(--cta) 58%, #0a0d16);
+  background: var(--cta);
   border-color: transparent;
-  color: #fff;
-  box-shadow: 0 6px 18px rgba(91, 140, 255, 0.28);
+  color: #0d1017;
+  box-shadow: 0 4px 0 var(--edge);
 }
 .btn--primary:hover:not(:disabled) {
-  filter: brightness(1.08);
-  background: linear-gradient(135deg, var(--primary), var(--accent));
+  background: color-mix(in srgb, var(--cta) 82%, #fff);
+  border-color: transparent;
+  transform: translateY(-1px);
+  box-shadow: 0 5px 0 var(--edge);
+}
+.btn--primary:active:not(:disabled) {
+  transform: translateY(4px);
+  box-shadow: 0 0 0 var(--edge);
 }
 
 .btn--ghost {
@@ -553,8 +690,9 @@ textarea {
 
 .btn--lg {
   min-height: 60px;
-  font-size: 1.05rem;
-  font-weight: 700;
+  font-family: var(--display);
+  font-size: 1.5rem;
+  font-weight: 800;
   padding: 0 24px;
 }
 
@@ -651,11 +789,9 @@ textarea {
 
 /* A heading for one field inside a card, where .card__title names the card. */
 .field-label {
-  font-size: 0.72rem;
+  font-size: 0.9rem;
   font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--text-faint);
+  color: var(--text-muted);
 }
 
 /* ------------------------------------------------------------ mode chip -- */
@@ -761,10 +897,10 @@ textarea {
 }
 
 .picker-list__head {
-  font-size: 0.72rem;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
-  color: var(--text-muted);
+  font-family: var(--display);
+  font-size: 1.1rem;
+  font-weight: 800;
+  color: var(--text);
   margin: 0;
 }
 
@@ -832,7 +968,7 @@ textarea {
 }
 .chip--primary {
   background: var(--primary-soft);
-  border-color: rgba(91, 140, 255, 0.35);
+  border-color: color-mix(in srgb, var(--primary) 35%, transparent);
   color: var(--primary);
 }
 .chip--success {
@@ -868,16 +1004,16 @@ textarea {
   text-align: center;
 }
 .stat__label {
-  font-size: 0.68rem;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
-  color: var(--text-faint);
-  font-weight: 700;
+  font-size: 0.86rem;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--text-muted);
 }
 .stat__value {
-  font-size: 1.5rem;
+  font-family: var(--display);
+  font-size: 1.9rem;
   font-weight: 800;
-  letter-spacing: -0.02em;
+  line-height: 1.1;
   font-variant-numeric: tabular-nums;
 }
 
@@ -976,7 +1112,7 @@ textarea {
 }
 .banner--info {
   background: var(--primary-soft);
-  border-color: rgba(91, 140, 255, 0.35);
+  border-color: color-mix(in srgb, var(--primary) 35%, transparent);
 }
 .banner__title {
   font-weight: 800;
@@ -1104,7 +1240,7 @@ textarea {
     padding: 14px;
   }
   .stat__value {
-    font-size: 1.25rem;
+    font-size: 1.55rem;
   }
 }
 
@@ -1117,71 +1253,118 @@ textarea {
 
 /* ------------------------------------------------------------ home grid -- */
 
-.game-grid {
-  display: grid;
-  gap: 12px;
-  grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
+.home-intro {
+  gap: 10px;
+}
+.home-intro h1 {
+  max-width: 26ch;
+  font-size: clamp(2.1rem, 4.6vw, 3rem);
 }
 
-.game-card {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 16px;
-  border-radius: var(--radius);
-  border: 1px solid var(--border);
-  background: var(--surface);
-  box-shadow: var(--shadow-sm);
-  transition: border-color 0.14s ease, transform 0.14s ease, background 0.14s ease;
-  min-height: 88px;
-}
-.game-card:hover {
-  border-color: var(--primary);
-  background: var(--surface-2);
-  transform: translateY(-2px);
-}
-.game-card__icon {
-  width: 46px;
-  height: 46px;
-  flex: none;
-  border-radius: 12px;
+.game-grid {
   display: grid;
-  place-items: center;
-  font-size: 1.35rem;
-  background: var(--surface-3);
-  border: 1px solid var(--border);
+  gap: 14px;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+}
+
+/* A poster: the game's scene, dark in both themes, with its name across the foot. */
+.game-card {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: flex-end;
+  min-height: 178px;
+  padding: 14px;
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  color: #fff;
+  background: color-mix(in srgb, var(--game) 20%, #0b0f1a);
+  transition: transform 0.18s cubic-bezier(0.2, 1.4, 0.4, 1), box-shadow 0.18s ease;
+}
+.game-card:hover,
+.game-card:focus-visible {
+  transform: translateY(-4px);
+  box-shadow: 0 0 0 3px var(--game), 0 16px 30px -12px color-mix(in srgb, var(--game) 55%, transparent);
+}
+.game-card:active {
+  transform: scale(0.985);
+}
+.game-card__art {
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 34%;
+}
+.game-card__art canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.game-card__art::after {
+  content: '';
+  position: absolute;
+  inset: 55% 0 -1px;
+  background: linear-gradient(transparent, color-mix(in srgb, var(--game) 20%, #0b0f1a));
 }
 .game-card__body {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
   min-width: 0;
 }
 .game-card__title {
-  font-weight: 700;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  font-family: var(--display);
+  font-weight: 800;
+  font-size: 1.6rem;
+  line-height: 1;
 }
 /* "New" beside a game added in the last few weeks (NEW_UNTIL in the registry). */
 .game-card__new {
-  margin-left: 8px;
-  padding: 1px 7px;
-  border-radius: 999px;
-  font-size: 0.68rem;
+  padding: 3px 7px;
+  border-radius: 5px;
+  font-family: var(--font);
+  font-size: 0.74rem;
   font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  vertical-align: 2px;
-  color: #fff;
-  background: linear-gradient(135deg, var(--primary), var(--accent));
+  line-height: 1;
+  color: #0d1017;
+  background: var(--game);
 }
 .game-card__tagline {
-  font-size: 0.84rem;
-  color: var(--text-muted);
-  line-height: 1.4;
+  font-size: 0.9rem;
+  color: rgba(255, 255, 255, 0.8);
+  line-height: 1.32;
 }
-.game-card__go {
-  margin-left: auto;
-  color: var(--text-faint);
-  font-size: 1.1rem;
+.game-card--featured {
+  min-height: 218px;
+}
+.game-card--featured .game-card__title {
+  font-size: 1.95rem;
+}
+.game-grid--start {
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+}
+/* Phones: two to a row, name first. */
+@media (max-width: 560px) {
+  .game-grid,
+  .game-grid--start {
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .game-card,
+  .game-card--featured {
+    min-height: 184px;
+    padding: 11px;
+  }
+  .game-card__title,
+  .game-card--featured .game-card__title {
+    font-size: 1.4rem;
+  }
+  .game-card__tagline {
+    font-size: 0.84rem;
+  }
 }
 
 /* ------------------------------------------------------------ country tag -- */
@@ -1363,19 +1546,7 @@ textarea {
 
 /* Home: "Start here" and "More games" (19 Dec 2026). */
 .home-section__title {
-  font-size: 1.05rem;
   margin: 0 0 2px;
-}
-.game-card--featured {
-  border-color: color-mix(in srgb, var(--primary) 40%, var(--border));
-  background:
-    radial-gradient(360px 140px at 0% 0%, var(--primary-soft), transparent 70%),
-    var(--surface);
-}
-.game-card--featured .game-card__icon {
-  width: 52px;
-  height: 52px;
-  font-size: 1.55rem;
 }
 
 /* --------------------------------------------------------------- account -- */

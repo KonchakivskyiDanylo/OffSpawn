@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
-import { Link } from 'react-router-dom';
 import { useOpen } from '@/analytics/client';
+import { GameCard } from '@/components/GameArt';
 import { ModePicker } from '@/components/EventMode';
 import { loadDailySet } from '@/daily/client';
 import { DAILY_START } from '@/daily/day';
@@ -10,7 +10,6 @@ import { useCountdown, useToday } from '@/daily/useDay';
 import { usePlayMode } from '@/daily/useDailyRound';
 import { loadRoster } from '@/data/liquipedia/roster';
 import { DeepCutHomeCard } from '@/games/deep-cut/HomeCard';
-import { FarOutHomeCard } from '@/games/far-out/HomeCard';
 import { getGame, HOME_GROUPS, NEW_UNTIL, START_HERE, VISIBLE_GAMES, type GameMeta } from '@/games/registry';
 import { localDay } from '@/lib/streak';
 import { HOME_META, usePageMeta } from '@/lib/seo';
@@ -41,8 +40,8 @@ function usePrefetch(today: string, daily: boolean) {
   }, [today, daily]);
 }
 
-/** The site's own dailies have a card each at the top, so they are not in the grids too. */
-const OWN_CARD = new Set(['deep-cut', 'far-out']);
+/** Deep Cut has its own card at the top, so it is not in the grids too. */
+const OWN_CARD = new Set(['deep-cut']);
 
 const won = (outcome: string) => outcome === 'won' || outcome === 'cleared';
 
@@ -82,7 +81,7 @@ export function Home() {
   if (!daily) {
     return (
       <div className="page stack-lg">
-        <section className="stack" style={{ paddingTop: 12 }}>
+        <section className="stack home-intro">
           <h1>How well do you actually know competitive Fortnite?</h1>
           <p className="muted" style={{ maxWidth: '60ch' }}>
             Puzzles built on the real competitive record — FNCS grand finals, the World Cup, the LANs and
@@ -98,7 +97,6 @@ export function Home() {
 
         {/* The one daily, above everything (the user, 20 Dec 2026: "do it in the beginning of the website"). */}
         <DeepCutHomeCard />
-        <FarOutHomeCard />
 
         <ModePicker />
 
@@ -128,7 +126,7 @@ export function Home() {
 
   return (
     <div className="page stack-lg">
-      <section className="stack" style={{ paddingTop: 12 }}>
+      <section className="stack home-intro">
         <h1>How well do you actually know competitive Fortnite?</h1>
         <p className="muted" style={{ maxWidth: '60ch' }}>
           A new set of puzzles every day, built on the real competitive record — FNCS grand finals, the
@@ -138,7 +136,6 @@ export function Home() {
       </section>
 
       <DeepCutHomeCard />
-      <FarOutHomeCard />
 
       <ModePicker />
 
@@ -168,35 +165,25 @@ export function Home() {
             // fortnitedle today, it will show on fortnitedle 1 day streak but not for other games").
             const { streak } = gameStats(log, today);
             return (
-              <Link
+              <GameCard
                 key={game.id}
-                to={`/game/${game.slug}`}
-                className={`game-card${done ? ' game-card--done' : ''}`}
-              >
-                <span className="game-card__icon" aria-hidden="true">
-                  {game.icon}
-                </span>
-                <span className="game-card__body">
-                  <span className="game-card__title">{game.title}</span>
-                  <span className="game-card__tagline">{game.tagline}</span>
-                  {streak > 0 ? (
-                    <span className="game-card__streak">
-                      🔥 {streak}-day streak
-                    </span>
-                  ) : null}
-                </span>
-                {done ? (
-                  <span
-                    className={`game-card__done${won(done.outcome) ? '' : ' game-card__done--lost'}`}
-                    title="Played today"
-                  >
-                    {won(done.outcome) ? '✓ ' : ''}
-                    {done.score}
-                  </span>
-                ) : (
-                  <span className="game-card__play">Play</span>
-                )}
-              </Link>
+                game={game}
+                done={Boolean(done)}
+                badge={
+                  <>
+                    {streak > 0 ? <span className="game-card__streak">🔥 {streak}-day streak</span> : null}
+                    {done ? (
+                      <span
+                        className={`game-card__done${won(done.outcome) ? '' : ' game-card__done--lost'}`}
+                        title="Played today"
+                      >
+                        {won(done.outcome) ? '✓ ' : ''}
+                        {done.score}
+                      </span>
+                    ) : null}
+                  </>
+                }
+              />
             );
           })}
         </div>
@@ -253,32 +240,15 @@ function MoreGames({ others }: { others: readonly GameMeta[] }) {
           </div>
           <div className="game-grid">
             {section.games.map((game) => (
-              <GameCard key={game.id} game={game} isNew={(NEW_UNTIL[game.id] ?? '') > today} />
+              <GameCard
+                key={game.id}
+                game={game}
+                badge={(NEW_UNTIL[game.id] ?? '') > today ? <span className="game-card__new">New</span> : null}
+              />
             ))}
           </div>
         </section>
       ))}
     </>
-  );
-}
-
-/** A game's card, for the games that are not a daily puzzle. */
-function GameCard({ game, featured = false, isNew = false }: { game: GameMeta; featured?: boolean; isNew?: boolean }) {
-  return (
-    <Link to={`/game/${game.slug}`} className={`game-card${featured ? ' game-card--featured' : ''}`}>
-      <span className="game-card__icon" aria-hidden="true">
-        {game.icon}
-      </span>
-      <span className="game-card__body">
-        <span className="game-card__title">
-          {game.title}
-          {isNew ? <span className="game-card__new">New</span> : null}
-        </span>
-        <span className="game-card__tagline">{game.tagline}</span>
-      </span>
-      <span className="game-card__go" aria-hidden="true">
-        →
-      </span>
-    </Link>
   );
 }

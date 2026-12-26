@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { effective, type PoolChoice } from '@/games/shared/pool';
+import { celebrate } from '@/lib/celebrate';
 import { logRound } from '@/lib/play-log';
 import { markPlayed } from '@/lib/streak';
 import {
@@ -146,6 +147,8 @@ export function useRoundRecorder<G extends GameId>(
     if (sent.current) return;
     sent.current = true;
     const { title, data, setup, outcome, r } = latest.current();
+    // Every game's finish comes through here, so a win looks the same in all of them.
+    if (outcome === 'won') celebrate(game);
     // The player's own copy, for "Your stats" (`lib/play-log`): kept whether or not rounds are sent.
     const fields = r as { score?: unknown; points?: unknown; hints?: unknown };
     const score = typeof fields.score === 'number' ? fields.score : fields.points; // Deep Cut scores `points`

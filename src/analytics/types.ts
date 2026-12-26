@@ -51,8 +51,6 @@ export const GAME_IDS = [
   // From 20 Dec 2026.
   'trivia',
   'deep-cut',
-  // From 26 Dec 2026.
-  'far-out',
 ] as const;
 
 export type GameId = (typeof GAME_IDS)[number];
@@ -255,11 +253,6 @@ export interface GamePayloads {
     tries?: { name: string; correct: boolean }[];
     pick?: Ref | null;
     share?: number;
-  };
-  /** Far Out: the flight's points, and per question the answer, the rarer one tried after it, and whether that paid. */
-  'far-out': {
-    points: number;
-    rounds: { question: Ref; first: string | null; second: string | null; pushed: boolean; won?: boolean; points: number }[];
   };
 }
 

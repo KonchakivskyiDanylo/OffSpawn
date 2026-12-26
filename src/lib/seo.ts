@@ -28,8 +28,8 @@ export interface PageMeta {
 }
 
 export const HOME_META: PageMeta = {
-  // "Krillion-style" describes two of the games; the site is not Krillion and does not take its name.
-  title: 'OffSpawn: Fortnite puzzles and Krillion-style daily games',
+  // "Krillion-style" describes Deep Cut; the site is not Krillion and does not take its name.
+  title: 'OffSpawn: competitive Fortnite puzzles and a Krillion-style daily',
   description:
     'Free puzzle games: guess competitive Fortnite pros from their results, teammates and earnings, or play a Krillion-style daily where the rarest answers score most. No sign-up.',
   path: '/',
