@@ -1,9 +1,10 @@
 # OffSpawn — competitive Fortnite puzzles
 
-Browser puzzle games built around competitive Fortnite players — nineteen
-built, seven on the site. No accounts and no monetisation: the games run in the browser
-on data from Liquipedia, and a small Node server (`server/index.ts`)
-serves the site and records anonymous round stats and support requests.
+Twenty-five browser puzzle games built around competitive Fortnite players, all
+of them on the site. No monetisation, and no account needed to play: the games
+run in the browser on data from Liquipedia, and a small Node server
+(`server/index.ts`) serves the site, records anonymous round stats and support
+requests, and keeps Deep Cut's leaderboard and the accounts on it.
 
 Player data comes from [Liquipedia](https://liquipedia.net/fortnite) and is
 reused and modified under [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/us/),
@@ -21,10 +22,11 @@ npm run dev:all      # the site on http://localhost:5173 and its API on :3000
 | `npm run dev:all` | The site and the API together in one terminal, output tagged `site` / `api`, Ctrl+C stops both. The API runs with `ADMIN_OPEN=1`, so `/analytics` opens without a password, and the site with `VITE_RECORD=1`, so rounds you play land on it (in `server/.data`, this machine only) |
 | `npm run build` | Typecheck + production build to `dist/` |
 | `npm run typecheck` | TypeScript only |
+| `npm run check` | Every check below and one per newer game, a few at a time. What GitHub Actions runs. `npm run check -- trivia server` runs only those |
 | `npm run check:games` | Drives every game, hidden ones included, through a full round headlessly. Career Path and Who Are Ya report SKIPPED until their generated files exist |
 | `npm run api` | The server (`server/`), for the analytics and support endpoints. Run beside `npm run dev`; `/api` is proxied to it |
 | `npm start` | The production server: `dist/` plus the API. What Heroku runs |
-| `npm run check:server` | Starts the server on a spare port with a throwaway store and checks every endpoint |
+| `npm run check:server` | Starts the server on a spare port with a throwaway store and checks every endpoint. With `CHECK_DATABASE_URL` set to an empty Postgres database it uses that, like the live site |
 
 Every game reads the Liquipedia
 export, and `scripts/build_data.py` builds every data file from the raw
@@ -113,7 +115,7 @@ screen meant two different things.
 
 ### One data source
 
-All ten games read the **Liquipedia export** in
+Every game reads the **Liquipedia export** in
 `liquipedia_data/clean_data/fortnite/`, in place, with no build step.
 
 | file | rows | read by |
@@ -122,7 +124,7 @@ All ten games read the **Liquipedia export** in
 | `career_path.json` | 187 majors; every player with one (1,175 with five or more) | Career Path |
 | `teammates.json` | 39,038 pairs, 5,490 players, 50 kept each | Who Are Ya, List |
 | `orgs.json` | 984 orgs | Griefer, Tic Tac Toe, Connections, Tenite, Org Chart |
-| `bios.json` | real names and dated organisation stints | IRL, Org Chart, Transfer Window, Rewind (hidden games) |
+| `bios.json` | real names and dated organisation stints | IRL, Org Chart, Transfer Window, Rewind |
 | `facts.json` | per-player career facts | Griefer, Tic Tac Toe, Connections, List, Who Are Ya |
 | `rankings.json` | ~290 precomputed leaderboards, plus the event names the paydays boards are answered from | Tenite |
 | `pools.json` | event-qualified fields | every game's setup step |
@@ -390,10 +392,11 @@ always opens closed, so nobody lands on a covered page.
 
 Social links live in `SOCIALS` at the top of `src/components/Footer.tsx`. An
 entry with an empty `href` is skipped, so fill in the ones you have and the rest
-stay hidden. There are no Terms or Privacy pages yet; add them as routes in
-`App.tsx` and link them from the footer's `site-footer__links` nav.
+stay hidden. Privacy is at `/privacy`. There is no Terms page yet; add it as a route in
+`App.tsx` and link it from the footer's `site-footer__links` nav.
 
-## Not in V1
+## Accounts and the leaderboard
 
-No leaderboards, no accounts, no daily puzzles, no monetisation. Best scores are
-per-device via `localStorage`.
+Deep Cut has a daily leaderboard, and being on it takes an account: a nickname,
+a password and a recovery code, no email (`server/accounts.ts`). Best scores,
+streaks and stats are still per-device via `localStorage`, account or not.

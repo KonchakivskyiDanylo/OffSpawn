@@ -18,9 +18,13 @@ import {
 import { addDays, DAILY_START, dayKey, isDayKey } from '@/daily/day';
 import { DAILY_FROM, DAILY_GAMES, gamesOn, unfrozen, unpinned, type DailyGame, type DailySet } from '@/daily/types';
 import { Socials } from '@/data/socials';
+import { nameKey } from '@/games/deep-cut/names';
 import { movedPath } from '@/games/moved';
 import { SITE_HOST, SITE_URL } from '@/lib/site';
+import { accountOf, deleteAccount, logIn, logOut, recover, signUp } from './accounts';
 import { dataStatus } from './data-status';
+import { answerRound, boardFor, dayCounts, joinBoard, leaveBoard, mustBeOpen, removeName, startRound } from './deep-cut';
+import { HttpError } from './http-error';
 import { refreshSocials, scheduleSocials, servedSocials, socialsStatus, startTwitchLogin } from './socials';
 import { hourKey, openStore, type PageChange } from './store';
 
@@ -35,9 +39,18 @@ import { hourKey, openStore, type PageChange } from './store';
  *                       that day's daily puzzles, made on first request and kept
  *                       (anyone; never a day after today)
  *   GET  /api/deep-cut/<day>
+ *                       Deep Cut's picks that day, a set per question (anyone)
+ *   POST /api/deep-cut/<day>/start
  *   POST /api/deep-cut/<day>
- *                       Deep Cut's picks that day, read or one added (anyone;
- *                       picks for today or yesterday only)
+ *                       a dive's question came on screen; its answer (anyone;
+ *                       today or yesterday only)
+ *   GET  /api/deep-cut/<day>/board
+ *   POST /api/deep-cut/<day>/board
+ *                       the day's leaderboard; the same with your dive marked,
+ *                       after joining with it (logged in) or taking it off
+ *   GET, DELETE /api/account
+ *   POST /api/account/signup, login, recover, logout
+ *                       player accounts, for the leaderboard (see accounts.ts)
  *   GET  /api/socials   YouTube subscribers and Twitch followers, fresh ones only
  *                       (anyone; see socials.ts)
  *   POST /api/liquipedia/<secret>
@@ -47,7 +60,7 @@ import { hourKey, openStore, type PageChange } from './store';
  *                       by the same query string; the inbox; the errors; and
  *                       the webhook's pings, for the data updater
  *
- * No framework: seven routes and a static folder do not need one, and one
+ * No framework: a few routes and a static folder do not need one, and one
  * dependency (`pg`) is easier to keep current than twelve.
  *
  * Configuration, all environment variables:
@@ -84,12 +97,19 @@ const store = await openStore();
 /**
  * A fixed window per client and bucket. The address is only ever a key in
  * this map, for as long as the window lasts — it is never written down.
+ *
+ * The last address in `x-forwarded-for` is the one Heroku's router adds; any
+ * before it is whatever the caller typed, and reading the first let anyone
+ * step round every limit here with a made-up one.
  */
 const windows = new Map<string, { count: number; resets: number }>();
 
 function allowed(req: IncomingMessage, bucket: string, max: number, minutes: number): boolean {
-  const forwarded = String(req.headers['x-forwarded-for'] ?? '').split(',')[0].trim();
-  const key = `${bucket}|${forwarded || req.socket.remoteAddress || '?'}`;
+  const forwarded = String(req.headers['x-forwarded-for'] ?? '').split(',').pop()!.trim();
+  return within(`${bucket}|${forwarded || req.socket.remoteAddress || '?'}`, max, minutes);
+}
+
+function within(key: string, max: number, minutes: number): boolean {
   const now = Date.now();
   const entry = windows.get(key);
   if (!entry || entry.resets < now) {
@@ -104,15 +124,6 @@ function allowed(req: IncomingMessage, bucket: string, max: number, minutes: num
 }
 
 // ----------------------------------------------------------------- helpers --
-
-class HttpError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
 
 async function readJson(req: IncomingMessage, limit: number): Promise<unknown> {
   const chunks: Buffer[] = [];
@@ -164,27 +175,6 @@ function send(res: ServerResponse, status: number, body?: unknown, headers: Reco
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
-
-// --------------------------------------------------------------- deep cut --
-
-/** Different player ids one day may collect; a question's right answers are at most 120. */
-const DEEP_CUT_MAX_FIELDS = 400;
-
-/**
- * A Liquipedia page name, as the roster's ids are: letters in any script,
- * digits, spaces and `()-._'`. Never `__proto__` and friends.
- */
-const isPickId = (value: unknown): value is string =>
-  typeof value === 'string' &&
-  value.length > 0 &&
-  value.length <= 80 &&
-  !value.startsWith('__') &&
-  /^[\p{L}\p{N} ()\-._']+$/u.test(value);
-
-/** A day's counts as the game reads them. */
-function deepCutCounts(picks: Record<string, number>): { total: number; picks: Record<string, number> } {
-  return { total: Object.values(picks).reduce((a, b) => a + b, 0), picks };
-}
 
 // ------------------------------------------------------------------- admin --
 
@@ -444,33 +434,57 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
     return send(res, 200, await dailySet(day), { 'cache-control': 'public, max-age=60' });
   }
 
-  // ---- Deep Cut: how many players picked each right answer to a day's question.
-  // A count per day and player id, nothing else — no time, no address. Someone
-  // can send a pick twice (a second browser, a script); the limit below and the
-  // prior the game blends in keep one person from moving a day much.
-  const deepCut = /^(GET|POST) \/api\/deep-cut\/([^/]+)$/.exec(route);
+  // ---- Deep Cut: picks per question, and the day's leaderboard — see deep-cut.ts.
+  const deepCut = /^(GET|POST) \/api\/deep-cut\/([^/]+)(?:\/(start|board))?$/.exec(route);
   if (deepCut) {
-    const day = decodeURIComponent(deepCut[2]);
+    const [, method, rawDay, part] = deepCut;
+    const day = decodeURIComponent(rawDay);
     if (!isDayKey(day)) throw new HttpError(400, 'Not a day');
-    const key = `deep-cut:${day}`;
-    if (deepCut[1] === 'GET') {
+    if (method === 'GET') {
+      if (part === 'start') throw new HttpError(404, 'No such route');
       if (SECURE && day > dayKey()) throw new HttpError(404, 'Not out yet');
       if (!allowed(req, 'deep-cut-read', 240, 10)) throw new HttpError(429, 'Slow down');
-      return send(res, 200, deepCutCounts(await store.counts(key)), { 'cache-control': 'public, max-age=30' });
+      const body = part === 'board' ? await boardFor(store, day) : await dayCounts(store, day);
+      return send(res, 200, body, { 'cache-control': 'public, max-age=30' });
     }
-    // Today's question, or yesterday's for someone who opened it before midnight.
-    if (day !== dayKey() && day !== addDays(dayKey(), -1)) throw new HttpError(400, 'That day takes no more picks');
-    if (!allowed(req, 'deep-cut', 20, 10)) throw new HttpError(429, 'Slow down');
+    mustBeOpen(day);
+    // A dive is seven starts and seven answers; the rest is room for a classroom behind one address.
+    if (!allowed(req, `deep-cut-${part ?? 'pick'}`, 210, 10)) throw new HttpError(429, 'Slow down');
     const body = await readJson(req, 512);
-    if (!isObject(body) || !isPickId(body.pick)) throw new HttpError(400, 'Not a pick');
-    const pick = body.pick;
-    const kept = await store.counts(key);
-    // A day's answers are a few dozen players: past this many different ids it is junk.
-    if (!Object.hasOwn(kept, pick) && Object.keys(kept).length >= DEEP_CUT_MAX_FIELDS) {
-      throw new HttpError(422, 'Too many different picks today');
+    if (!isObject(body)) throw new HttpError(400, 'Not a dive');
+    if (part === 'start') {
+      await startRound(store, day, body);
+      return send(res, 204);
     }
-    await store.bump(key, pick);
-    return send(res, 200, deepCutCounts({ ...kept, [pick]: (kept[pick] ?? 0) + 1 }));
+    if (part === 'board') {
+      if (body.join === true) await joinBoard(store, day, body.run, await accountOf(store, req));
+      if (body.join === false) await leaveBoard(store, day, body.run);
+      return send(res, 200, await boardFor(store, day, body.run));
+    }
+    return send(res, 200, await answerRound(store, day, body));
+  }
+
+  // ---- Player accounts — see accounts.ts.
+  if (route === 'GET /api/account') {
+    return send(res, 200, { name: (await accountOf(store, req))?.name ?? null });
+  }
+  if (route === 'POST /api/account/logout') {
+    return send(res, 204, undefined, { 'set-cookie': await logOut(store, req, SECURE) });
+  }
+  const enter = /^POST \/api\/account\/(signup|login|recover)$/.exec(route)?.[1];
+  if (enter || route === 'DELETE /api/account') {
+    // Every one of these runs a slow password hash, so they share one limit per address.
+    if (!allowed(req, 'account', 20, 15)) throw new HttpError(429, 'Too many tries. Wait fifteen minutes');
+    const body = await readJson(req, 2_048);
+    if (!isObject(body)) throw new HttpError(400, 'Not an account');
+    if (!enter) return send(res, 204, undefined, { 'set-cookie': await deleteAccount(store, req, body, SECURE) });
+    // And per name, so many addresses together cannot go on guessing one player's password.
+    if (enter !== 'signup' && !within(`account-name|${nameKey(String(body.name).trim())}`, 60, 60)) {
+      throw new HttpError(429, 'Too many tries for that nickname. Wait an hour');
+    }
+    const action = { signup: signUp, login: logIn, recover }[enter as 'signup' | 'login' | 'recover'];
+    const entered = await action(store, body, SECURE);
+    return send(res, 200, entered.body, { 'set-cookie': entered.cookie });
   }
 
   // ---- The site's settings the dashboard edits (`SETTINGS`): anyone may read them.
@@ -558,17 +572,25 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
   const scope = { days, filter: parseFilter(url.searchParams) };
 
   if (route === 'GET /api/admin/dashboard') {
+    // Whole rounds only for the one game asked about: the overview counts, and
+    // the tables of what happened are on each game's own page.
     const since = readSince(days);
-    return send(res, 200, aggregate(await store.rounds(since), { ...scope, funnel: await store.funnel(since) }));
+    const { game } = scope.filter;
+    const [heads, funnel, detail] = await Promise.all([
+      store.roundHeads(since),
+      store.funnel(since),
+      game ? store.rounds(since, game) : [],
+    ]);
+    return send(res, 200, aggregate(heads, { ...scope, funnel, detail }));
   }
   if (route === 'GET /api/admin/players') {
     const since = days > 0 ? new Date(Date.now() - days * 86_400_000) : undefined;
-    return send(res, 200, playerIndex(await store.rounds(since), scope));
+    return send(res, 200, await playerIndex(() => store.roundPages(since), scope));
   }
   const lens = /^GET \/api\/admin\/players\/(.+)$/.exec(route);
   if (lens) {
     const since = days > 0 ? new Date(Date.now() - days * 86_400_000) : undefined;
-    return send(res, 200, playerLens(await store.rounds(since), decodeURIComponent(lens[1]), scope));
+    return send(res, 200, await playerLens(() => store.roundPages(since), decodeURIComponent(lens[1]), scope));
   }
   // The daily schedule — see `schedule` above.
   if (route === 'GET /api/admin/daily') {
@@ -677,6 +699,18 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
     return send(res, 200, await store.pageChanges(after, 5_000));
   }
 
+  // Deep Cut's leaderboard, whole, and taking a name off it.
+  const deepCutBoard = /^(GET|DELETE) \/api\/admin\/deep-cut\/([^/]+)$/.exec(route);
+  if (deepCutBoard) {
+    const day = decodeURIComponent(deepCutBoard[2]);
+    if (!isDayKey(day)) throw new HttpError(400, 'Not a day');
+    if (deepCutBoard[1] === 'DELETE') {
+      const body = await readJson(req, 512);
+      if (!isObject(body) || !(await removeName(store, day, body.name, body.ban === true))) throw new HttpError(404, 'Not on that board');
+    }
+    return send(res, 200, await boardFor(store, day, undefined, Infinity));
+  }
+
   const status = /^POST \/api\/admin\/support\/(\d+)$/.exec(route);
   if (status) {
     const body = await readJson(req, 1_024);
@@ -761,7 +795,7 @@ async function serveStatic(req: IncomingMessage, res: ServerResponse, url: URL):
     file = path.join(file, 'index.html');
   } else if (!found?.isFile()) {
     file = path.join(DIST, 'index.html');
-    if (!/^\/analytics(\/|$)/.test(url.pathname)) status = 404;
+    if (!/^\/(analytics|account)(\/|$)/.test(url.pathname)) status = 404;
   }
   if (!(await stat(file).catch(() => null))) {
     res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }).end('No build yet — run `npm run build`.');
@@ -813,9 +847,26 @@ function canonicalTarget(req: IncomingMessage, url: URL): string | null {
   return SITE_URL + (movedPath(url.pathname, url.search) ?? `${url.pathname}${url.search}`);
 }
 
-createServer(async (req, res) => {
-  const url = new URL(req.url ?? '/', 'http://local');
+/**
+ * The address asked for. Put after a host rather than resolved against one:
+ * `new URL('//', base)` reads the slashes as the start of a host name and
+ * throws, and until 24 Dec 2026 it did so outside the `try` below, so one
+ * `GET //` ended the process.
+ */
+function addressOf(req: IncomingMessage): URL {
   try {
+    const url = new URL(`http://local${req.url ?? '/'}`);
+    decodeURIComponent(url.pathname);
+    if (url.host === 'local') return url;
+  } catch {
+    /* refused below */
+  }
+  throw new HttpError(400, 'Not an address');
+}
+
+createServer(async (req, res) => {
+  try {
+    const url = addressOf(req);
     const canonical = canonicalTarget(req, url);
     if (canonical) {
       res.writeHead(301, { location: canonical, 'cache-control': 'public, max-age=86400' }).end();

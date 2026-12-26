@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { sendStart, useRoundRecorder } from '@/analytics/client';
 import { CountryBadge } from '@/components/CountryBadge';
@@ -10,11 +10,12 @@ import { addDays, shortDate } from '@/daily/day';
 import { useCountdown, useToday } from '@/daily/useDay';
 import type { RosterPlayer } from '@/data/liquipedia/roster';
 import { useFacts } from '@/data/liquipedia/useFacts';
+import { useOrgs } from '@/data/liquipedia/useOrgs';
 import { useRoster } from '@/data/liquipedia/useRoster';
 import { getGame, START_HERE, type GameMeta } from '@/games/registry';
 import { plural } from '@/lib/format';
 import { useLocalState } from '@/lib/storage';
-import { fetchCounts, sendPick, useCounts } from './counts';
+import { newRun, sendPick, sendStart as sendRoundStart, useCounts } from './counts';
 import {
   answersFor,
   board,
@@ -28,14 +29,32 @@ import {
   type DeepCutData,
   type Row,
 } from './engine';
-import { FRESH, isOut, isOver, shareLine, TRIES, type DayState } from './play';
-import { deepCutLabel, deepCutNumber, questionFor, questionText, stateKey, type Question } from './questions';
+import {
+  begin,
+  depth,
+  FRESH,
+  hasStarted,
+  isOver,
+  MAX_TOTAL,
+  miss,
+  rescore,
+  SECONDS,
+  settle,
+  shareLines,
+  tierOf,
+  timeLeft,
+  totalOf,
+  type DayState,
+  type RoundResult,
+} from './play';
+import { deepCutLabel, deepCutNumber, questionsFor, questionText, ROUNDS, stateKey, type Question } from './questions';
+import { Leaderboard } from './Leaderboard';
 import './deep-cut.css';
 
 const meta = getGame('deep-cut')!;
 
 /** "13%", "<1%", "100%". */
-export function percent(share: number): string {
+function percent(share: number): string {
   if (share >= 0.995) return '100%';
   if (share > 0 && share < 0.01) return '<1%';
   return `${Math.round(share * 100)}%`;
@@ -44,185 +63,321 @@ export function percent(share: number): string {
 export default function DeepCutGame() {
   const { roster, error: rosterError } = useRoster();
   const { facts, error: factsError } = useFacts();
+  const { orgs, error: orgsError } = useOrgs();
+  const data = useMemo(() => (roster && facts && orgs ? { roster, facts, orgs } : null), [roster, facts, orgs]);
   return (
-    <LiquipediaGate error={rosterError ?? factsError} ready={Boolean(roster && facts)}>
-      {roster && facts ? <Game data={{ roster, facts }} /> : null}
+    <LiquipediaGate error={rosterError ?? factsError ?? orgsError} ready={Boolean(data)}>
+      {data ? <Today data={data} /> : null}
     </LiquipediaGate>
   );
 }
 
-function Game({ data }: { data: DeepCutData }) {
-  const day = useToday();
-  const question = useMemo(() => questionFor(day), [day]);
-  const answers = useMemo(() => answersFor(question, data, day), [question, data, day]);
-  const right = useMemo(() => new Set(answers.map((a) => a.player.id)), [answers]);
+/**
+ * The day being played. Midnight does not take a dive away: the day only moves
+ * on by itself while nothing of the old one has been played.
+ */
+function Today({ data }: { data: DeepCutData }) {
+  const today = useToday();
+  const [day, setDay] = useState(today);
+  const [state] = useLocalState<DayState>(stateKey(day), FRESH);
+  const untouched = !hasStarted(state);
+  useEffect(() => {
+    if (untouched) setDay(today);
+  }, [today, untouched]);
+  return <Game key={day} data={data} day={day} onToday={day === today ? null : () => setDay(today)} />;
+}
+
+function Game({ data, day, onToday }: { data: DeepCutData; day: string; onToday: (() => void) | null }) {
+  const questions = useMemo(() => questionsFor(day), [day]);
   const people = useMemo(() => new Map(data.roster.players.map((p) => [p.id, p])), [data.roster]);
   const label = deepCutLabel(day);
   const [state, setState] = useLocalState<DayState>(stateKey(day), FRESH);
   const over = isOver(state);
-  const [counts, setCounts] = useCounts(day, over);
+  /** Whether the seventh answer has been read and the results asked for; a finished day reopens on them. */
+  const [summary, setSummary] = useState(over);
   const [scoring, setScoring] = useState(false);
-  // Only a round finished on this page load is recorded: reopening a played day just shows it.
+  // Only a dive finished on this page load is recorded: reopening a played day just shows it.
   const [endedHere, setEndedHere] = useState(false);
-  const text = questionText(question);
+  const asking = state.deadline !== null;
+  const round = asking ? state.rounds.length : state.rounds.length - 1;
+  const question = questions[Math.max(0, round)];
+  const answers = useMemo(() => answersFor(question, data, day), [question, data, day]);
+  const right = useMemo(() => new Set(answers.map((a) => a.player.id)), [answers]);
 
-  /** Scores `id` against `got` (the day's counts with your pick in them), or the prior alone. */
-  const settle = (prev: DayState, id: string, got: Counts | null): DayState => {
-    const used = got ?? withPick(NO_COUNTS, id);
-    const share = shareOf(id, answers, used);
-    return { ...prev, pick: id, points: pointsFor(share), share, live: Boolean(got) };
+  const start = () => {
+    // Once a day, at the first question: it also keeps the site-wide play streak.
+    if (!hasStarted(state)) sendStart('deep-cut', true);
+    const run = state.run ?? newRun();
+    setState((prev) => begin(prev, Date.now(), run));
+    sendRoundStart(day, run, state.rounds.length);
   };
 
-  // A pick made but not scored — the tab closed while the request was out. Scored
-  // from what the server has now, counting the pick once whether or not it arrived.
-  const resumed = useRef(false);
-  useEffect(() => {
-    if (resumed.current || !state.pick || state.points !== null) return;
-    resumed.current = true;
-    const id = state.pick;
-    void fetchCounts(day).then((got) => {
-      const used = got && got.picks[id] ? got : got ? withPick(got, id) : null;
-      setCounts(used);
-      setState((prev) => settle(prev, id, used));
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state.pick, state.points, day]);
+  const finish = useCallback(
+    (answer: Omit<RoundResult, 'misses'> | null) => {
+      setState((prev) => settle(prev, answer));
+      if (round === ROUNDS - 1) setEndedHere(true);
+    },
+    [setState, round],
+  );
+  const onTimeout = useCallback(() => finish(null), [finish]);
 
   const onPick = async (player: RosterPlayer) => {
-    if (over || scoring || isOut(state) || state.tries.some((t) => t.id === player.id)) return;
-    // Once a day, at the first name tried: it also keeps the site-wide play streak.
-    if (state.tries.length === 0) sendStart('deep-cut', true);
-    const correct = right.has(player.id);
-    const tries = [...state.tries, { id: player.id, correct }];
-    if (!correct) {
-      const out = tries.length >= TRIES;
-      setState({ ...state, tries, ...(out ? { points: 0, share: null, live: false } : {}) });
-      if (out) setEndedHere(true);
+    if (!asking || timeLeft(state, Date.now()) <= 0) return;
+    if (!right.has(player.id)) {
+      setState((prev) => miss(prev, player.id));
       return;
     }
-    // This page scores its own pick: the resume above is for one left unscored by an earlier visit.
-    resumed.current = true;
+    // Settled at once on the prior, so closing the tab now loses nothing; the live score follows.
+    const alone = shareOf(player.id, answers, withPick(NO_COUNTS, player.id));
     setScoring(true);
-    setState({ ...state, tries, pick: player.id });
-    const got = await sendPick(day, player.id);
-    setCounts(got);
-    setState((prev) => settle(prev, player.id, got));
+    finish({ pick: player.id, points: pointsFor(alone), share: alone, live: false });
+    const got = state.run ? await sendPick(day, state.run, round, player.id) : null;
+    if (got) setState((prev) => rescore(prev, round, got.points, got.share));
     setScoring(false);
-    setEndedHere(true);
   };
 
-  useRoundRecorder('deep-cut', endedHere && over, () => {
-    const pick = state.pick ? people.get(state.pick) : undefined;
-    return {
-      title: `Deep Cut ${label} — ${text}`,
-      data: data.facts.generated,
-      setup: { daily: day },
-      outcome: state.pick ? 'won' : 'lost',
-      r: {
-        day,
-        question: { id: question.id, name: text },
-        tries: state.tries.map((t) => ({ name: people.get(t.id)?.name ?? t.id, correct: t.correct })),
-        pick: pick ? { id: pick.id, name: pick.name } : null,
-        points: state.points ?? 0,
-        ...(state.share !== null ? { share: Number(state.share.toFixed(4)) } : {}),
-      },
-    };
-  });
-
-  const tried = useMemo(() => new Set(state.tries.map((t) => t.id)), [state.tries]);
-  const left = TRIES - state.tries.length;
-  const last = state.tries[state.tries.length - 1];
-  const lastPlayer = last ? people.get(last.id) : undefined;
+  // After the last score is in, so the record carries the live one.
+  useRoundRecorder('deep-cut', endedHere && over && !scoring, () => ({
+    title: `Deep Cut ${label}`,
+    data: data.facts.generated,
+    setup: { daily: day },
+    outcome: 'cleared',
+    r: {
+      day,
+      points: totalOf(state),
+      rounds: state.rounds.map((r, i) => {
+        const pick = r.pick ? people.get(r.pick) : undefined;
+        return {
+          question: { id: questions[i].id, name: questionText(questions[i]) },
+          pick: pick ? { id: pick.id, name: pick.name } : null,
+          points: r.points,
+          misses: r.misses.map((id) => people.get(id)?.name ?? id),
+          ...(r.share !== null ? { share: Number(r.share.toFixed(4)) } : {}),
+        };
+      }),
+    },
+  }));
 
   return (
     <GameShell game={meta}>
       <div className="stack dc-play">
-        <section className="card dc-question" aria-labelledby="dc-question">
-          <div className="dc-question__top">
-            <span className="dc-kicker">
-              Deep Cut {label} · {shortDate(day)}
-            </span>
-            <span className="dc-kicker dc-kicker--muted">{plural(answers.length, 'right answer')}</span>
-          </div>
-          <h2 id="dc-question" className="dc-question__text">
-            {text}
-          </h2>
-          {!over && !scoring ? (
-            <p className="small muted dc-question__hint">
-              Every right answer scores. The fewer people name the same player, the more it scores.
-            </p>
-          ) : null}
-        </section>
-
-        {answers.length === 0 ? (
-          <p className="small muted center">Today’s question has no answers in this data. Come back tomorrow.</p>
-        ) : over ? (
-          <End
-            day={day}
-            label={label}
-            state={state}
-            answers={answers}
-            counts={counts}
-            people={people}
-            data={data}
-            question={question}
-          />
+        {!hasStarted(state) ? (
+          <Intro label={label} day={day} onStart={start} />
+        ) : over && summary ? (
+          <End day={day} label={label} state={state} questions={questions} people={people} data={data} onToday={onToday} />
         ) : (
-          <div className="stack-sm">
-            <TryDots state={state} />
-            <p
-              className={`small center dc-feedback${last && !last.correct ? ' dc-feedback--wrong' : ''}`}
-              aria-live="polite"
-            >
-              {scoring
-                ? 'Counting today’s picks…'
-                : last && !last.correct && lastPlayer
-                  ? `✗ ${standing(question, lastPlayer, data, day)}. ${plural(left, 'try', 'tries')} left.`
-                  : `${plural(left, 'try', 'tries')} to name a right answer. Your first right one is your pick.`}
-            </p>
-            <PlayerSearch
-              players={data.roster.players}
-              exclude={tried}
-              onPick={(player) => void onPick(player)}
-              placeholder="Name a player…"
-              buttonLabel="Lock in"
-              disabled={scoring}
-              autoFocus
-            />
-            {state.tries.some((t) => !t.correct) ? (
-              <ul className="list-reset dc-tries" aria-label="Your tries">
-                {state.tries.map((t) => {
-                  const player = people.get(t.id);
-                  return player ? (
-                    <li key={t.id} className="dc-try dc-try--wrong">
-                      <span aria-hidden="true">✗</span> {standing(question, player, data, day)}
-                    </li>
-                  ) : null;
-                })}
-              </ul>
-            ) : null}
-          </div>
+          <>
+            <Depth state={state} pending={scoring} />
+            <section className="card dc-question" aria-labelledby="dc-question">
+              <div className="dc-question__top">
+                <span className="dc-kicker">
+                  Question {round + 1} of {ROUNDS}
+                </span>
+                <span className="dc-kicker dc-kicker--muted">{plural(answers.length, 'right answer')}</span>
+              </div>
+              <h2 id="dc-question" className="dc-question__text">
+                {questionText(question)}
+              </h2>
+              {asking ? <Clock state={state} onTimeout={onTimeout} /> : null}
+            </section>
+            {asking ? (
+              <Asking state={state} question={question} people={people} data={data} day={day} onPick={(p) => void onPick(p)} />
+            ) : (
+              <Answered
+                result={state.rounds[round]}
+                last={round === ROUNDS - 1}
+                scoring={scoring}
+                answers={answers}
+                question={question}
+                people={people}
+                data={data}
+                day={day}
+                onNext={() => (over ? setSummary(true) : start())}
+              />
+            )}
+          </>
         )}
       </div>
     </GameShell>
   );
 }
 
-/** Three slots: red for a miss, green for the right one, empty for a try still to come. */
-function TryDots({ state }: { state: DayState }) {
+// ------------------------------------------------------------------- play --
+
+function Intro({ label, day, onStart }: { label: string; day: string; onStart: () => void }) {
   return (
-    <div className="dc-dots" role="img" aria-label={`${state.tries.length} of ${TRIES} tries used`}>
-      {Array.from({ length: TRIES }, (_, i) => {
-        const t = state.tries[i];
-        return (
-          <span
-            key={i}
-            className={`dc-dot${t ? (t.correct ? ' dc-dot--right' : ' dc-dot--wrong') : ''}`}
-            aria-hidden="true"
-          />
-        );
-      })}
+    <section className="card dc-intro">
+      <span className="dc-kicker">
+        Deep Cut {label} · {shortDate(day)}
+      </span>
+      <h2 className="dc-intro__title">How deep can you go?</h2>
+      <ul className="list-reset dc-intro__points">
+        <li>
+          <strong>{ROUNDS} questions</strong>, {SECONDS} seconds each.
+        </li>
+        <li>
+          Every right answer scores. <strong>The fewer people name the same pro, the deeper you go.</strong>
+        </li>
+        <li>A wrong name costs you nothing but time. No answer, no points.</li>
+      </ul>
+      <button type="button" className="btn btn--primary btn--lg btn--block" onClick={onStart}>
+        Start the dive
+      </button>
+    </section>
+  );
+}
+
+/** How far down you are: a bar to the 7,000 m floor, and a square per question. */
+function Depth({ state, pending = false }: { state: DayState; pending?: boolean }) {
+  const total = totalOf(state);
+  return (
+    <div className="dc-depth">
+      <div className="dc-depth__line">
+        <span className="dc-depth__now">{depth(total)}</span>
+        <span className="tiny muted">
+          {total}/{MAX_TOTAL} points
+        </span>
+      </div>
+      <div className="dc-depth__bar" aria-hidden="true">
+        <span style={{ width: `${(100 * total) / MAX_TOTAL}%` }} />
+      </div>
+      <div className="dc-depth__rounds" role="img" aria-label={`${state.rounds.length} of ${ROUNDS} questions done`}>
+        {Array.from({ length: ROUNDS }, (_, i) => {
+          const done = state.rounds[i];
+          const now = state.deadline !== null && i === state.rounds.length;
+          const waiting = pending && i === state.rounds.length - 1;
+          return (
+            <span
+              key={i}
+              className={`dc-pip${done && !waiting ? ` dc-pip--${tierOf(done.points).id}` : ''}${now ? ' dc-pip--now' : ''}`}
+            >
+              {done && !waiting ? done.points : ''}
+            </span>
+          );
+        })}
+      </div>
     </div>
+  );
+}
+
+/** The seconds left. The deadline is in the saved state, so this only reads it. */
+function Clock({ state, onTimeout }: { state: DayState; onTimeout: () => void }) {
+  const [now, setNow] = useState(() => Date.now());
+  const left = timeLeft(state, now);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 100);
+    return () => window.clearInterval(timer);
+  }, []);
+  useEffect(() => {
+    if (left <= 0) onTimeout();
+  }, [left, onTimeout]);
+  const seconds = Math.ceil(left / 1000);
+  return (
+    <div className={`dc-clock${seconds <= 5 ? ' dc-clock--low' : ''}`}>
+      <div className="dc-clock__bar" aria-hidden="true">
+        <span style={{ width: `${left / (SECONDS * 10)}%` }} />
+      </div>
+      <span className="dc-clock__seconds" role="timer" aria-label={`${seconds} seconds left`}>
+        {seconds}
+      </span>
+    </div>
+  );
+}
+
+function Asking({
+  state,
+  question,
+  people,
+  data,
+  day,
+  onPick,
+}: {
+  state: DayState;
+  question: Question;
+  people: ReadonlyMap<string, RosterPlayer>;
+  data: DeepCutData;
+  day: string;
+  onPick: (player: RosterPlayer) => void;
+}) {
+  const tried = useMemo(() => new Set(state.misses), [state.misses]);
+  // Newest first: the one just tried is the one to read, and the clock is running.
+  const misses = [...state.misses].reverse().flatMap((id) => people.get(id) ?? []);
+  return (
+    <div className="stack-sm">
+      <PlayerSearch
+        players={data.roster.players}
+        exclude={tried}
+        onPick={onPick}
+        placeholder="Name a player…"
+        buttonLabel="Lock in"
+        autoFocus
+      />
+      <ul className="list-reset dc-tries" aria-live="polite" aria-label="Wrong names">
+        {misses.map((player) => (
+          <li key={player.id} className="dc-try dc-try--wrong">
+            <span aria-hidden="true">✗</span> {standing(question, player, data, day)}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** One question's result, until you ask for the next: the clock waits. */
+function Answered({
+  result,
+  last,
+  scoring,
+  answers,
+  question,
+  people,
+  data,
+  day,
+  onNext,
+}: {
+  result: RoundResult;
+  last: boolean;
+  scoring: boolean;
+  answers: readonly Answer[];
+  question: Question;
+  people: ReadonlyMap<string, RosterPlayer>;
+  data: DeepCutData;
+  day: string;
+  onNext: () => void;
+}) {
+  const pick = result.pick ? people.get(result.pick) : undefined;
+  const next = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!scoring) next.current?.focus({ preventScroll: true });
+  }, [scoring]);
+  const famous = answers[0]?.player;
+  const deepest = answers[answers.length - 1]?.player;
+  return (
+    <section className="card dc-result" aria-live="polite">
+      <div className="dc-result__points">
+        <span className="dc-result__number">{scoring ? '…' : result.points}</span>
+        <span className="dc-result__unit">points</span>
+      </div>
+      <p className={`dc-tier dc-tier--${tierOf(result.points).id}`}>
+        {scoring ? 'Counting today’s picks…' : pick ? tierOf(result.points).label : 'Out of time'}
+      </p>
+      {pick ? (
+        <>
+          <p className="dc-result__pick">
+            <CountryBadge code={pick.country} name={pick.countryName} /> <strong>{pick.name}</strong>
+          </p>
+          <p className="small muted dc-result__why">✓ {standing(question, pick, data, day)}</p>
+        </>
+      ) : null}
+      {!scoring && famous && deepest ? (
+        <p className="small muted dc-result__why">
+          The obvious one: <strong>{famous.name}</strong>. A deep one: <strong>{deepest.name}</strong>.
+        </p>
+      ) : null}
+      <button ref={next} type="button" className="btn btn--primary btn--lg btn--block" disabled={scoring} onClick={onNext}>
+        {last ? 'See your dive' : 'Next question'}
+      </button>
+    </section>
   );
 }
 
@@ -232,134 +387,177 @@ function End({
   day,
   label,
   state,
-  answers,
-  counts,
+  questions,
   people,
   data,
-  question,
+  onToday,
 }: {
   day: string;
   label: string;
   state: DayState;
-  answers: readonly Answer[];
-  counts: Counts | null | undefined;
+  questions: readonly Question[];
   people: ReadonlyMap<string, RosterPlayer>;
   data: DeepCutData;
-  question: Question;
+  onToday: (() => void) | null;
 }) {
   const countdown = useCountdown();
-  const pick = state.pick ? people.get(state.pick) : undefined;
-  // The live counts when there are any, your pick in them even if a cached read predates it;
-  // the scoring's own fallback (just you) when there are none.
-  const live = useMemo(
-    () => (counts && state.pick && !counts.picks[state.pick] ? withPick(counts, state.pick) : (counts ?? null)),
-    [counts, state.pick],
-  );
-  const rows = useMemo(
-    () => board(answers, live ?? (state.pick ? withPick(NO_COUNTS, state.pick) : NO_COUNTS)),
-    [answers, live, state.pick],
-  );
-  const total = rows.reduce((n, row) => n + row.picks, 0);
-  const mine = pick ? rows.find((row) => row.player.id === pick.id) : undefined;
-  const top = rows.filter((row) => row.picks > 0).slice(0, 5);
-  const rarest = [...rows]
-    .filter((row) => row.picks === 0)
-    .sort((a, b) => b.points - a.points)
-    .slice(0, 5);
-
+  const counts = useCounts(day, true);
+  const total = totalOf(state);
   return (
     <div className="stack">
-      <section className="card dc-result" aria-live="polite">
-        {pick ? (
-          <>
-            <div className="dc-result__points">
-              <span className="dc-result__number">{state.points}</span>
-              <span className="dc-result__unit">points</span>
-            </div>
-            <p className="dc-result__pick">
-              <CountryBadge code={pick.country} name={pick.countryName} /> <strong>{pick.name}</strong>
-            </p>
-            <p className="small muted dc-result__why">✓ {standing(question, pick, data, day)}</p>
-            <p className="small dc-result__share">
-              {counts === undefined
-                ? 'Counting today’s picks…'
-                : live && mine
-                  ? total <= 1
-                    ? 'You are the first to play today.'
-                    : mine.picks <= 1
-                      ? total === 2
-                        ? `The one other player today picked someone else.`
-                        : `None of the other ${total - 1} players today picked ${pick.name}.`
-                      : `${percent(mine.picks / total)} of players today picked ${pick.name} (${mine.picks} of ${total}).`
-                  : 'Live counts unavailable: scored on how well known each right answer is.'}
-            </p>
-          </>
+      <section className="card dc-result">
+        <span className="dc-kicker">
+          Deep Cut {label} · {shortDate(day)}
+        </span>
+        <div className="dc-result__points">
+          <span className="dc-result__number">{depth(total)}</span>
+          <span className="dc-result__unit">deep</span>
+        </div>
+        <Depth state={state} />
+        <ShareRound game={meta} lines={shareLines(label, state)} challenge={null} label="Share your dive" />
+        {onToday ? (
+          <button type="button" className="btn btn--primary btn--block" onClick={onToday}>
+            Play today’s Deep Cut
+          </button>
         ) : (
-          <>
-            <div className="dc-result__points">
-              <span className="dc-result__number">0</span>
-              <span className="dc-result__unit">points</span>
-            </div>
-            <p className="small muted">No right answer in three tries. Here is who would have counted.</p>
-          </>
+          <p className="small muted center dc-next">
+            Next dive in <strong className="dc-next__clock">{countdown}</strong>
+          </p>
         )}
-        <TryDots state={state} />
-        <ul className="list-reset dc-tries">
-          {state.tries.map((t) => {
-            const player = people.get(t.id);
-            return player ? (
-              <li key={t.id} className={`dc-try${t.correct ? ' dc-try--right' : ' dc-try--wrong'}`}>
-                <span aria-hidden="true">{t.correct ? '✓' : '✗'}</span> {standing(question, player, data, day)}
-              </li>
-            ) : null;
-          })}
-        </ul>
-        <ShareRound game={meta} lines={[shareLine(label, state)]} challenge={null} label="Share your result" />
-        <p className="small muted center dc-next">
-          Next Deep Cut in <strong className="dc-next__clock">{countdown}</strong>
-        </p>
       </section>
 
-      {live && top.length > 0 ? (
-        <section className="card stack-sm">
-          <div className="card__title" style={{ marginBottom: 0 }}>
-            Most picked today · {plural(total, 'player')}
-          </div>
-          <ol className="list-reset dc-rows">
-            {top.map((row) => (
-              <PickRow key={row.player.id} row={row} total={total} mine={row.player.id === state.pick} />
-            ))}
-          </ol>
-        </section>
-      ) : null}
+      <Leaderboard day={day} run={state.run} points={total} />
 
-      {rarest.length > 0 ? (
-        <section className="card stack-sm">
-          <div className="card__title" style={{ marginBottom: 0 }}>
-            Deep cuts nobody picked{live ? '' : ' yet'}
-          </div>
-          <ol className="list-reset dc-rows">
-            {rarest.map((row) => (
-              <PickRow key={row.player.id} row={row} total={total} mine={false} />
-            ))}
-          </ol>
-        </section>
-      ) : null}
-
-      <details className="card dc-all">
-        <summary>
-          Show all {plural(answers.length, 'right answer')}
-        </summary>
-        <ol className="list-reset dc-rows">
-          {rows.map((row) => (
-            <PickRow key={row.player.id} row={row} total={total} mine={row.player.id === state.pick} />
-          ))}
-        </ol>
-      </details>
+      <section className="stack-sm" aria-labelledby="dc-recap">
+        <div id="dc-recap" className="card__title" style={{ marginBottom: 0 }}>
+          Your answers
+        </div>
+        {counts === null ? (
+          <p className="small muted" style={{ margin: 0 }}>
+            Live counts unavailable: points here go by how well known each player is.
+          </p>
+        ) : null}
+        {state.rounds.map((result, i) => (
+          <Recap
+            key={questions[i].id}
+            number={i + 1}
+            question={questions[i]}
+            result={result}
+            counts={counts?.[i] ?? null}
+            people={people}
+            data={data}
+            day={day}
+          />
+        ))}
+      </section>
 
       <Yesterday today={day} data={data} />
 
       <MoreGames />
+    </div>
+  );
+}
+
+/** One question of the dive, folded: what you named. Open: what everyone did, and what was there to find. */
+function Recap({
+  number,
+  question,
+  result,
+  counts,
+  people,
+  data,
+  day,
+}: {
+  number: number;
+  question: Question;
+  result: RoundResult;
+  counts: Counts | null;
+  people: ReadonlyMap<string, RosterPlayer>;
+  data: DeepCutData;
+  day: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const pick = result.pick ? people.get(result.pick) : undefined;
+  return (
+    <details className="card dc-all" onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className="dc-recap">
+        <span className="dc-recap__text">
+          <span className="small muted">
+            {number}. {questionText(question)}
+          </span>
+          <strong>{pick ? pick.name : 'No answer'}</strong>
+        </span>
+        <span className={`dc-pip dc-pip--${tierOf(result.points).id}`}>{result.points}</span>
+      </summary>
+      {open ? <Everyone question={question} result={result} counts={counts} people={people} data={data} day={day} /> : null}
+    </details>
+  );
+}
+
+function Everyone({
+  question,
+  result,
+  counts,
+  people,
+  data,
+  day,
+}: {
+  question: Question;
+  result: RoundResult;
+  counts: Counts | null;
+  people: ReadonlyMap<string, RosterPlayer>;
+  data: DeepCutData;
+  day: string;
+}) {
+  const answers = useMemo(() => answersFor(question, data, day), [question, data, day]);
+  // The live counts, your pick in them even if it never reached the server or a cached read predates it.
+  const rows = useMemo(() => {
+    const got = counts ?? NO_COUNTS;
+    return board(answers, result.pick && !got.picks[result.pick] ? withPick(got, result.pick) : got);
+  }, [answers, counts, result.pick]);
+  const total = rows.reduce((n, row) => n + row.picks, 0);
+  const top = counts ? rows.filter((row) => row.picks > 0).slice(0, 5) : [];
+  const deepest = rows
+    .filter((row) => row.picks === 0)
+    .sort((a, b) => b.points - a.points)
+    .slice(0, 5);
+  const list = (some: readonly Row[]) => (
+    <ol className="list-reset dc-rows">
+      {some.map((row) => (
+        <PickRow key={row.player.id} row={row} total={total} mine={row.player.id === result.pick} />
+      ))}
+    </ol>
+  );
+  return (
+    <div className="stack-sm">
+      {result.misses.length ? (
+        <ul className="list-reset dc-tries">
+          {result.misses.map((id) => {
+            const player = people.get(id);
+            return player ? (
+              <li key={id} className="dc-try dc-try--wrong">
+                <span aria-hidden="true">✗</span> {standing(question, player, data, day)}
+              </li>
+            ) : null;
+          })}
+        </ul>
+      ) : null}
+      {top.length ? (
+        <>
+          <div className="dc-kicker dc-kicker--muted">Most picked · {plural(total, 'answer')}</div>
+          {list(top)}
+        </>
+      ) : null}
+      {deepest.length ? (
+        <>
+          <div className="dc-kicker dc-kicker--muted">Deep cuts nobody picked</div>
+          {list(deepest)}
+        </>
+      ) : null}
+      <details>
+        <summary>All {plural(answers.length, 'right answer')}</summary>
+        {list(rows)}
+      </details>
     </div>
   );
 }
@@ -380,47 +578,54 @@ function PickRow({ row, total, mine }: { row: Row; total: number; mine: boolean 
   );
 }
 
-/** Yesterday's question and what people named, folded away. Only once there has been a numbered yesterday. */
+/** Yesterday's questions and the name most people gave to each, folded away. Only once there has been a numbered yesterday. */
 function Yesterday({ today, data }: { today: string; data: DeepCutData }) {
   const day = addDays(today, -1);
   const [open, setOpen] = useState(false);
-  const question = useMemo(() => questionFor(day), [day]);
-  const answers = useMemo(() => (open ? answersFor(question, data, day) : []), [open, question, data, day]);
-  const [counts] = useCounts(day, open);
+  const counts = useCounts(day, open);
+  const rows = useMemo(
+    () =>
+      counts
+        ? questionsFor(day).map((question, i) => {
+            const picked = board(answersFor(question, data, day), counts[i]).filter((row) => row.picks > 0);
+            return { question, top: picked[0], total: picked.reduce((n, row) => n + row.picks, 0) };
+          })
+        : [],
+    [counts, day, data],
+  );
   if (deepCutNumber(day) < 1) return null;
-  const rows = counts ? board(answers, counts).filter((row) => row.picks > 0) : [];
-  const total = rows.reduce((n, row) => n + row.picks, 0);
   return (
-    <details className="card dc-all" onToggle={(event) => setOpen((event.target as HTMLDetailsElement).open)}>
+    <details className="card dc-all" onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary>Yesterday’s Deep Cut {deepCutLabel(day)}</summary>
-      <div className="stack-sm" style={{ marginTop: 10 }}>
-        <p className="bold" style={{ margin: 0 }}>
-          {questionText(question)}
-        </p>
-        {counts === undefined ? (
-          <p className="small muted">Loading…</p>
-        ) : counts === null ? (
-          <p className="small muted">Live counts unavailable.</p>
-        ) : rows.length === 0 ? (
-          <p className="small muted">Nobody played it.</p>
-        ) : (
-          <>
-            <p className="small muted" style={{ margin: 0 }}>
-              {plural(total, 'player')} · {plural(answers.length, 'right answer')} · {plural(rows.length, 'different pick')}
-            </p>
-            <ol className="list-reset dc-rows">
-              {rows.slice(0, 5).map((row) => (
-                <PickRow key={row.player.id} row={row} total={total} mine={false} />
-              ))}
-            </ol>
-          </>
-        )}
-      </div>
+      {counts === undefined ? (
+        <p className="small muted">Loading…</p>
+      ) : counts === null ? (
+        <p className="small muted">Live counts unavailable.</p>
+      ) : rows.every((row) => row.total === 0) ? (
+        <p className="small muted">No answers counted.</p>
+      ) : (
+        <ol className="list-reset dc-rows">
+          {rows.map(({ question, top, total }) => (
+            <li key={question.id} className="dc-yesterday">
+              <span className="small muted">{questionText(question)}</span>
+              <span>
+                {top ? (
+                  <>
+                    Most picked: <strong>{top.player.name}</strong>, {percent(top.picks / total)} of {plural(total, 'answer')}
+                  </>
+                ) : (
+                  'Nobody had an answer.'
+                )}
+              </span>
+            </li>
+          ))}
+        </ol>
+      )}
     </details>
   );
 }
 
-/** Somewhere to go after the day's one question. */
+/** Somewhere to go after the day's dive. */
 function MoreGames() {
   const games = START_HERE.slice(0, 3)
     .map((id) => getGame(id))

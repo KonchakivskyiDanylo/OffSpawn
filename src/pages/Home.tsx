@@ -86,7 +86,7 @@ export function Home() {
           <h1>How well do you actually know competitive Fortnite?</h1>
           <p className="muted" style={{ maxWidth: '60ch' }}>
             Puzzles built on the real competitive record — FNCS grand finals, the World Cup, the LANs and
-            everything under them. No account, no sign-up: pick a game and play.
+            everything under them. No sign-up needed: pick a game and play.
           </p>
           {today < DAILY_START ? (
             <p className="home-soon">
@@ -133,7 +133,7 @@ export function Home() {
         <p className="muted" style={{ maxWidth: '60ch' }}>
           A new set of puzzles every day, built on the real competitive record — FNCS grand finals, the
           World Cup, the LANs and everything under them. The same puzzles for everyone, new at midnight
-          Central European time. No account, no sign-up.
+          Central European time. No sign-up needed.
         </p>
       </section>
 

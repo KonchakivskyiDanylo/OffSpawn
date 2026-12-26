@@ -2,10 +2,12 @@ import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import pg from 'pg';
 import type { DailySet } from '@/daily/types';
+import { nameKey } from '@/games/deep-cut/names';
 import type { Platform } from '@/data/socials';
 import type {
   ClientError,
   FunnelCount,
+  GameId,
   RoundRecord,
   Stored,
   StoredSupport,
@@ -36,8 +38,16 @@ export interface PageChange {
  */
 export interface Store {
   addRound(body: RoundRecord): Promise<void>;
-  /** Oldest first. `since` limits it, for the dashboard's day filter. */
-  rounds(since?: Date): Promise<Stored<RoundRecord>[]>;
+  /** One game's rounds, whole, oldest first. `since` limits it, for the dashboard's day filter. */
+  rounds(since: Date | undefined, game: GameId): Promise<Stored<RoundRecord>[]>;
+  /**
+   * Every game's rounds without what happened in them (`r`, nearly all of a
+   * record's size): enough to count them. The dashboard used to hold every
+   * whole round in memory at once.
+   */
+  roundHeads(since?: Date): Promise<Stored<RoundRecord>[]>;
+  /** Every game's rounds, whole, oldest first, a page at a time. */
+  roundPages(since?: Date): AsyncIterable<Stored<RoundRecord>[]>;
   /** Adds one to an hour's count of page opens or round starts — totals only, never a row per visit. */
   addFunnel(key: Omit<FunnelCount, 'n'>): Promise<void>;
   /** The counts from the hour `since` falls in on. */
@@ -79,12 +89,69 @@ export interface Store {
   setting(key: string): Promise<unknown>;
   setSetting(key: string, value: unknown): Promise<void>;
   /**
-   * Adds one to a named count under `key` — Deep Cut's picks: "deep-cut:<day>"
+   * Adds one to a named count under `key` — Deep Cut's picks: "deep-cut:<day>:<question>"
    * and a player id. A total per field and nothing else: no time, no client.
    */
   bump(key: string, field: string): Promise<void>;
   /** Every count under `key`, by field; empty when there are none. */
   counts(key: string): Promise<Record<string, number>>;
+  /** One Deep Cut dive by its id, or null. */
+  deepCutRun(id: string): Promise<DeepCutRun | null>;
+  /** Keeps a dive, replacing what was kept of it. False when its account already has another dive that day. */
+  saveDeepCutRun(run: DeepCutRun): Promise<boolean>;
+  /** The dives with a name that day, in no order. */
+  deepCutBoard(day: string): Promise<DeepCutRun[]>;
+  /** Takes an account's name off every board; its dives stay its own. */
+  clearDeepCutName(account: string): Promise<void>;
+  /** Player accounts — see accounts.ts. False when the name is taken. */
+  addAccount(account: Account): Promise<boolean>;
+  account(id: string): Promise<Account | null>;
+  /** By `nameKey`. */
+  accountNamed(key: string): Promise<Account | null>;
+  /** Replaces an account's record. Its name never changes. */
+  saveAccount(account: Account): Promise<void>;
+  /** The account, its sessions, and its name and link on every dive. */
+  deleteAccount(id: string): Promise<void>;
+  /** A logged-in browser, by the hash of its cookie's token. */
+  addSession(token: string, account: string, expires: Date): Promise<void>;
+  /** The account a live session belongs to. */
+  sessionAccount(token: string): Promise<string | null>;
+  endSession(token: string): Promise<void>;
+  endSessions(account: string): Promise<void>;
+}
+
+/** A player's account. Every secret in it is a hash — see accounts.ts. */
+export interface Account {
+  id: string;
+  name: string;
+  password: string;
+  code: string;
+  created: string;
+  /** Kept off every leaderboard by the owner. */
+  banned?: true;
+}
+
+/** Rounds read from the database at a time. */
+const PAGE = 1_000;
+
+/** One dive of Deep Cut, as the server followed it. */
+export interface DeepCutRun {
+  /** Random, made by the browser that plays it: who may put it on the board. Never sent to anyone else. */
+  id: string;
+  day: string;
+  /** Whose it is once it has been on the board, also after it is taken off: an account has one dive a day. */
+  account: string | null;
+  /** On the leaderboard under this, the account's name; null while it is not on it. */
+  name: string | null;
+  points: number;
+  /** Takes no more answers. */
+  closed: boolean;
+  /** The last thing that happened in it, ISO: of two level scores the earlier is higher. */
+  at: string;
+  /** Epoch ms each question came on screen, the right answer, its points. */
+  rounds: { started: number; pick: string | null; points: number }[];
+  /** Taken off the board by the owner: it cannot go back on. */
+  removed?: true;
 }
 
 export interface SocialCounts {
@@ -112,6 +179,9 @@ class PostgresStore implements Store {
     // verify out of the box; a local database needs neither.
     const local = /localhost|127\.0\.0\.1/.test(url);
     const pool = new pg.Pool({ connectionString: url, ssl: local ? false : { rejectUnauthorized: false } });
+    // A database restart drops the idle connections, and without a listener
+    // that error ends the process. The pool opens new ones by itself.
+    pool.on('error', (error) => console.error('database connection lost:', error.message));
     await pool.query(`
       create table if not exists rounds (
         id bigserial primary key,
@@ -159,6 +229,25 @@ class PostgresStore implements Store {
         n integer not null,
         primary key (key, field)
       );
+      create table if not exists deep_cut_runs (
+        id text primary key,
+        day text not null,
+        account text,
+        body jsonb not null
+      );
+      create unique index if not exists deep_cut_accounts on deep_cut_runs (day, account) where account is not null;
+      create index if not exists deep_cut_by_account on deep_cut_runs (account) where account is not null;
+      create table if not exists accounts (
+        id text primary key,
+        name_key text not null unique,
+        body jsonb not null
+      );
+      create table if not exists sessions (
+        token text primary key,
+        account text not null references accounts (id) on delete cascade,
+        expires timestamptz not null
+      );
+      create index if not exists sessions_account on sessions (account);
       create table if not exists funnel (
         hour text not null,
         page text not null,
@@ -175,12 +264,37 @@ class PostgresStore implements Store {
     await this.pool.query('insert into rounds (game, body) values ($1, $2)', [body.game, body]);
   }
 
-  async rounds(since?: Date): Promise<Stored<RoundRecord>[]> {
-    const { rows } = await this.pool.query(
-      'select id, at, body from rounds where at >= $1 order by id',
-      [since ?? new Date(0)],
-    );
-    return rows.map((row) => ({ id: Number(row.id), at: new Date(row.at).toISOString(), body: row.body }));
+  private static round(row: { id: string; at: Date; body: RoundRecord }): Stored<RoundRecord> {
+    return { id: Number(row.id), at: new Date(row.at).toISOString(), body: row.body };
+  }
+
+  async rounds(since: Date | undefined, game: GameId): Promise<Stored<RoundRecord>[]> {
+    const { rows } = await this.pool.query('select id, at, body from rounds where at >= $1 and game = $2 order by id', [
+      since ?? new Date(0),
+      game,
+    ]);
+    return rows.map(PostgresStore.round);
+  }
+
+  async roundHeads(since?: Date): Promise<Stored<RoundRecord>[]> {
+    const { rows } = await this.pool.query("select id, at, body - 'r' as body from rounds where at >= $1 order by id", [
+      since ?? new Date(0),
+    ]);
+    return rows.map(PostgresStore.round);
+  }
+
+  async *roundPages(since?: Date): AsyncGenerator<Stored<RoundRecord>[]> {
+    let after = 0;
+    for (;;) {
+      const { rows } = await this.pool.query('select id, at, body from rounds where at >= $1 and id > $2 order by id limit $3', [
+        since ?? new Date(0),
+        after,
+        PAGE,
+      ]);
+      if (rows.length) yield rows.map(PostgresStore.round);
+      if (rows.length < PAGE) return;
+      after = Number(rows[rows.length - 1].id);
+    }
   }
 
   async addFunnel({ hour, page, step, mode }: Omit<FunnelCount, 'n'>): Promise<void> {
@@ -327,6 +441,86 @@ class PostgresStore implements Store {
     const { rows } = await this.pool.query('select field, n from counters where key = $1', [key]);
     return Object.fromEntries(rows.map((row) => [row.field, Number(row.n)]));
   }
+
+  async deepCutRun(id: string): Promise<DeepCutRun | null> {
+    const { rows } = await this.pool.query('select body from deep_cut_runs where id = $1', [id]);
+    return rows[0]?.body ?? null;
+  }
+
+  async saveDeepCutRun(run: DeepCutRun): Promise<boolean> {
+    try {
+      await this.pool.query(
+        `insert into deep_cut_runs (id, day, account, body) values ($1, $2, $3, $4)
+         on conflict (id) do update set account = excluded.account, body = excluded.body`,
+        [run.id, run.day, run.account, run],
+      );
+      return true;
+    } catch (error) {
+      // unique_violation, on the one index an account can hit.
+      if ((error as { code?: string }).code === '23505') return false;
+      throw error;
+    }
+  }
+
+  async deepCutBoard(day: string): Promise<DeepCutRun[]> {
+    const { rows } = await this.pool.query("select body from deep_cut_runs where day = $1 and body->>'name' is not null", [day]);
+    return rows.map((row) => row.body);
+  }
+
+  async clearDeepCutName(account: string): Promise<void> {
+    await this.pool.query(`update deep_cut_runs set body = body || '{"name": null}' where account = $1`, [account]);
+  }
+
+  async addAccount(account: Account): Promise<boolean> {
+    const { rowCount } = await this.pool.query(
+      'insert into accounts (id, name_key, body) values ($1, $2, $3) on conflict (name_key) do nothing',
+      [account.id, nameKey(account.name), account],
+    );
+    return rowCount === 1;
+  }
+
+  async account(id: string): Promise<Account | null> {
+    const { rows } = await this.pool.query('select body from accounts where id = $1', [id]);
+    return rows[0]?.body ?? null;
+  }
+
+  async accountNamed(key: string): Promise<Account | null> {
+    const { rows } = await this.pool.query('select body from accounts where name_key = $1', [key]);
+    return rows[0]?.body ?? null;
+  }
+
+  async saveAccount(account: Account): Promise<void> {
+    await this.pool.query('update accounts set body = $2 where id = $1', [account.id, account]);
+  }
+
+  async deleteAccount(id: string): Promise<void> {
+    // One statement, so a failure cannot leave the name up with nobody to take it down.
+    await this.pool.query(
+      `with dives as (
+         update deep_cut_runs set account = null, body = body || '{"name": null, "account": null}' where account = $1
+       )
+       delete from accounts where id = $1`,
+      [id],
+    );
+  }
+
+  async addSession(token: string, account: string, expires: Date): Promise<void> {
+    await this.pool.query('delete from sessions where expires < now()');
+    await this.pool.query('insert into sessions (token, account, expires) values ($1, $2, $3)', [token, account, expires]);
+  }
+
+  async sessionAccount(token: string): Promise<string | null> {
+    const { rows } = await this.pool.query('select account from sessions where token = $1 and expires > now()', [token]);
+    return rows[0]?.account ?? null;
+  }
+
+  async endSession(token: string): Promise<void> {
+    await this.pool.query('delete from sessions where token = $1', [token]);
+  }
+
+  async endSessions(account: string): Promise<void> {
+    await this.pool.query('delete from sessions where account = $1', [account]);
+  }
 }
 
 // -------------------------------------------------------------------- files --
@@ -347,6 +541,11 @@ class FileStore implements Store {
   private funnelCounts = new Map<string, FunnelCount>();
   /** `bump`'s counts by key, then field. On disk, one line per increment, like the funnel. */
   private tallies = new Map<string, Map<string, number>>();
+  /** Deep Cut's dives by id. On disk, one line per save; the last one stands. */
+  private dives = new Map<string, DeepCutRun>();
+  /** Accounts by id and sessions by token hash, each one small JSON file rewritten whole. */
+  private people = new Map<string, Account>();
+  private sessions = new Map<string, { account: string; expires: string }>();
 
   private constructor(private readonly dir: string) {}
 
@@ -362,6 +561,9 @@ class FileStore implements Store {
     }
     for (const key of await store.read<Omit<FunnelCount, 'n'>>('funnel')) store.count(key);
     for (const { k, f } of await store.read<{ k: string; f: string }>('counters')) store.tally(k, f);
+    for (const run of await store.read<DeepCutRun>('deep-cut-runs')) store.dives.set(run.id, run);
+    store.people = new Map(Object.entries((await store.readOne<Record<string, Account>>('accounts')) ?? {}));
+    store.sessions = new Map(Object.entries((await store.readOne<Record<string, { account: string; expires: string }>>('sessions')) ?? {}));
     return store;
   }
 
@@ -405,8 +607,24 @@ class FileStore implements Store {
     await this.append('rounds', row);
   }
 
-  async rounds(since?: Date): Promise<Stored<RoundRecord>[]> {
+  private after(since?: Date): Stored<RoundRecord>[] {
     return since ? this.rows.filter((row) => new Date(row.at) >= since) : [...this.rows];
+  }
+
+  async rounds(since: Date | undefined, game: GameId): Promise<Stored<RoundRecord>[]> {
+    return this.after(since).filter((row) => row.body.game === game);
+  }
+
+  async roundHeads(since?: Date): Promise<Stored<RoundRecord>[]> {
+    return this.after(since).map((row) => {
+      const { r: _, ...head } = row.body;
+      return { ...row, body: head as RoundRecord };
+    });
+  }
+
+  async *roundPages(since?: Date): AsyncGenerator<Stored<RoundRecord>[]> {
+    const rows = this.after(since);
+    for (let i = 0; i < rows.length; i += PAGE) yield rows.slice(i, i + PAGE);
   }
 
   async addFunnel(key: Omit<FunnelCount, 'n'>): Promise<void> {
@@ -536,5 +754,85 @@ class FileStore implements Store {
 
   async counts(key: string): Promise<Record<string, number>> {
     return Object.fromEntries(this.tallies.get(key) ?? []);
+  }
+
+  async deepCutRun(id: string): Promise<DeepCutRun | null> {
+    return this.dives.get(id) ?? null;
+  }
+
+  async saveDeepCutRun(run: DeepCutRun): Promise<boolean> {
+    const { account } = run;
+    if (account && [...this.dives.values()].some((other) => other.id !== run.id && other.day === run.day && other.account === account)) {
+      return false;
+    }
+    this.dives.set(run.id, run);
+    await this.append('deep-cut-runs', run);
+    return true;
+  }
+
+  async deepCutBoard(day: string): Promise<DeepCutRun[]> {
+    return [...this.dives.values()].filter((run) => run.day === day && run.name !== null);
+  }
+
+  private async changeDives(account: string, change: Partial<DeepCutRun>): Promise<void> {
+    for (const run of [...this.dives.values()]) {
+      if (run.account === account) await this.saveDeepCutRun({ ...run, ...change });
+    }
+  }
+
+  async clearDeepCutName(account: string): Promise<void> {
+    await this.changeDives(account, { name: null });
+  }
+
+  private keepPeople = () => this.writeOne('accounts', Object.fromEntries(this.people));
+  private keepSessions = () => this.writeOne('sessions', Object.fromEntries(this.sessions));
+
+  async addAccount(account: Account): Promise<boolean> {
+    if (await this.accountNamed(nameKey(account.name))) return false;
+    this.people.set(account.id, account);
+    await this.keepPeople();
+    return true;
+  }
+
+  async account(id: string): Promise<Account | null> {
+    return this.people.get(id) ?? null;
+  }
+
+  async accountNamed(key: string): Promise<Account | null> {
+    return [...this.people.values()].find((account) => nameKey(account.name) === key) ?? null;
+  }
+
+  async saveAccount(account: Account): Promise<void> {
+    this.people.set(account.id, account);
+    await this.keepPeople();
+  }
+
+  async deleteAccount(id: string): Promise<void> {
+    await this.changeDives(id, { name: null, account: null });
+    await this.endSessions(id);
+    this.people.delete(id);
+    await this.keepPeople();
+  }
+
+  async addSession(token: string, account: string, expires: Date): Promise<void> {
+    const now = new Date().toISOString();
+    for (const [key, session] of this.sessions) if (session.expires < now) this.sessions.delete(key);
+    this.sessions.set(token, { account, expires: expires.toISOString() });
+    await this.keepSessions();
+  }
+
+  async sessionAccount(token: string): Promise<string | null> {
+    const session = this.sessions.get(token);
+    return session && session.expires > new Date().toISOString() ? session.account : null;
+  }
+
+  async endSession(token: string): Promise<void> {
+    this.sessions.delete(token);
+    await this.keepSessions();
+  }
+
+  async endSessions(account: string): Promise<void> {
+    for (const [key, session] of this.sessions) if (session.account === account) this.sessions.delete(key);
+    await this.keepSessions();
   }
 }

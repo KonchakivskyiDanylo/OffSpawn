@@ -43,10 +43,17 @@ export const STATS_META: PageMeta = {
   path: '/stats',
 };
 
+/** The account page: nothing on it for a search engine, so no address of its own to list. */
+export const ACCOUNT_META: PageMeta = {
+  title: `Your account | ${SITE_NAME}`,
+  description: 'Create an OffSpawn account to appear on the Deep Cut leaderboard. Just a nickname and a password.',
+  path: null,
+};
+
 export const PRIVACY_META: PageMeta = {
   title: `Privacy | ${SITE_NAME}`,
   description:
-    'What OffSpawn keeps: no accounts or tracking, your results stay in your browser, and finished rounds are counted anonymously.',
+    'What OffSpawn keeps: no tracking, your results stay in your browser, finished rounds are counted anonymously, and an account is a nickname and a password.',
   path: '/privacy',
 };
 

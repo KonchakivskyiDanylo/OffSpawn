@@ -22,7 +22,6 @@ import {
   breakdown,
   buildEvents,
   buildSideEvents,
-  inLanLevel,
   check,
   CHECK_POINTS,
   checkPointsText,
@@ -515,34 +514,29 @@ for (const level of LEVEL_IDS) {
 }
 
 // ------------------------------------------- DreamHack and the big LANs --
-// The side events (the user, 20 Dec 2026): never in the normal pool below
-// Hard, always in it on Hard, and enough of them at every level of their own
-// "DreamHack & big LANs" choice. Every one dealt has its ten places in order.
+// The side events: only ever on Hard (the user, 24 Dec 2026), in both modes,
+// and every one dealt has its ten places in order.
 const side = await loadSideEvents();
 if (!side) {
   console.log('\nside_events.json not here — DreamHack checks skipped');
 } else {
   const sideEvents = buildSideEvents(side, roster, today);
   const all = [...events, ...sideEvents];
-  const dealt = (level: Difficulty) => sideEvents.filter((event) => event.complete && inLanLevel(event, level));
   for (const level of ['easy', 'medium'] as const) {
-    assert(sortPool(all, level).every((event) => !event.series), `${level}: a side event in the normal pool`);
+    assert(sortPool(all, level).length > 0 && sortPool(all, level).every((event) => !event.series), `${level}: a side event in the pool`);
+    assert(h2hPool(all, level).every((event) => !event.series), `${level}: a side event in Head to Head`);
   }
-  const hardSide = sortPool(all, 'hard').filter((event) => event.series).length;
-  assert(hardSide === dealt('hard').length, `hard: ${hardSide} side events in the pool, ${dealt('hard').length} dealable`);
-  const least = { easy: 8, medium: 12, hard: 30 } as const;
-  for (const level of ['easy', 'medium', 'hard'] as const) {
-    const pool = dealt(level);
-    assert(pool.length >= least[level], `DreamHack & LANs ${level}: only ${pool.length} events`);
-    for (const event of pool) {
-      assert(event.teams.slice(0, SIZE).every((team, i) => team.placement === i + 1), `${event.name}: places out of order`);
-      assert(!/ - |Finals?$/.test(event.title), `${event.name}: title "${event.title}"`);
-    }
-    const seeded = drawEvent(all, level, 'side-check', [], true);
-    assert(Boolean(seeded?.series), `DreamHack & LANs ${level}: drew ${seeded?.name}`);
+  const hard = sortPool(all, 'hard');
+  const dealt = hard.filter((event) => event.series);
+  assert(dealt.length >= 30 && dealt.length < hard.length / 2, `hard: ${dealt.length} side events of ${hard.length}`);
+  for (const event of dealt) {
+    assert(event.teams.slice(0, SIZE).every((team, i) => team.placement === i + 1), `${event.name}: places out of order`);
+    assert(!/ - |Finals?$/.test(event.title), `${event.name}: title "${event.title}"`);
   }
-  assert(dealt('easy').every((event) => event.lan) && dealt('medium').every((event) => event.lan), 'an online DreamHack Open below Hard');
-  console.log(`\nDreamHack & LANs: ${sideEvents.length} events, ${dealt('easy').length}/${dealt('medium').length}/${dealt('hard').length} dealable on Easy/Medium/Hard, ${hardSide} of them in the Hard pool`);
+  let drawn = 0;
+  for (let i = 0; i < BOARDS; i++) if (drawEvent(all, 'hard', `side-${i}`)?.series) drawn++;
+  assert(drawn > 0, 'hard never deals a side event');
+  console.log(`\nDreamHack & LANs: ${dealt.length} of ${hard.length} Hard events, ${drawn} of ${BOARDS} Hard boards dealt`);
 }
 
 console.log(failures ? `\n${failures} failure(s).` : '\nAll Standings checks passed.');

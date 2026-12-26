@@ -71,12 +71,13 @@ export function Footer() {
         </p>
 
         <p className="small faint">
-          No accounts and no tracking: your results stay in your browser, and finished rounds are counted
-          anonymously.
+          No tracking: your results stay in your browser, and finished rounds are counted anonymously. You only
+          need an account for the leaderboard.
         </p>
 
         <nav className="site-footer__links" aria-label="Site information">
           <Link to="/stats">Your stats</Link>
+          <Link to="/account">Account</Link>
           <Link to="/credits">Credits &amp; licence</Link>
           <Link to="/privacy">Privacy</Link>
         </nav>

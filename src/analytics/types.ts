@@ -8,8 +8,8 @@
  * puzzles are too hard or too easy. Everything below is chosen for that and
  * nothing else.
  *
- * Nothing identifies a person. There is no device id, no account, no cookie
- * for players (the only cookie is the admin login on `/analytics`), nothing is
+ * Nothing identifies a person. There is no device id, no account name, no cookie
+ * for players (the only cookies are logins, a player's and the owner's, and neither is written on a record), nothing is
  * stored in the browser for it, and the server does not keep IP addresses.
  * Totals are global: "Tenaball was played 300 times", never "this device
  * played 30 of them".
@@ -241,16 +241,19 @@ export interface GamePayloads {
   /** The theme (a player, a topic) and every question asked: its template (`kind`), its text and whether it was answered right. */
   trivia: { theme: Ref; questions: { kind: string; text: string; correct: boolean }[]; score: number };
   /**
-   * Deep Cut (20 Dec 2026), one question a day: the question (its schedule id
-   * and text), every name tried in order, the right answer landed on (null
-   * after three misses), its points and its blended share of the day's picks.
+   * Deep Cut: the day's points and, since 24 Dec 2026, its seven questions in
+   * order — each with its schedule id and text, the right answer landed on
+   * (null when the time ran out), its points, the wrong names tried and the
+   * answer's blended share of the day's picks. Rounds stored before that have
+   * one question a day, in the fields after `rounds`, and no `rounds`.
    */
   'deep-cut': {
     day: string;
-    question: Ref;
-    tries: { name: string; correct: boolean }[];
-    pick: Ref | null;
     points: number;
+    rounds?: { question: Ref; pick: Ref | null; points: number; misses: string[]; share?: number }[];
+    question?: Ref;
+    tries?: { name: string; correct: boolean }[];
+    pick?: Ref | null;
     share?: number;
   };
   /** Far Out: the flight's points, and per question the answer, the rarer one tried after it, and whether that paid. */

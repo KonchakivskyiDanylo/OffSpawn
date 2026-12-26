@@ -4,9 +4,9 @@
  * Run with: npx tsx scripts/check-deep-cut.ts
  *
  * Builds the schedule and every day's answers from the real export for the
- * next 365 days and asserts what makes the daily fair: each day has a question
- * with 15–120 right answers, no question comes back within 60 days, the same
- * day always gets the same question, the priors are a distribution, the
+ * next 365 days and asserts what makes the daily fair: each day has seven
+ * different questions with 15–120 right answers, none comes back within three
+ * weeks, the same day always gets the same ones, the priors are a distribution, the
  * explanation of a wrong name matches the rule, and the scoring does what it
  * promises — the famous answer scores low and the deep cut high, on a day with
  * no picks yet and on a day with a thousand.
@@ -14,6 +14,7 @@
 import { addDays, daysBetween, dayKey } from '@/daily/day';
 import { LIVE_DAILY } from '@/daily/types';
 import { loadFacts } from '@/data/liquipedia/facts';
+import { loadOrgs } from '@/data/liquipedia/orgs';
 import { loadRoster } from '@/data/liquipedia/roster';
 import {
   answersFor,
@@ -28,16 +29,18 @@ import {
   type Answer,
   type Counts,
 } from '@/games/deep-cut/engine';
-import { FRESH, shareLine, type DayState } from '@/games/deep-cut/play';
+import { checkName } from '@/games/deep-cut/names';
+import { begin, FRESH, isOver, miss, rescore, SECONDS, settle, shareLines, timeLeft, totalOf } from '@/games/deep-cut/play';
 import {
   buildSchedule,
   deepCutLabel,
   deepCutNumber,
   LAUNCH_DAY,
   QUESTIONS,
-  questionFor,
+  questionsFor,
   questionText,
   REPEAT_GAP,
+  ROUNDS,
   SCHEDULE_FROM,
 } from '@/games/deep-cut/questions';
 import { makeRng } from '@/lib/rng';
@@ -54,15 +57,15 @@ const check = (ok: boolean, message: string) => {
   }
 };
 
-const [roster, facts] = await Promise.all([loadRoster(), loadFacts()]);
-const data = { roster, facts };
+const [roster, facts, orgs] = await Promise.all([loadRoster(), loadFacts(), loadOrgs()]);
+const data = { roster, facts, orgs };
 const today = dayKey();
 const people = new Map(roster.players.map((p) => [p.id, p]));
 
 // ------------------------------------------------------------ the catalogue --
 console.log('=== questions ===');
 check(new Set(QUESTIONS.map((q) => q.id)).size === QUESTIONS.length, 'two questions share an id');
-check(QUESTIONS.length > REPEAT_GAP, `${QUESTIONS.length} questions cannot fill a ${REPEAT_GAP}-day gap`);
+check(QUESTIONS.length > REPEAT_GAP * ROUNDS, `${QUESTIONS.length} questions cannot fill a ${REPEAT_GAP}-day gap at ${ROUNDS} a day`);
 check(LIVE_DAILY.length === 0, 'the other dailies are meant to stay off (LIVE_DAILY is not empty)');
 check(deepCutNumber(LAUNCH_DAY) === 1 && deepCutLabel(LAUNCH_DAY) === '#1', 'the launch day is not Deep Cut #1');
 check(deepCutLabel(addDays(LAUNCH_DAY, -1)) === 'Preview', 'the day before the launch is not a preview');
@@ -91,33 +94,41 @@ const from = daysBetween(SCHEDULE_FROM, today);
 const plan = buildSchedule(from + DAYS);
 check(JSON.stringify(plan) === JSON.stringify(buildSchedule(from + DAYS)), 'two builds of the schedule differ');
 // Asking a far day first and a near one after gives the same answers as asking in order.
-const far = questionFor(addDays(today, DAYS - 1));
-const near = questionFor(today);
-check(far === QUESTIONS[plan[from + DAYS - 1]] && near === QUESTIONS[plan[from]], 'questionFor disagrees with the schedule');
+const far = questionsFor(addDays(today, DAYS - 1));
+const near = questionsFor(today);
+const planned = (i: number) => plan[i].map((at) => QUESTIONS[at]);
+const same = (a: readonly unknown[], b: readonly unknown[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+check(same(far, planned(from + DAYS - 1)) && same(near, planned(from)), 'questionsFor disagrees with the schedule');
 const asked = new Map<string, string>();
 const famDays: Record<string, number> = {};
 const sizes: number[] = [];
 const timesAsked = new Map<string, number>();
+const sized = new Map(QUESTIONS.map((q) => [q.id, answersFor(q, data, today).length]));
+let twins = 0;
 for (let i = 0; i < plan.length; i++) {
   const day = addDays(SCHEDULE_FROM, i);
-  const q = QUESTIONS[plan[i]];
-  check(questionFor(day) === q, `${day}: questionFor does not match the schedule`);
-  const before = asked.get(q.id);
-  if (before) {
-    check(daysBetween(before, day) >= REPEAT_GAP, `${q.id} is asked on ${before} and again on ${day}`);
+  const questions = planned(i);
+  check(same(questionsFor(day), questions), `${day}: questionsFor does not match the schedule`);
+  check(questions.length === ROUNDS && new Set(questions).size === ROUNDS, `${day}: not ${ROUNDS} different questions`);
+  if (new Set(questions.map((q) => q.kind)).size < ROUNDS) twins++;
+  for (const q of questions) {
+    const before = asked.get(q.id);
+    if (before) check(daysBetween(before, day) >= REPEAT_GAP, `${q.id} is asked on ${before} and again on ${day}`);
+    asked.set(q.id, day);
+    if (day < today) continue;
+    famDays[q.family] = (famDays[q.family] ?? 0) + 1;
+    timesAsked.set(q.id, (timesAsked.get(q.id) ?? 0) + 1);
+    // Every event is in the past by today, so a later day has today's answers.
+    const n = sized.get(q.id)!;
+    sizes.push(n);
+    check(n >= MIN_ANSWERS && n <= MAX_ANSWERS, `${day} (${q.id}): ${n} right answers, outside ${MIN_ANSWERS}–${MAX_ANSWERS}`);
   }
-  asked.set(q.id, day);
-  if (day < today) continue;
-  famDays[q.family] = (famDays[q.family] ?? 0) + 1;
-  timesAsked.set(q.id, (timesAsked.get(q.id) ?? 0) + 1);
-  const answers = answersFor(q, data, day);
-  sizes.push(answers.length);
-  check(
-    answers.length >= MIN_ANSWERS && answers.length <= MAX_ANSWERS,
-    `${day} (${q.id}): ${answers.length} right answers, outside ${MIN_ANSWERS}–${MAX_ANSWERS}`,
-  );
-  if (i < from + 3) console.log(`  ${day} ${deepCutLabel(day).padEnd(8)} ${questionText(q)} (${answers.length})`);
+  if (i >= from && i < from + 3) {
+    console.log(`  ${day} ${deepCutLabel(day)}`);
+    for (const q of questions) console.log(`    ${questionText(q)} (${sized.get(q.id)})`);
+  }
 }
+check(twins < plan.length / 10, `${twins} of ${plan.length} days ask two questions of one kind`);
 sizes.sort((a, b) => a - b);
 console.log(
   `  next ${DAYS} days: ${Object.entries(famDays).map(([f, n]) => `${n} ${f}`).join(', ')}; ` +
@@ -125,7 +136,7 @@ console.log(
     `${timesAsked.size} of ${QUESTIONS.length} questions asked, ${Math.min(...timesAsked.values())}–${Math.max(...timesAsked.values())} times each`,
 );
 check(timesAsked.size === QUESTIONS.length, 'some question is never asked in a year');
-check((famDays.money ?? 0) + (famDays.country ?? 0) > DAYS / 2, 'earnings are not most of the days');
+check((famDays.money ?? 0) + (famDays.country ?? 0) >= 2 * DAYS, 'fewer than two earnings questions a day');
 
 // ------------------------------------------------------- answers and why --
 console.log('\n=== answers ===');
@@ -182,8 +193,8 @@ console.log(`  ${explained} explanations read`);
 console.log('\n=== scoring ===');
 check(pointsFor(0.3) <= 6 && pointsFor(0.2) <= 10, `a 30% share scores ${pointsFor(0.3)}, 20% ${pointsFor(0.2)}`);
 check(pointsFor(0.04) === 50, `a 4% share scores ${pointsFor(0.04)}`);
-check(pointsFor(0.005) >= 90 && pointsFor(0.001) <= 99, `0.5% scores ${pointsFor(0.005)}`);
-check(pointsFor(1) >= 1 && pointsFor(0) === 99, 'points leave 1–99');
+check(pointsFor(0.005) >= 90 && pointsFor(0.001) <= 100, `0.5% scores ${pointsFor(0.005)}`);
+check(pointsFor(1) >= 1 && pointsFor(0) === 100, 'points leave 1–100');
 for (let s = 0.0005; s < 1; s *= 1.3) check(pointsFor(s) >= pointsFor(s * 1.3), `points rise with a share at ${s}`);
 
 /** A thousand picks, spread like the prior but heavier at the top, as real picks are. */
@@ -242,17 +253,37 @@ console.log(lines.join('\n'));
   check(shareOf('nobody', answers, junk) === 0, 'a non-answer has a share');
 }
 
-// ------------------------------------------------------------------ share --
+// ------------------------------------------------------------------- a dive --
 {
-  const q = QUESTIONS[0];
-  const answers = answersFor(q, data, today);
-  const pick = answers[3].player;
-  const state: DayState = { ...FRESH, tries: [{ id: 'x', correct: false }, { id: pick.id, correct: true }], pick: pick.id, points: 87, share: 0.01, live: true };
-  const line = shareLine('#3', state);
-  check(line === '#3 · 87 points · 🟥🟩 (2 tries)', `share line reads "${line}"`);
-  check(!line.includes(pick.name), 'the share line gives the answer away');
-  const lost: DayState = { ...FRESH, tries: [1, 2, 3].map((n) => ({ id: String(n), correct: false })), points: 0 };
-  check(shareLine('#3', lost) === '#3 · no right answer · 🟥🟥🟥 (3 tries)', `a lost day shares "${shareLine('#3', lost)}"`);
+  const t0 = 1_000_000;
+  const answer = (points: number) => ({ pick: `player${points}`, points, share: 0.01, live: false });
+  let dive = begin(FRESH, t0, 'run-1');
+  check(timeLeft(dive, t0) === SECONDS * 1000 && timeLeft(dive, t0 + SECONDS * 1000) === 0, 'the clock is not 25 seconds');
+  check(timeLeft(dive, t0 - 60_000) === SECONDS * 1000, 'turning the clock back buys time');
+  check(begin(dive, t0 + 5_000) === dive, 'starting again restarts the clock');
+  dive = miss(miss(dive, 'x'), 'x');
+  check(dive.misses.length === 1 && dive.deadline === t0 + SECONDS * 1000, 'a wrong name moved the clock or counted twice');
+  dive = settle(dive, answer(87));
+  check(dive.rounds[0].misses[0] === 'x' && dive.deadline === null && dive.misses.length === 0, 'an answer did not close its question');
+  check(settle(dive, answer(99)) === dive, 'a question was answered twice');
+  for (const points of [null, 5, 30, 55, 70, 96]) {
+    dive = begin(dive, t0, 'run-2');
+    dive = settle(dive, points === null ? null : answer(points));
+  }
+  check(isOver(dive) && dive.run === 'run-1', 'seven questions did not end the dive under its first id');
+  check(begin(dive, t0) === dive, 'a finished dive took an eighth question');
+  check(totalOf(dive) === 343, `the dive adds up to ${totalOf(dive)}, not 343`);
+  check(totalOf(rescore(dive, 0, 90, 0.005)) === 346 && rescore(dive, 0, 90, 0.005).rounds[0].live, 'the live score did not replace the first one');
+  const [line, row] = shareLines('#3', dive);
+  check(line === '#3 · 343/700 · 3,430 m deep' && row === '🟦⬛🟥🟧🟨🟩💎', `share lines read "${line}" "${row}"`);
+}
+
+// ---------------------------------------------------------------- nicknames --
+for (const ok of ['Kim', 'pro player_1', 'Łukasz', 'さくら', 'x-9.', 'Scunthorpe fan'.slice(3)]) {
+  check('name' in checkName(ok), `the nickname "${ok}" was refused`);
+}
+for (const bad of ['', 'a', ' a ', 'x'.repeat(21), '<b>hi</b>', '...', 'h1tler', 'F.u.c.k', 'admin', 'a\nb@c']) {
+  check('error' in checkName(bad), `the nickname ${JSON.stringify(bad)} was accepted`);
 }
 
 console.log(failures ? `\n${failures} check(s) failed.` : '\nAll Deep Cut checks passed.');

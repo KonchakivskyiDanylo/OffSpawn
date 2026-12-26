@@ -170,21 +170,24 @@ export function useRoundRecorder<G extends GameId>(
  */
 export function installErrorReporting(): void {
   if (!import.meta.env.PROD) return;
-  const seen = new Set<string>();
-  const report = (message: string, stack?: string) => {
-    if (seen.size >= 5 || seen.has(message)) return;
-    seen.add(message);
-    const body: ClientError = {
-      message: message.slice(0, 500),
-      stack: stack?.slice(0, 4000),
-      page: location.pathname + location.search,
-      app: APP_BUILD,
-    };
-    void post('errors', body);
-  };
   window.addEventListener('error', (event) => report(event.message, event.error?.stack));
-  window.addEventListener('unhandledrejection', (event) => {
-    const reason = event.reason;
-    report(reason instanceof Error ? reason.message : String(reason), reason?.stack);
-  });
+  window.addEventListener('unhandledrejection', (event) => reportError(event.reason));
+}
+
+const reported = new Set<string>();
+function report(message: string, stack?: string): void {
+  if (!import.meta.env.PROD || reported.size >= 5 || reported.has(message)) return;
+  reported.add(message);
+  const body: ClientError = {
+    message: message.slice(0, 500),
+    stack: stack?.slice(0, 4000),
+    page: location.pathname + location.search,
+    app: APP_BUILD,
+  };
+  void post('errors', body);
+}
+
+/** An error something else caught — `ErrorBoundary` — reported like an uncaught one. */
+export function reportError(error: unknown): void {
+  report(error instanceof Error ? error.message : String(error), error instanceof Error ? error.stack : undefined);
 }
