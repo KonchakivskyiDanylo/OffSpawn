@@ -11,7 +11,18 @@ import { depth } from './play';
  * board. Being on it takes an account (the user, 24 Dec 2026); with one, a
  * finished dive goes on by itself, and without one it has a place only you see.
  */
-export function Leaderboard({ day, run, points }: { day: string; run: string | null; points: number }) {
+export function Leaderboard({
+  day,
+  run,
+  points,
+  onPoints,
+}: {
+  day: string;
+  run: string | null;
+  points: number;
+  /** Your points as they stand now, question by question. */
+  onPoints: (rounds: readonly (number | null)[]) => void;
+}) {
   const account = useAccount();
   const [board, setBoard] = useState<Board | null | undefined>(undefined);
   const [busy, setBusy] = useState(false);
@@ -37,6 +48,10 @@ export function Leaderboard({ day, run, points }: { day: string; run: string | n
   };
 
   const you = board?.you;
+  const rounds = you?.rounds;
+  useEffect(() => {
+    if (rounds) onPoints(rounds);
+  }, [rounds, onPoints]);
   // Once per dive and account: a refusal is shown, not asked for again on every render.
   const joined = useRef('');
   const waiting = Boolean(you && you.name === null && !you.off);
@@ -92,6 +107,9 @@ export function Leaderboard({ day, run, points }: { day: string; run: string | n
               This dive did not reach the site, so it cannot join the board.
             </p>
           ) : null}
+          <p className="tiny muted" style={{ margin: 0 }}>
+            Points can still move until the day ends, as more people answer. Everyone is scored on the same picks.
+          </p>
           {error ? (
             <p className="small" role="alert" style={{ color: 'var(--danger)', margin: 0 }}>
               {error}

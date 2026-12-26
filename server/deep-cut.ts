@@ -2,7 +2,7 @@ import { addDays, dayKey } from '@/daily/day';
 import { loadFacts } from '@/data/liquipedia/facts';
 import { loadOrgs } from '@/data/liquipedia/orgs';
 import { loadRoster } from '@/data/liquipedia/roster';
-import { answersFor, pointsFor, shareOf, type Answer, type Counts } from '@/games/deep-cut/engine';
+import { answersFor, pointsOf, scoresFor, shareOf, type Answer, type Counts } from '@/games/deep-cut/engine';
 import { SECONDS } from '@/games/deep-cut/play';
 import { questionsFor, ROUNDS } from '@/games/deep-cut/questions';
 import { HttpError } from './http-error';
@@ -118,7 +118,7 @@ export async function answerRound(
   await store.bump(key, pick);
   const counts = asCounts(await store.counts(key));
   const share = shareOf(pick, answers, counts);
-  const points = pointsFor(share);
+  const points = pointsOf(pick, answers, counts);
   const rounds = run.rounds.map((r, i) => (i === round ? { ...r, pick, points } : r));
   await store.saveDeepCutRun({
     ...run,
@@ -144,14 +144,38 @@ export interface Board {
    * it would take. `off`: it was on the board and taken off, so it does not go
    * back on by itself.
    */
-  you: { rank: number; name: string | null; points: number; off?: true } | null;
+  you: {
+    rank: number;
+    name: string | null;
+    points: number;
+    /** Each question's points as they stand, null where no answer of yours arrived. */
+    rounds: (number | null)[];
+    off?: true;
+  } | null;
+}
+
+/**
+ * A dive's points by the day's picks so far, rather than by the picks there
+ * were when each answer came in: early and late divers are scored alike, and
+ * the scores stand once the day's last answer is in.
+ */
+async function scorer(store: Store, day: string): Promise<(run: DeepCutRun) => { points: number; rounds: (number | null)[] }> {
+  const [answers, { rounds: counts }] = await Promise.all([answersOn(day), dayCounts(store, day)]);
+  const scores = answers.map((each, round) => scoresFor(each, counts[round]));
+  return (run) => {
+    // An answer the data no longer has (an old day, after an update) keeps the points it was given.
+    const rounds = run.rounds.map((r, i) => (r.pick ? (scores[i]?.get(r.pick) ?? r.points) : null));
+    return { points: rounds.reduce<number>((n, points) => n + (points ?? 0), 0), rounds };
+  };
 }
 
 /** The day's board, deepest first; level scores share a rank, the earlier one on top. */
 export async function boardFor(store: Store, day: string, id?: unknown, limit = BOARD_ROWS): Promise<Board> {
-  const runs = (await store.deepCutBoard(day)).sort((a, b) => b.points - a.points || (a.at < b.at ? -1 : 1));
+  const score = await scorer(store, day);
+  const runs = (await store.deepCutBoard(day)).map((run) => ({ ...run, points: score(run).points })).sort((a, b) => b.points - a.points || (a.at < b.at ? -1 : 1));
   const rankOf = (points: number) => 1 + runs.filter((run) => run.points > points).length;
   const mine = id === undefined ? null : await runOf(store, runId(id), day);
+  const now = mine && score(mine);
   const rows = runs.map((run) => ({
     rank: rankOf(run.points),
     name: run.name!,
@@ -162,11 +186,12 @@ export async function boardFor(store: Store, day: string, id?: unknown, limit = 
     players: runs.length,
     rows: rows.filter((row, i) => i < limit || row.you),
     you:
-      mine && mine.rounds.length === ROUNDS
+      mine && now && mine.rounds.length === ROUNDS
         ? {
-            rank: rankOf(mine.points),
+            rank: rankOf(now.points),
             name: mine.name,
-            points: mine.points,
+            points: now.points,
+            rounds: now.rounds,
             ...(mine.name === null && (mine.account || mine.removed) ? { off: true as const } : {}),
           }
         : null,

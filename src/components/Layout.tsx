@@ -13,7 +13,7 @@ type Theme = 'dark' | 'light';
 const WIDE = '(min-width: 900px)';
 
 /**
- * The mark: a drop-in pin on the site's blue-to-purple (`public/mark.svg`,
+ * The mark: an O with a player leaving it, off spawn (`public/mark.svg`,
  * under 1 KB, sharp at any size), also the favicon. It replaced
  * `public/logo.jpg` on 20 Dec 2026 — a 2.8 MB, 2086 px photo that every page
  * downloaded to show at 34 px, where its four figures blurred into dots (the

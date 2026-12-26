@@ -8,7 +8,7 @@ import { ROUNDS } from './questions';
  *
  * Never in the way of a game: a request that fails or takes longer than a few
  * seconds — offline, a dev server without the API — comes back null, and the
- * game scores from the prior alone and says so.
+ * game scores by how well known each name is and says so.
  */
 
 const TIMEOUT_MS = 4000;
@@ -78,8 +78,11 @@ export interface BoardRow {
 export interface Board {
   players: number;
   rows: BoardRow[];
-  /** `off`: it was on the board and taken off, so it does not go back on by itself. */
-  you: { rank: number; name: string | null; points: number; off?: true } | null;
+  /**
+   * `off`: it was on the board and taken off, so it does not go back on by itself.
+   * `rounds`: each question's points as they stand, null where no answer of yours arrived.
+   */
+  you: { rank: number; name: string | null; points: number; rounds: (number | null)[]; off?: true } | null;
 }
 
 const readBoard = (body: unknown): Board | null =>

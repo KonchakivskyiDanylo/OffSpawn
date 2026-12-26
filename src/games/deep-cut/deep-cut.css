@@ -160,8 +160,8 @@
 .dc-tier--common {
   --tier: #f97316;
 }
-.dc-pip--solid,
-.dc-tier--solid {
+.dc-pip--clever,
+.dc-tier--clever {
   --tier: var(--warning);
 }
 .dc-pip--rare,

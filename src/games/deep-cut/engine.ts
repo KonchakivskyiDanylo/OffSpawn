@@ -2,7 +2,8 @@ import { isRegionalFinal, type Facts, type HeadlineEvent } from '@/data/liquiped
 import type { Orgs } from '@/data/liquipedia/orgs';
 import type { Roster, RosterPlayer } from '@/data/liquipedia/roster';
 import { moneyShort, plural } from '@/lib/format';
-import type { Question } from './questions';
+import type { Asks, Question, Results } from './questions';
+import { recognition } from './recognition';
 
 /**
  * Deep Cut: name a right answer to each of the day's questions, and the fewer other
@@ -18,7 +19,7 @@ export interface DeepCutData {
   orgs: Orgs;
 }
 
-/** A right answer and its share of the day's picks before anyone has played: how famous it is. */
+/** A right answer and the share of the day's picks it is expected to get before anyone has played, from how well known it is. */
 export interface Answer {
   player: RosterPlayer;
   prior: number;
@@ -63,6 +64,43 @@ function membersOf(orgs: Orgs, ids: readonly string[]): ReadonlySet<string> {
 /** The handle's first letter without its accent, or its first character as it is. */
 const initial = (name: string) => name.normalize('NFD').charAt(0).toUpperCase();
 const lengthOf = (name: string) => [...name].length;
+
+/** The regional grand finals on `list` that `results` counts, and whether there are enough of them. */
+function resultsOf(facts: Facts, id: string, day: string, list: 'played' | 'won' | 'podium', results: Results): HeadlineEvent[] {
+  return eventsOf(facts, id, day, list).filter(
+    (event) =>
+      isRegionalFinal(event) &&
+      (!results.in || results.in.includes(event.region ?? '')) &&
+      event.year >= (results.from ?? 0) &&
+      event.year <= (results.to ?? Infinity),
+  );
+}
+const enough = (facts: Facts, id: string, day: string, list: 'played' | 'won' | 'podium', results: Results) =>
+  resultsOf(facts, id, day, list, results).length >= (results.min ?? 1);
+
+const lansPlayed = (facts: Facts, id: string, day: string) => eventsOf(facts, id, day, 'played').filter((event) => event.lan).length;
+
+/** The first thing `asks` wants that `player` does not have, or null when they have it all. */
+function lacks(asks: Asks, player: RosterPlayer, data: DeepCutData, day: string): keyof Asks | null {
+  const { facts } = data;
+  const { id } = player;
+  if (asks.letter && initial(player.name) !== asks.letter) return 'letter';
+  if (asks.length && lengthOf(player.name) !== asks.length) return 'length';
+  if (asks.country && player.country !== asks.country.code) return 'country';
+  if (asks.regions && !asks.regions.includes(player.region ?? '')) return 'regions';
+  if (asks.born && !player.birthDate?.startsWith(String(asks.born))) return 'born';
+  if (asks.org && !membersOf(data.orgs, asks.org.ids).has(id)) return 'org';
+  if (asks.money) {
+    const { min, year } = asks.money;
+    if ((year === undefined ? player.earnings : (player.earningsByYear[year] ?? 0)) < min) return 'money';
+  }
+  if (asks.won && !enough(facts, id, day, 'won', asks.won)) return 'won';
+  if (asks.podium && !enough(facts, id, day, 'podium', asks.podium)) return 'podium';
+  if (asks.finals && !enough(facts, id, day, 'played', asks.finals)) return 'finals';
+  if (asks.lans && lansPlayed(facts, id, day) < asks.lans) return 'lans';
+  if (asks.proven && !fncsWins(facts, id, day).length && !lansPlayed(facts, id, day)) return 'proven';
+  return null;
+}
 
 /** Whether `player` is a right answer to `q` on `day`. */
 export function fits(q: Question, player: RosterPlayer, data: DeepCutData, day: string): boolean {
@@ -114,45 +152,42 @@ export function fits(q: Question, player: RosterPlayer, data: DeepCutData, day: 
       return eventsOf(facts, player.id, day, 'played').filter((event) => event.lan).length >= q.min;
     case 'event':
       return eventsOf(facts, player.id, day, 'played').some((event) => event.name === q.event);
+    case 'pro':
+      return lacks(q.asks, player, data, day) === null;
   }
 }
 
 /**
- * How famous an answer is, for the prior: the roster's fame band, with a
- * fourth step below Hard for players who are not known even in their own
- * region. The weights say how much likelier a famous name is to be picked
- * than a regular, and a regular than a deep cut (the brief: 1 / 0.3 / 0.08 / 0.03).
- */
-const BAND_WEIGHT = [1, 0.3, 0.08, 0.03] as const;
-
-function band(player: RosterPlayer): 0 | 1 | 2 | 3 {
-  if (player.tier === 'easy') return 0;
-  if (player.tier === 'medium') return 1;
-  return player.regionTier === 'hard' ? 3 : 2;
-}
-
-/**
- * Inside one band the most famous still get picked far more than the rest:
- * the band alone puts all 24 millionaires level, and nobody believes Bugha and
- * Rojo are named as often. So the answers are ranked — band, then career
- * earnings — and each weight falls off with the rank, Zipf-like.
+ * People name the best known far more than the next: the answers are ranked by
+ * `recognition`, and each one's expected share falls off with its rank as well.
  */
 const RANK_FALLOFF = 0.8;
 
 /**
- * Every right answer to `q` on `day`, most likely picked first, each with its
- * prior share. The priors add up to 1.
+ * Every right answer to `q` on `day`, best known first, each with the share of
+ * the picks it is expected to get. The shares add up to 1.
  */
 export function answersFor(q: Question, data: DeepCutData, day: string): Answer[] {
   const right = data.roster.players
     .filter((player) => fits(q, player, data, day))
-    .sort((a, b) => band(a) - band(b) || b.earnings - a.earnings || (a.id < b.id ? -1 : 1));
-  const weights = right.map((player, rank) => BAND_WEIGHT[band(player)] / (rank + 1) ** RANK_FALLOFF);
+    .map((player) => ({ player, known: recognition(player, data.facts, day) }))
+    .sort((a, b) => b.known - a.known || b.player.earnings - a.player.earnings || (a.player.id < b.player.id ? -1 : 1));
+  const weights = right.map(({ known }, rank) => (known + 0.3) / (rank + 1) ** RANK_FALLOFF);
   const sum = weights.reduce((a, b) => a + b, 0) || 1;
-  return right.map((player, i) => ({ player, prior: weights[i] / sum }));
+  return right.map(({ player }, i) => ({ player, prior: weights[i] / sum }));
 }
 
 // ----------------------------------------------------------------- the why --
+
+/** "Europe 2024, 2025; North America 2021", for a line about someone's finals. */
+function whereAndWhen(events: readonly HeadlineEvent[]): string {
+  const byRegion = new Map<string, number[]>();
+  for (const { region, year } of events) {
+    const label = region === 'South America' ? 'Brazil' : (region ?? 'elsewhere');
+    byRegion.set(label, [...(byRegion.get(label) ?? []), year]);
+  }
+  return [...byRegion].map(([label, years]) => `${label} ${listYears(years)}`).join('; ');
+}
 
 const listYears = (years: readonly number[]) => [...new Set(years)].sort().join(', ');
 
@@ -258,70 +293,137 @@ export function standing(q: Question, player: RosterPlayer, data: DeepCutData, d
       return `${name} has played ${plural(eventsOf(facts, player.id, day, 'played').filter((event) => event.lan).length, 'major LAN')}`;
     case 'event':
       return fits(q, player, data, day) ? `${name} played ${q.label}` : `${name} did not play ${q.label}`;
+    case 'pro': {
+      const { asks } = q;
+      const lans = lansPlayed(facts, player.id, day);
+      const lanLine = lans ? `${name} has played ${plural(lans, 'major LAN')}` : `${name} has never played a major LAN`;
+      const wins = fncsWins(facts, player.id, day);
+      const wonLine = wins.length ? `${name} has won the FNCS: ${whereAndWhen(wins)}` : `${name} has never won an FNCS grand final`;
+      // A wrong name hears the first thing it lacks; a right one the last, and most telling, thing asked.
+      const about =
+        lacks(asks, player, data, day) ??
+        (['proven', 'lans', 'finals', 'podium', 'won', 'money', 'org', 'born', 'regions', 'country', 'length', 'letter'] as const).find((each) => asks[each] !== undefined);
+      switch (about) {
+        case 'letter':
+          return `${name} starts with ${initial(name)}`;
+        case 'length':
+          return `${name} is ${plural(lengthOf(name), 'character')} long`;
+        case 'country':
+          return player.countryName ? `${name} is from ${player.countryName}` : `${name} has no nationality on record`;
+        case 'regions':
+          return player.region ? `${name} competes in ${player.region}` : `${name} has no region on record`;
+        case 'born':
+          return player.birthDate ? `${name} was born in ${player.birthDate.slice(0, 4)}` : `${name} has no birth date on record`;
+        case 'org':
+          return membersOf(data.orgs, asks.org!.ids).has(player.id)
+            ? `${name} has played for ${asks.org!.name}`
+            : `${name} has no spell at ${asks.org!.name} on record`;
+        case 'money':
+          return asks.money!.year === undefined ? careerLine : yearLine(asks.money!.year);
+        case 'won':
+          return wonLine;
+        case 'podium': {
+          const top = podiums(facts, player.id, day);
+          return top.length ? `${name}’s FNCS top 3s: ${whereAndWhen(top)}` : `${name} has never finished top 3 in an FNCS grand final`;
+        }
+        case 'finals': {
+          const n = resultsOf(facts, player.id, day, 'played', { in: asks.finals!.in }).length;
+          return `${name} has played ${plural(n, 'FNCS grand final')} in ${asks.finals!.in?.join(' or ') ?? 'any region'}`;
+        }
+        case 'lans':
+          return lanLine;
+        default:
+          return wins.length ? wonLine : lans ? lanLine : `${name} has not won an FNCS or played a major LAN`;
+      }
+    }
   }
 }
 
 // ------------------------------------------------------------- the scoring --
 
 /**
- * How many plays the prior is worth. Until a day has about this many picks the
- * fame guess carries the score; after, the real picks take over by themselves
- * (the user: "Then when we have traffic we can adjust").
+ * Fixed points for how obvious an answer is among the question's own right
+ * answers (26 Dec 2026), so every question has a deep cut to find: points off
+ * the share of the picks alone left some questions unable to pass 61.
  *
- * Higher than the 30 first sketched, because your own pick is counted before
- * you are scored. With K = 30 the first player of a day was always "1 in 31",
- * a 3% share, whatever they named — and no deep cut could score more than
- * about 60. At 150 a lone pick is under 0.7%, so a true deep cut scores in the
- * 90s on day one, and from a few hundred plays a day the counts decide.
+ *   most obvious 15%   10   Everyone's pick
+ *   next 25%           30   Common
+ *   next 35%           60   Rare
+ *   last 25%           85   Deep cut
+ *   the very last     100   Rock bottom
+ *
+ * and 15, Too clever, for a name that looks obscure and that people picked anyway.
  */
-export const PRIOR_WEIGHT = 150;
+export const POINTS = { obvious: 10, clever: 15, common: 30, rare: 60, deep: 85, bottom: 100 } as const;
+
+/** The points of the answer with `above` more obvious ones, of `n`. */
+function pointsAt(above: number, n: number): number {
+  if (above >= n - 1) return POINTS.bottom;
+  const place = (above + 0.5) / n;
+  return place < 0.15 ? POINTS.obvious : place < 0.4 ? POINTS.common : place < 0.75 ? POINTS.rare : POINTS.deep;
+}
+
+/** Picks a question needs, yours included, before they count: with fewer, only how well known a name is does. */
+export const CROWD = 10;
 
 /**
- * The share of the day's picks an answer has, blended with its prior:
- * `(picks + K·prior) / (total + K)`. `counts` already holds your own pick.
- * Picks of ids that are not right answers (a bad request) are left out of the
- * total, so they cannot water the shares down.
+ * How many picks the expected shares are worth, once real ones count: one per
+ * right answer and at least this many. Low enough that a few dozen players
+ * decide a day, high enough that one or two do not.
  */
+export const PRIOR_WEIGHT = 20;
+
+/**
+ * What each answer scores, given the day's picks: for a picked one, what it
+ * scores its own pickers; for the rest, what it would score. Nobody's own pick
+ * counts against them. Picks of ids that are not right answers are left out.
+ */
+export function scoresFor(answers: readonly Answer[], counts: Counts): Map<string, number> {
+  const n = answers.length;
+  const picks = answers.map((a) => counts.picks[a.player.id] ?? 0);
+  const total = picks.reduce((a, b) => a + b, 0);
+  const weight = Math.max(PRIOR_WEIGHT, n);
+  const expected = answers.map((a, i) => picks[i] + weight * a.prior);
+  return new Map(
+    answers.map((answer, i) => {
+      const known = pointsAt(i, n);
+      if (total < CROWD) return [answer.player.id, known];
+      const others = Math.max(0, picks[i] - 1);
+      const mine = others + weight * answer.prior;
+      const above = expected.filter((value, at) => at !== i && (value > mine || (value === mine && at < i))).length;
+      const points = pointsAt(above, n);
+      // One other person is not a crowd: they take an answer down a step, not to the bottom.
+      if (others === 1) return [answer.player.id, Math.max(points, stepDown(known))];
+      return [answer.player.id, known >= POINTS.rare && points <= POINTS.common ? POINTS.clever : points];
+    }),
+  );
+}
+
+const STEPS = [POINTS.obvious, POINTS.common, POINTS.rare, POINTS.deep, POINTS.bottom] as const;
+const stepDown = (points: number) => STEPS[Math.max(0, STEPS.findIndex((step) => step === points) - 1)];
+
+/** What naming `id` scores; 0 when it is not a right answer. `counts` already holds your own pick. */
+export const pointsOf = (id: string, answers: readonly Answer[], counts: Counts): number => scoresFor(answers, counts).get(id) ?? 0;
+
+/** The part of the day's right answers that were `id`. */
 export function shareOf(id: string, answers: readonly Answer[], counts: Counts): number {
-  const answer = answers.find((a) => a.player.id === id);
-  if (!answer) return 0;
+  if (!answers.some((a) => a.player.id === id)) return 0;
   const total = answers.reduce((n, a) => n + (counts.picks[a.player.id] ?? 0), 0);
-  return ((counts.picks[id] ?? 0) + PRIOR_WEIGHT * answer.prior) / (total + PRIOR_WEIGHT);
+  return total ? (counts.picks[id] ?? 0) / total : 0;
 }
 
-/**
- * Points from a share, 1–100 (Krillion's top score for one answer): 50 at a 4% share, falling steeply above it and
- * climbing slowly below it. A share is a probability, and its log is what
- * people feel ("one in three named him" vs "one in a hundred"), so the curve
- * is logistic in the log share:
- *
- *   share   30%  20%  10%   5%   4%   2%   1%  0.5%
- *   points   5    8   20   42   50   74   89   96
- */
-const MIDPOINT = 0.04;
-const STEEPNESS = 1.5;
-
-export function pointsFor(share: number): number {
-  if (!(share > 0)) return 100;
-  const raw = 100 / (1 + (share / MIDPOINT) ** STEEPNESS);
-  return Math.max(1, Math.min(100, Math.round(raw)));
-}
-
-/** Every answer with its picks, share and points today, most picked (or most expected) first. */
+/** Every answer with its picks and points today, most picked (or best known) first. */
 export interface Row {
   player: RosterPlayer;
   picks: number;
-  share: number;
   points: number;
 }
 
 export function board(answers: readonly Answer[], counts: Counts): Row[] {
+  const points = scoresFor(answers, counts);
   return answers
-    .map((answer) => {
-      const share = shareOf(answer.player.id, answers, counts);
-      return { player: answer.player, picks: counts.picks[answer.player.id] ?? 0, share, points: pointsFor(share) };
-    })
-    .sort((a, b) => b.picks - a.picks || b.share - a.share);
+    .map(({ player }) => ({ player, picks: counts.picks[player.id] ?? 0, points: points.get(player.id)! }))
+    .sort((a, b) => b.picks - a.picks);
 }
 
 /** The counts with `id` picked once more — scoring offline, or a pick the server has not counted yet. */

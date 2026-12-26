@@ -20,7 +20,7 @@ import {
   answersFor,
   board,
   NO_COUNTS,
-  pointsFor,
+  pointsOf,
   shareOf,
   standing,
   withPick,
@@ -38,6 +38,7 @@ import {
   MAX_TOTAL,
   miss,
   rescore,
+  restate,
   SECONDS,
   settle,
   shareLines,
@@ -128,14 +129,16 @@ function Game({ data, day, onToday }: { data: DeepCutData; day: string; onToday:
       setState((prev) => miss(prev, player.id));
       return;
     }
-    // Settled at once on the prior, so closing the tab now loses nothing; the live score follows.
-    const alone = shareOf(player.id, answers, withPick(NO_COUNTS, player.id));
+    // Settled at once on how well known the name is, so closing the tab now loses nothing; the live score follows.
+    const alone = withPick(NO_COUNTS, player.id);
     setScoring(true);
-    finish({ pick: player.id, points: pointsFor(alone), share: alone, live: false });
+    finish({ pick: player.id, points: pointsOf(player.id, answers, alone), share: shareOf(player.id, answers, alone), live: false });
     const got = state.run ? await sendPick(day, state.run, round, player.id) : null;
     if (got) setState((prev) => rescore(prev, round, got.points, got.share));
     setScoring(false);
   };
+
+  const onPoints = useCallback((points: readonly (number | null)[]) => setState((prev) => restate(prev, points)), [setState]);
 
   // After the last score is in, so the record carries the live one.
   useRoundRecorder('deep-cut', endedHere && over && !scoring, () => ({
@@ -170,7 +173,7 @@ function Game({ data, day, onToday }: { data: DeepCutData; day: string; onToday:
         {!hasStarted(state) ? (
           <Intro label={label} day={day} onStart={start} />
         ) : over && summary ? (
-          <End day={day} label={label} state={state} questions={questions} people={people} data={data} onToday={onToday} />
+          <End day={day} label={label} state={state} questions={questions} people={people} data={data} onToday={onToday} onPoints={onPoints} />
         ) : (
           <>
             <Depth state={state} pending={scoring} />
@@ -222,7 +225,7 @@ function Intro({ label, day, onStart }: { label: string; day: string; onStart: (
           <strong>{ROUNDS} questions</strong>, {SECONDS} seconds each.
         </li>
         <li>
-          Every right answer scores. <strong>The fewer people name the same pro, the deeper you go.</strong>
+          Every right answer scores, from 10 to 100. <strong>The less obvious the pro, the deeper you go.</strong>
         </li>
         <li>A wrong name costs you nothing but time. No answer, no points.</li>
       </ul>
@@ -372,6 +375,9 @@ function Answered({
             <CountryBadge code={pick.country} name={pick.countryName} /> <strong>{pick.name}</strong>
           </p>
           <p className="small muted dc-result__why">✓ {standing(question, pick, data, day)}</p>
+          {!scoring && tierOf(result.points).id === 'clever' ? (
+            <p className="small dc-result__why">It looks like a deep cut, but others had the same idea.</p>
+          ) : null}
         </>
       ) : null}
       {!scoring && famous && deepest ? (
@@ -396,6 +402,7 @@ function End({
   people,
   data,
   onToday,
+  onPoints,
 }: {
   day: string;
   label: string;
@@ -404,6 +411,7 @@ function End({
   people: ReadonlyMap<string, RosterPlayer>;
   data: DeepCutData;
   onToday: (() => void) | null;
+  onPoints: (points: readonly (number | null)[]) => void;
 }) {
   const countdown = useCountdown();
   const counts = useCounts(day, true);
@@ -432,7 +440,7 @@ function End({
         )}
       </section>
 
-      <Leaderboard day={day} run={state.run} points={total} />
+      <Leaderboard day={day} run={state.run} points={total} onPoints={onPoints} />
 
       <section className="stack-sm" aria-labelledby="dc-recap">
         <div id="dc-recap" className="card__title" style={{ marginBottom: 0 }}>

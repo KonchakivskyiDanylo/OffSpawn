@@ -23,7 +23,7 @@ export interface RoundResult {
   pick: string | null;
   points: number;
   share: number | null;
-  /** Whether the score came from the live counts (false: the prior alone). */
+  /** Whether the score came from the live counts (false: from how well known the name is). */
   live: boolean;
   /** The wrong names tried, in order. */
   misses: string[];
@@ -82,6 +82,17 @@ export function rescore(state: DayState, round: number, points: number, share: n
   };
 }
 
+/**
+ * The points as they stand now: they move while people are still answering.
+ * `points` has one entry per question, null where the server has no answer of
+ * yours. The same state when nothing moved.
+ */
+export function restate(state: DayState, points: readonly (number | null)[]): DayState {
+  const now = (i: number, was: number) => points[i] ?? was;
+  if (state.rounds.every((r, i) => !r.pick || now(i, r.points) === r.points)) return state;
+  return { ...state, rounds: state.rounds.map((r, i) => (r.pick ? { ...r, points: now(i, r.points) } : r)) };
+}
+
 export const totalOf = (state: DayState): number => state.rounds.reduce((n, r) => n + r.points, 0);
 
 /** "4,120 m". */
@@ -89,16 +100,17 @@ export const depth = (points: number): string => `${(points * METRES).toLocaleSt
 
 /** What an answer's points are called, and its square on the share card. */
 export interface Tier {
-  id: 'none' | 'surface' | 'common' | 'solid' | 'rare' | 'deep' | 'bottom';
+  id: 'none' | 'surface' | 'clever' | 'common' | 'rare' | 'deep' | 'bottom';
   label: string;
   emoji: string;
 }
 
+/** By the points alone, so dives from before 26 Dec 2026, scored on a sliding scale, still read. */
 export function tierOf(points: number): Tier {
   if (points <= 0) return { id: 'none', label: 'No answer', emoji: '⬛' };
+  if (points === 15) return { id: 'clever', label: 'Too clever', emoji: '🟨' };
   if (points < 20) return { id: 'surface', label: 'Everyone’s pick', emoji: '🟥' };
-  if (points < 40) return { id: 'common', label: 'Common', emoji: '🟧' };
-  if (points < 60) return { id: 'solid', label: 'Solid', emoji: '🟨' };
+  if (points < 60) return { id: 'common', label: 'Common', emoji: '🟧' };
   if (points < 80) return { id: 'rare', label: 'Rare', emoji: '🟩' };
   if (points < 95) return { id: 'deep', label: 'Deep cut', emoji: '🟦' };
   return { id: 'bottom', label: 'Rock bottom', emoji: '💎' };

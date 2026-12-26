@@ -29,7 +29,7 @@ import { loadRoster } from '@/data/liquipedia/roster';
 import { answersFor } from '@/games/deep-cut/engine';
 import { SECONDS } from '@/games/deep-cut/play';
 import { questionsFor, ROUNDS } from '@/games/deep-cut/questions';
-import { answerRound } from '../server/deep-cut';
+import { answerRound, boardFor } from '../server/deep-cut';
 import type { DeepCutRun, Store } from '../server/store';
 import { gamesOn, LIVE_DAILY, type DailySet } from '@/daily/types';
 
@@ -362,6 +362,23 @@ try {
       const store = { deepCutRun: async () => run, saveDeepCutRun: async () => true, bump: async () => {}, counts: async () => ({}) } as unknown as Store;
       return answerRound(store, today, { run: run.id, round: 0, pick: sets[0][0] }).then(() => 200, (error: { status?: number }) => error.status);
     };
+    // The board scores every dive on the picks so far, not on those there were when it answered.
+    {
+      const dive = (n: number, name: string, pick: string, points: number): DeepCutRun => ({
+        id: id(n), day: today, account: name, name, points, closed: true, at: `${n}`,
+        rounds: Array.from({ length: ROUNDS }, (_, i) => ({ started: 1, pick: i === 0 ? pick : null, points: i === 0 ? points : 0 })),
+      });
+      const [early, late, other] = [dive(1, 'Early', sets[0].at(-1)!, 100), dive(2, 'Late', sets[0].at(-1)!, 15), dive(3, 'Other', sets[0].at(-2)!, 10)];
+      const store = {
+        deepCutRun: async () => early,
+        deepCutBoard: async () => [early, late, other],
+        counts: async (key: string) => (key.endsWith(':0') ? { [sets[0].at(-1)!]: 40, [sets[0].at(-2)!]: 1 } : {}),
+      } as unknown as Store;
+      const settled = await boardFor(store, today, id(1));
+      const points = Object.fromEntries(settled.rows.map((row) => [row.name, row.points]));
+      check(points.Early === 15 && points.Late === 15 && points.Other >= 85 && settled.rows[0].name === 'Other', `deep cut: the board did not score by the day's picks: ${JSON.stringify(settled.rows)}`);
+      check(settled.you?.points === 15 && settled.you.rounds.join() === '15,,,,,,', `deep cut: your points came back as ${JSON.stringify(settled.you)}`);
+    }
     check((await late(SECONDS * 1000)) === 200, 'deep cut: an answer on the last second was refused');
     check((await late(SECONDS * 1000 + 10_000)) === 409, 'deep cut: an answer ten seconds late was scored');
     check((await request(`/api/admin/deep-cut/${today}`)).status === 401, 'deep cut: the owner\'s board answered without a login');

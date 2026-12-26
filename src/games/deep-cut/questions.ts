@@ -9,8 +9,8 @@ import { makeRng } from '@/lib/rng';
  * to make it as similar to krillion as possible. So daily with 5 rounds or even
  * more"; it was one a day until then). Krillion's daily is seven prompts of 25
  * seconds, so this is too. Every question has a closed set of right answers —
- * between 15 and 120 players, so a fan can name one and the rare ones are
- * still worth finding (`scripts/check-deep-cut.ts` holds every question to it).
+ * between 12 and 120 players — and since `NEW_BANK` at least half of them are
+ * players a fan could name (`scripts/check-deep-cut.ts` holds every question to it).
  *
  * The schedule depends on the day and this list only, never on the data: a
  * data update at noon changes who is a right answer at the margin, but never
@@ -31,6 +31,15 @@ export const LAUNCH_DAY = '2026-12-21';
  */
 export const SCHEDULE_FROM = '2026-12-01';
 
+/**
+ * The first day of the reworked questions (the user, 26 Dec 2026: "there is so
+ * much obscure answers from like oce which is impossible to get… Better have
+ * more like na/eu. For other regions mostly winners or qualed a lan"). Days
+ * before it keep the questions they had. It has to be a day after the deploy:
+ * if the deploy is later than this, move it, but never once the day has come.
+ */
+export const NEW_BANK = '2026-12-28';
+
 /** No question comes back sooner than this many days after it was asked. */
 export const REPEAT_GAP = 21;
 
@@ -45,6 +54,35 @@ export type Family = 'money' | 'country' | 'events' | 'org' | 'person';
  * question a `since` after the deploy and the days before it stay as they were.
  */
 type Base = { id: string; since?: string };
+
+/** Regional FNCS grand finals: in these regions (any without), between these years, at least `min` of them (one without). */
+export interface Results {
+  in?: readonly string[];
+  from?: number;
+  to?: number;
+  min?: number;
+}
+
+/** What a `pro` question asks of a player: everything given has to hold. */
+export interface Asks {
+  /** The region they play in. */
+  regions?: readonly string[];
+  country?: { code: string; name: string };
+  /** Has played for one of these organisations. */
+  org?: { ids: readonly string[]; name: string };
+  letter?: string;
+  born?: number;
+  length?: number;
+  /** Prize money, in one year or in a career. */
+  money?: { min: number; year?: number };
+  won?: Results;
+  podium?: Results;
+  finals?: Results;
+  /** Has played this many major LANs. */
+  lans?: number;
+  /** Has won a regional FNCS grand final or played a major LAN: keeps a list to names people have heard. */
+  proven?: boolean;
+}
 
 export type Question = Base &
   (
@@ -85,6 +123,8 @@ export type Question = Base &
   | { family: 'events'; kind: 'podium-region'; region: string; label: string }
   /** Played at least `min` major LANs. */
   | { family: 'events'; kind: 'lans'; min: number }
+  /** A mix of the above, worded by hand. `topic` is what stands in for its kind when a day avoids asking the same twice. */
+  | { family: Family; kind: 'pro'; topic: string; text: string; asks: Asks }
   /** Played one named headline event (its name in `facts.json`). */
   | { family: 'events'; kind: 'event'; event: string; label: string }
   );
@@ -143,6 +183,61 @@ const final = (event: string, label: string): Question => ({
   event,
   label: `the ${label} grand final`,
 });
+
+const EU = ['Europe'];
+const NA = ['North America'];
+const MAIN = [...EU, ...NA];
+const PLACES = [
+  ['eu', 'EU', EU],
+  ['na', 'NA', NA],
+  ['main', 'EU or NA', MAIN],
+] as const;
+const pro = (id: string, family: Family, topic: string, text: string, asks: Asks): Question => ({
+  id,
+  since: NEW_BANK,
+  family,
+  kind: 'pro',
+  topic,
+  text,
+  asks,
+});
+/** "An EU", "an NA": both are said letter by letter. */
+const winners = (place: 'eu' | 'na' | 'main', ...years: number[]) => {
+  const [id, label, regions] = PLACES.find(([each]) => each === place)!;
+  return years.map((y) =>
+    pro(`won-${id}-${y}`, 'events', 'won-year', `Name a player who won an ${label} FNCS grand final in ${y}`, { won: { in: regions, from: y, to: y } }),
+  );
+};
+const topThree = (place: 'eu' | 'na' | 'main', ...years: number[]) => {
+  const [id, label, regions] = PLACES.find(([each]) => each === place)!;
+  return years.map((y) =>
+    pro(`top3-${id}-${y}`, 'events', 'top3-year', `Name a player who finished top 3 in an ${label} FNCS grand final in ${y}`, {
+      podium: { in: regions, from: y, to: y },
+    }),
+  );
+};
+/** Players of one country who have won an FNCS or been to a major LAN. */
+const proven = (code: string, name: string) =>
+  pro(`proven-${code.toLowerCase()}`, 'country', 'proven', `Name an FNCS winner or major LAN player from ${name}`, {
+    country: { code, name },
+    proven: true,
+  });
+const lanFrom = (code: string, name: string) =>
+  pro(`lan-${code.toLowerCase()}`, 'country', 'country-lan', `Name a player from ${name} who has played a major LAN`, {
+    country: { code, name },
+    lans: 1,
+  });
+const countryMoney = (code: string, name: string, min: number) =>
+  pro(`country-${code.toLowerCase()}-${k(min)}`, 'country', 'country', `Name a player from ${name} with ${moneyShort(min)}+ in career earnings`, {
+    country: { code, name },
+    money: { min },
+  });
+/** An organisation's names people know: its FNCS winners and LAN players, not everyone who passed through. */
+const orgProven = (name: string, ...ids: string[]) =>
+  pro(`proven-org-${slug(name)}`, 'org', 'org', `Name an FNCS winner or major LAN player who has played for ${name}`, {
+    org: { ids: ids.length ? ids : [name.replace(/ /g, '_')], name },
+    proven: true,
+  });
 
 /**
  * Every question, each with a threshold picked so its answer set sits in 15–120
@@ -354,7 +449,233 @@ export const QUESTIONS: readonly Question[] = [
   final('FNCS 2026 - Major 1: NA Central - Grand Finals', 'FNCS 2026 Major 1 NA Central'),
   final('FNCS 2026 - Major 2: Europe - Grand Finals', 'FNCS 2026 Major 2 Europe'),
   final('FNCS 2026 - Major 2: NA Central - Grand Finals', 'FNCS 2026 Major 2 NA Central'),
+  // ---- the reworked bank, 26 Dec 2026: Europe and North America first, and elsewhere winners and LAN players
+  ...winners('main', 2019, 2020, 2021, 2022, 2023, 2025, 2026),
+  ...winners('eu', 2021),
+  ...winners('na', 2019, 2021, 2025, 2026),
+  ...topThree('main', 2019, 2020, 2021, 2022, 2023, 2024, 2025, 2026),
+  ...topThree('eu', 2020, 2021, 2022, 2023, 2024, 2025, 2026),
+  ...topThree('na', 2019, 2020, 2021, 2022, 2023, 2024, 2025, 2026),
+  pro('won-eu-2', 'events', 'titles', 'Name a player who has won 2+ EU FNCS grand finals', { won: { in: EU, min: 2 } }),
+  pro('won-na-2', 'events', 'titles', 'Name a player who has won 2+ NA FNCS grand finals', { won: { in: NA, min: 2 } }),
+  pro('top3-eu-3', 'events', 'top3s', 'Name a player with 3+ top 3s in EU FNCS grand finals', { podium: { in: EU, min: 3 } }),
+  pro('top3-na-3', 'events', 'top3s', 'Name a player with 3+ top 3s in NA FNCS grand finals', { podium: { in: NA, min: 3 } }),
+  pro('finals-eu-10', 'events', 'finals', 'Name a player who has played 10+ EU FNCS grand finals', { finals: { in: EU, min: 10 } }),
+  pro('finals-na-15', 'events', 'finals', 'Name a player who has played 15+ NA FNCS grand finals', { finals: { in: NA, min: 15 } }),
+  pro('lan-eu-3', 'events', 'region-lans', 'Name a player from Europe who has played 3+ major LANs', { regions: EU, lans: 3 }),
+  pro('lan-na-3', 'events', 'region-lans', 'Name a player from North America who has played 3+ major LANs', { regions: NA, lans: 3 }),
+  pro('lan-brazil-2', 'events', 'region-lans', 'Name a player from South America who has played 2+ major LANs', { regions: ['South America'], lans: 2 }),
+  pro('lan-asia-2', 'events', 'region-lans', 'Name a player from Asia who has played 2+ major LANs', { regions: ['Asia'], lans: 2 }),
+  pro('won-brazil-2023', 'events', 'region-won', 'Name a player who has won a Brazil FNCS grand final since 2023', { won: { in: ['South America'], from: 2023 } }),
+  pro('won-asia-2023', 'events', 'region-won', 'Name a player who has won an Asia FNCS grand final since 2023', { won: { in: ['Asia'], from: 2023 } }),
+  pro('won-me-2', 'events', 'region-won', 'Name a player who has won 2+ Middle East FNCS grand finals', { won: { in: ['Middle East'], min: 2 } }),
+  pro('won-oce-2', 'events', 'region-won', 'Name a player who has won 2+ Oceania FNCS grand finals', { won: { in: ['Oceania'], min: 2 } }),
+  // money
+  pro('money-eu-250k', 'money', 'region-money', 'Name a player from Europe with $250K+ in career earnings', { regions: EU, money: { min: 250_000 } }),
+  pro('money-na-250k', 'money', 'region-money', 'Name a player from North America with $250K+ in career earnings', { regions: NA, money: { min: 250_000 } }),
+  pro('money-na-2019-100k', 'money', 'region-year', 'Name a player from North America who won $100K+ in 2019', { regions: NA, money: { min: 100_000, year: 2019 } }),
+  pro('money-eu-2019-100k', 'money', 'region-year', 'Name a player from Europe who won $100K+ in 2019', { regions: EU, money: { min: 100_000, year: 2019 } }),
+  pro('money-eu-2021-100k', 'money', 'region-year', 'Name a player from Europe who won $100K+ in 2021', { regions: EU, money: { min: 100_000, year: 2021 } }),
+  pro('money-eu-2025-100k', 'money', 'region-year', 'Name a player from Europe who won $100K+ in 2025', { regions: EU, money: { min: 100_000, year: 2025 } }),
+  // countries
+  pro('won-us', 'country', 'country-won', 'Name a player from the US who has won an FNCS grand final', { country: { code: 'US', name: 'the US' }, won: {} }),
+  pro('won-br', 'country', 'country-won', 'Name a player from Brazil who has won an FNCS grand final', { country: { code: 'BR', name: 'Brazil' }, won: {} }),
+  pro('won-sa', 'country', 'country-won', 'Name a player from Saudi Arabia who has won an FNCS grand final', { country: { code: 'SA', name: 'Saudi Arabia' }, won: {} }),
+  proven('CA', 'Canada'),
+  proven('RU', 'Russia'),
+  proven('DK', 'Denmark'),
+  proven('PL', 'Poland'),
+  proven('DE', 'Germany'),
+  proven('FR', 'France'),
+  proven('SE', 'Sweden'),
+  proven('GB', 'the UK'),
+  lanFrom('BR', 'Brazil'),
+  lanFrom('AU', 'Australia'),
+  lanFrom('JP', 'Japan'),
+  countryMoney('CA', 'Canada', 100_000),
+  countryMoney('DK', 'Denmark', 100_000),
+  countryMoney('JP', 'Japan', 100_000),
+  countryMoney('PL', 'Poland', 100_000),
+  countryMoney('GB', 'the UK', 100_000),
+  countryMoney('DE', 'Germany', 100_000),
+  countryMoney('SE', 'Sweden', 100_000),
+  // names and birth years, among Europe's and North America's own
+  ...[...'ABCDFJKMNPRSTV'].map((letter) =>
+    pro(`proven-${letter.toLowerCase()}`, 'person', 'letter', `Name an EU or NA pro starting with ${letter} who has won an FNCS or played a major LAN`, {
+      regions: MAIN,
+      letter,
+      proven: true,
+    }),
+  ),
+  ...[2002, 2003, 2004, 2005, 2006, 2007, 2008, 2009].map((y) =>
+    pro(`lan-born-${y}`, 'person', 'born', `Name an EU or NA pro born in ${y} who has played a major LAN`, { regions: MAIN, born: y, lans: 1 }),
+  ),
+  ...[4, 5, 6, 7].map((length) =>
+    pro(`won-length-${length}`, 'person', 'length', `Name an EU or NA FNCS winner whose name is ${length} characters long`, { regions: MAIN, length, won: {} }),
+  ),
+  // organisations
+  pro('org-guild-esports', 'org', 'org', 'Name a player who has played for Guild Esports', { org: { ids: ['Guild_Esports'], name: 'Guild Esports' } }),
+  orgProven('Team Falcons'),
+  orgProven('XSET'),
+  orgProven('TSM', 'TSM', 'Team SoloMid'),
+  orgProven('Dignitas'),
+  orgProven('Twisted Minds'),
+  orgProven('Become Legends'),
+  orgProven('Solary'),
+  orgProven('Elite Esports'),
+  orgProven('Team 33'),
+  orgProven('PWR'),
+  orgProven('Witness The Journey'),
+  orgProven('Team Vitality'),
+  orgProven('Agent Gaming'),
+  orgProven('TheCartel Esports'),
+  orgProven('Team Honor'),
+  orgProven('Chronic'),
+  orgProven('LootBoy Esports', 'LootBoy Esports'),
+  orgProven('2AM Esports', '2AM Esports'),
+  orgProven('Fear Esports'),
+  orgProven('Frantik Esports'),
+  orgProven('Crazy Raccoon'),
 ];
+
+/**
+ * Not asked from `NEW_BANK` on: too few answers a fan could name, or too many
+ * regional players with no title and no LAN, or replaced by a sharper question
+ * above. They stay in the list because the days before are built from it.
+ */
+export const RETIRED: ReadonlySet<string> = new Set([
+  'region-asia-50k',
+  'region-oceania-50k',
+  'region-middle-east-50k',
+  'region-south-america-50k',
+  'country-ca-50k',
+  'country-mx-25k',
+  'country-ar-25k',
+  'country-gb-50k',
+  'country-de-50k',
+  'country-pl-50k',
+  'country-no-10k',
+  'country-nl-25k',
+  'country-es-10k',
+  'country-it-25k',
+  'country-ru-50k',
+  'country-au-50k',
+  'country-jp-50k',
+  'country-kr-10k',
+  'country-sa-25k',
+  'region-europe-2018-50k',
+  'region-north-america-2018-50k',
+  'region-europe-2019-50k',
+  'region-south-america-2019-25k',
+  'region-oceania-2019-50k',
+  'region-asia-2019-50k',
+  'country-fi-10k',
+  'country-nz-10k',
+  'country-ua-10k',
+  'country-ae-10k',
+  'country-be-10k',
+  'country-us-2018-50k',
+  'country-fr-2018-25k',
+  'country-fr-2019-10k',
+  'country-gb-2019-25k',
+  'country-gb-2020-10k',
+  'country-br-2021-25k',
+  'country-br-2023-10k',
+  'country-br-2025-10k',
+  'country-au-2019-25k',
+  'country-au-2025-10k',
+  'country-jp-2021-10k',
+  'country-jp-2025-10k',
+  'country-ca-2019-10k',
+  'country-dk-50k',
+  'country-se-50k',
+  'country-fr-2020-25k',
+  'region-north-america-2019-50k',
+  'fncs-asia',
+  'fncs-oceania',
+  'fncs-middle-east',
+  'letter-a',
+  'letter-b',
+  'letter-c',
+  'letter-d',
+  'letter-e',
+  'letter-f',
+  'letter-h',
+  'letter-j',
+  'letter-k',
+  'letter-l',
+  'letter-m',
+  'letter-n',
+  'letter-p',
+  'letter-r',
+  'letter-s',
+  'letter-t',
+  'letter-v',
+  'letter-z',
+  'born-1998',
+  'born-1999',
+  'born-2000',
+  'born-2001',
+  'born-2002',
+  'born-2003',
+  'born-2004',
+  'born-2005',
+  'born-2006',
+  'born-2007',
+  'born-2008',
+  'org-xset',
+  'org-dignitas',
+  'org-become-legends',
+  'org-team-falcons',
+  'org-tsm',
+  'org-twisted-minds',
+  'org-elite-esports',
+  'org-lootboy-esports',
+  'org-wave-esports',
+  'org-team-vitality',
+  'org-agent-gaming',
+  'org-fusion',
+  'org-100-thieves',
+  'org-thecartel-esports',
+  'org-tru-north-gaming',
+  'org-eleven-gaming',
+  'org-team-new-age',
+  'org-team-33',
+  'org-kungarna',
+  'org-chronic',
+  'org-xtra-gaming',
+  'org-ghost-gaming',
+  'org-team-heretics',
+  'org-team-singularity',
+  'org-team-atlantis',
+  'org-valhalla-vikings',
+  'podium-2022',
+  'podium-2023',
+  'podium-2024',
+  'podium-2026',
+  'podium-brazil',
+  'podium-asia',
+  'podium-oceania',
+  'podium-middle-east',
+  'final-fncs-season-x-europe',
+  'final-fncs-season-x-na-east',
+  'final-fncs-2021-grand-royale-europe',
+  'final-fncs-2021-grand-royale-na-east',
+  'final-fncs-2025-major-2-na-central',
+  'final-fncs-2025-major-3-na-central',
+  'final-fncs-2026-major-1-na-central',
+  'final-fncs-2026-major-2-na-central',
+]);
+
+/** Whether `q` may be asked on `day`. */
+export const isOpen = (q: Question, day: string): boolean => !(q.since && q.since > day) && !(day >= NEW_BANK && RETIRED.has(q.id));
+
+/** What a day should not ask twice. */
+export const topicOf = (q: Question): string => (q.kind === 'pro' ? q.topic : q.kind);
+
+/** The country a question is about, or null. */
+export const countryOf = (q: Question): string | null =>
+  q.kind === 'pro' ? (q.asks.country?.code ?? null) : q.kind === 'country' || q.kind === 'country-year' ? q.code : null;
 
 /** The question as it is asked. */
 export function questionText(q: Question): string {
@@ -403,6 +724,8 @@ export function questionText(q: Question): string {
       return `Name a player who has played ${q.min}+ major LANs`;
     case 'event':
       return `Name a player in ${q.label}`;
+    case 'pro':
+      return q.text;
   }
 }
 
@@ -425,7 +748,7 @@ const DRAW_FROM = 4;
  * `REPEAT_GAP` days, from the family `PLAN` wants (or, when that family is used
  * up for now, the family with the most left), drawing among the few asked
  * longest ago with a seeded draw. A day does not ask the same kind of question
- * twice, or about the same year twice, while there is anything else. Built in
+ * twice, or about the same year or country twice, while there is anything else. Built in
  * order from the first day, so day 300 is the same however it is reached.
  */
 export function buildSchedule(days: number): number[][] {
@@ -437,7 +760,7 @@ export function buildSchedule(days: number): number[][] {
     const today: number[] = [];
     for (const slot of PLAN) {
       const open = QUESTIONS.map((q, at) => ({ q, at })).filter(({ q }) => {
-        if (q.since && q.since > day) return false;
+        if (!isOpen(q, day)) return false;
         const last = lastAsked.get(q.id);
         return last === undefined || i - last >= REPEAT_GAP;
       });
@@ -445,12 +768,18 @@ export function buildSchedule(days: number): number[][] {
       const left = (family: Family) => open.filter(({ q }) => q.family === family);
       let pool = left(wanted);
       if (pool.length === 0) pool = left(FAMILIES.reduce((a, b) => (left(b).length > left(a).length ? b : a)));
-      const kinds = new Set(today.map((at) => QUESTIONS[at].kind));
+      const kinds = new Set(today.map((at) => topicOf(QUESTIONS[at])));
       const years = new Set<number | null>(today.map((at) => yearOf(QUESTIONS[at])).filter((y) => y !== null));
-      const newKind = pool.filter(({ q }) => !kinds.has(q.kind));
+      const newKind = pool.filter(({ q }) => !kinds.has(topicOf(q)));
       if (newKind.length) pool = newKind;
       const newYear = pool.filter(({ q }) => !years.has(yearOf(q)));
       if (newYear.length) pool = newYear;
+      // Nor one country twice; only from the new bank on, so the days before stay as they were.
+      if (day >= NEW_BANK) {
+        const countries = new Set(today.map((at) => countryOf(QUESTIONS[at])).filter((code) => code !== null));
+        const elsewhere = pool.filter(({ q }) => !countries.has(countryOf(q) ?? ''));
+        if (elsewhere.length) pool = elsewhere;
+      }
       // Longest unasked first (never asked counts as longest), then a seeded draw. While some were
       // never asked, the draw is over all of those: list order would ask them a block at a time.
       pool.sort((a, b) => (lastAsked.get(a.q.id) ?? -1e9) - (lastAsked.get(b.q.id) ?? -1e9) || a.at - b.at);
@@ -466,6 +795,7 @@ export function buildSchedule(days: number): number[][] {
 
 /** The year a question is about, or null. A birth year is not a season. */
 function yearOf(q: Question): number | null {
+  if (q.kind === 'pro') return q.asks.money?.year ?? (q.asks.won?.to ?? q.asks.podium?.to) ?? null;
   return 'year' in q && q.kind !== 'born' ? q.year : null;
 }
 
