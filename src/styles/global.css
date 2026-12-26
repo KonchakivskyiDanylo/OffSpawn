@@ -1053,6 +1053,48 @@ textarea {
   overflow-y: auto;
   padding: 22px;
 }
+/* The way out of a long dialog, always in reach. */
+.modal__footer {
+  position: sticky;
+  bottom: -22px;
+  margin: 0 -22px -22px;
+  padding: 14px 22px;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+}
+
+/* A rules group folded away in the first-visit dialog. */
+.rules-more {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+.rules-more summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+.rules-more[open] summary {
+  margin-bottom: 10px;
+}
+
+/* Where to go after a finished round (`ShareRound`). */
+.play-next {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.play-next a {
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+.play-next a:hover {
+  border-color: var(--primary);
+}
 
 @media (max-width: 560px) {
   .page {

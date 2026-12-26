@@ -163,11 +163,14 @@ export function Modal({
   open,
   title,
   onClose,
+  footer,
   children,
 }: {
   open: boolean;
   title: ReactNode;
   onClose: () => void;
+  /** Stays in view under a long body. */
+  footer?: ReactNode;
   children: ReactNode;
 }) {
   useEffect(() => {
@@ -196,6 +199,7 @@ export function Modal({
           </button>
         </div>
         {children}
+        {footer ? <div className="modal__footer">{footer}</div> : null}
       </div>
     </div>
   );

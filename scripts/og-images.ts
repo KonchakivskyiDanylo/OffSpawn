@@ -47,6 +47,7 @@ const logo = `data:image/svg+xml;base64,${Buffer.from(markSvg).toString('base64'
 
 /** One card: the icon, the name and the pitch, with the site's name and colours. */
 function card(icon: string, title: string, line: string, kicker: string): string {
+  const foot = kicker === 'Daily trivia game' ? 'general knowledge' : 'real FNCS, World Cup and LAN results';
   return `<!doctype html><html><head><meta charset="utf-8"><style>
   * { box-sizing: border-box; margin: 0; }
   html, body { width: 1200px; height: 630px; overflow: hidden; }
@@ -83,7 +84,7 @@ function card(icon: string, title: string, line: string, kicker: string): string
     <div class="icon">${icon}</div>
     <div><div class="kicker">${esc(kicker)}</div><h1>${esc(title)}</h1><p>${esc(line)}</p></div>
   </div>
-  <div class="foot"><span>Free · no sign-up · real FNCS, World Cup and LAN results</span><strong>offspawn.app</strong></div>
+  <div class="foot"><span>Free · no sign-up · ${foot}</span><strong>offspawn.app</strong></div>
 </body></html>`;
 }
 
@@ -108,17 +109,21 @@ async function shoot(name: string, html: string, work: string, size = '1200,630'
   if (!existsSync(out)) throw new Error(`og-images: ${name}.png was not written`);
 }
 
+/** `npx tsx scripts/og-images.ts far-out` draws only that game's card. */
+const only = process.argv.slice(2);
+const games = VISIBLE_GAMES.filter((game) => !only.length || only.includes(game.slug));
+
 await mkdir(OUT, { recursive: true });
 const work = path.join(os.tmpdir(), `offspawn-og-${process.pid}`);
 await mkdir(work, { recursive: true });
 try {
-  await shoot(
+  if (!only.length) await shoot(
     'home',
     card('🎮', 'Competitive Fortnite puzzles', `Guess the pros from their FNCS results, teammates and earnings. ${VISIBLE_GAMES.length} games.`, 'OffSpawn'),
     work,
   );
-  for (const game of VISIBLE_GAMES) {
-    await shoot(game.slug, card(game.icon, game.title, game.tagline, 'Competitive Fortnite game'), work);
+  for (const game of games) {
+    await shoot(game.slug, card(game.icon, game.title, game.tagline, game.id === 'far-out' ? 'Daily trivia game' : 'Competitive Fortnite game'), work);
     console.log(`og-images: ${game.slug}.png`);
   }
   // The icons a phone puts on its home screen ("Add to Home Screen"): the mark,
@@ -126,7 +131,7 @@ try {
   const square = (px: number) =>
     `<!doctype html><html><head><style>*{margin:0}html,body{width:${px}px;height:${px}px;overflow:hidden;background:#5b8cff}img{display:block;width:${px}px;height:${px}px}</style></head><body><img src="${logo}" alt=""></body></html>`;
   await mkdir(path.join(ROOT, 'public', 'icons'), { recursive: true });
-  for (const [name, px, out] of [
+  if (!only.length) for (const [name, px, out] of [
     ['apple-touch-icon', 180, path.join(ROOT, 'public', 'apple-touch-icon.png')],
     ['icon-192', 192, path.join(ROOT, 'public', 'icons', 'icon-192.png')],
     ['icon-512', 512, path.join(ROOT, 'public', 'icons', 'icon-512.png')],
@@ -137,4 +142,4 @@ try {
 } finally {
   await rm(work, { recursive: true, force: true });
 }
-console.log(`og-images: ${VISIBLE_GAMES.length + 1} cards in public/og/`);
+console.log(`og-images: ${games.length + (only.length ? 0 : 1)} cards in public/og/`);

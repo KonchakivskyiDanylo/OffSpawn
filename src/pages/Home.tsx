@@ -10,6 +10,7 @@ import { useCountdown, useToday } from '@/daily/useDay';
 import { usePlayMode } from '@/daily/useDailyRound';
 import { loadRoster } from '@/data/liquipedia/roster';
 import { DeepCutHomeCard } from '@/games/deep-cut/HomeCard';
+import { FarOutHomeCard } from '@/games/far-out/HomeCard';
 import { getGame, HOME_GROUPS, NEW_UNTIL, START_HERE, VISIBLE_GAMES, type GameMeta } from '@/games/registry';
 import { localDay } from '@/lib/streak';
 import { HOME_META, usePageMeta } from '@/lib/seo';
@@ -40,6 +41,9 @@ function usePrefetch(today: string, daily: boolean) {
   }, [today, daily]);
 }
 
+/** The site's own dailies have a card each at the top, so they are not in the grids too. */
+const OWN_CARD = new Set(['deep-cut', 'far-out']);
+
 const won = (outcome: string) => outcome === 'won' || outcome === 'cleared';
 
 /** "Monday 5 October" — the launch day, for the line on the home page before it. */
@@ -58,8 +62,7 @@ export function Home() {
   // A game before its first daily is under Unlimited until that day.
   const isDaily = (game: GameMeta) => isDailyOn(game.id, today);
   const dailies = VISIBLE_GAMES.filter(isDaily);
-  // Deep Cut has its own card at the top, so it is not a card in the grids too.
-  const endless = VISIBLE_GAMES.filter((game) => !isDaily(game) && game.id !== 'deep-cut');
+  const endless = VISIBLE_GAMES.filter((game) => !isDaily(game) && !OWN_CARD.has(game.id));
   // No daily served today (`LIVE_DAILY` empty since 12 Nov 2026): the plain grid,
   // not an empty "Today's puzzles" strip that reads "All done for today".
   const daily = siteDaily && dailies.length > 0;
@@ -68,7 +71,7 @@ export function Home() {
   const starters = START_HERE.map((id) => getGame(id)).filter(
     (game): game is GameMeta => Boolean(game) && VISIBLE_GAMES.includes(game!),
   );
-  const others = VISIBLE_GAMES.filter((game) => !starters.includes(game) && game.id !== 'deep-cut');
+  const others = VISIBLE_GAMES.filter((game) => !starters.includes(game) && !OWN_CARD.has(game.id));
 
   // Read through the shared store, so finishing a puzzle in another tab ticks it here too.
   const all = useDailyLogs();
@@ -95,6 +98,7 @@ export function Home() {
 
         {/* The one daily, above everything (the user, 20 Dec 2026: "do it in the beginning of the website"). */}
         <DeepCutHomeCard />
+        <FarOutHomeCard />
 
         <ModePicker />
 
@@ -134,6 +138,7 @@ export function Home() {
       </section>
 
       <DeepCutHomeCard />
+      <FarOutHomeCard />
 
       <ModePicker />
 

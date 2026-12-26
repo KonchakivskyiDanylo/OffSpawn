@@ -117,11 +117,17 @@ export function GameShell({
 
       <RulesCard game={game} daily={daily?.on ?? false} dataNote={dataNote} examples={examples} />
 
-      <Modal open={showRules} title={`How to play ${game.title}`} onClose={dismiss}>
-        <Rules game={game} daily={daily?.on ?? false} dataNote={dataNote} examples={examples} />
-        <button type="button" className="btn btn--primary btn--block" onClick={dismiss}>
-          Got it
-        </button>
+      <Modal
+        open={showRules}
+        title={`How to play ${game.title}`}
+        onClose={dismiss}
+        footer={
+          <button type="button" className="btn btn--primary btn--block" onClick={dismiss}>
+            Got it
+          </button>
+        }
+      >
+        <Rules game={game} daily={daily?.on ?? false} dataNote={dataNote} examples={examples} folded />
       </Modal>
     </div>
   );
@@ -152,11 +158,14 @@ function Rules({
   daily,
   dataNote,
   examples,
+  folded = false,
 }: {
   game: GameMeta;
   daily: boolean;
   dataNote?: ReactNode;
   examples?: ReactNode;
+  /** The dialog: the goal and the bullets, with every named group a tap away. The card under the game shows it all. */
+  folded?: boolean;
 }) {
   const { intro, rules, sections } = rulesFor(game, daily);
   return (
@@ -179,18 +188,33 @@ function Rules({
       {game.socials ? <SocialsNote /> : null}
 
       {sections.map((section) => (
-        <div key={section.title} className="stack-sm">
-          <h3>{section.title}</h3>
+        <RuleGroup key={section.title} title={section.title} folded={folded}>
           <RulesList rules={section.items} />
-        </div>
+        </RuleGroup>
       ))}
 
       {game.terms?.length ? (
-        <div className="stack-sm">
-          <h3>What the words mean</h3>
+        <RuleGroup title="What the words mean" folded={folded}>
           <Glossary terms={game.terms} />
-        </div>
+        </RuleGroup>
       ) : null}
+    </div>
+  );
+}
+
+function RuleGroup({ title, folded, children }: { title: string; folded: boolean; children: ReactNode }) {
+  if (folded) {
+    return (
+      <details className="rules-more small">
+        <summary>{title}</summary>
+        {children}
+      </details>
+    );
+  }
+  return (
+    <div className="stack-sm">
+      <h3>{title}</h3>
+      {children}
     </div>
   );
 }

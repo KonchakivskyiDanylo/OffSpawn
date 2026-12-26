@@ -2,6 +2,7 @@ import { lazy, type ComponentType, type LazyExoticComponent } from 'react';
 import { CASH_OUT_RULES } from './cash-out/meta';
 import { DEEP_CUT_RULES } from './deep-cut/meta';
 import { DUO_MATCH_RULES } from './duo-match/meta';
+import { FAR_OUT_RULES } from './far-out/meta';
 import { LINK_UP_RULES } from './link-up/meta';
 import { STANDINGS_RULES } from './standings/meta';
 import { TRIVIA_RULES } from './trivia/meta';
@@ -983,6 +984,22 @@ export const GAMES: GameMeta[] = [
     icon: '💎',
     ...DEEP_CUT_RULES,
     Component: lazy(() => import('./deep-cut/DeepCutGame')),
+  },
+  // The one game that is not about Fortnite (the user, 26 Dec 2026: "a normal krillion"). An original: Krillion is
+  // named in the search text and the rules only to say what kind of game this is, never as this game's name.
+  {
+    id: 'far-out',
+    slug: 'far-out',
+    title: 'Far Out',
+    tagline: 'General knowledge: skip the obvious answer, then keep it or push your luck.',
+    seo: {
+      title: 'Far Out: a free daily trivia game like Krillion',
+      description:
+        'Like Krillion? Try Far Out, a free daily general-knowledge game where rare answers score most. Keep your points or push on for a rarer one. Unlimited practice, no sign-up.',
+    },
+    icon: '🚀',
+    ...FAR_OUT_RULES,
+    Component: lazy(() => import('./far-out/FarOutGame')),
   },
 ];
 

@@ -31,7 +31,7 @@ export function SideNav({
       aria-label="Games"
     >
       <div className="side-nav__head">
-        <span className="side-nav__eyebrow">Play Fortnite Games</span>
+        <span className="side-nav__eyebrow">All games</span>
         <button type="button" className="side-nav__close" onClick={onClose} aria-label="Hide the games list">
           ✕
         </button>

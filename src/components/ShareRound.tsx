@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import type { GameMeta } from '@/games/registry';
+import { Link } from 'react-router-dom';
+import { VISIBLE_GAMES, type GameMeta } from '@/games/registry';
 import { challengeUrl, type Challenge } from '@/lib/challenge';
 import { shareText } from '@/lib/share';
 import './share.css';
@@ -58,7 +59,25 @@ export function ShareRound({
           onFocus={(event) => event.target.select()}
         />
       ) : null}
+      {/* Deep Cut ends with cards of its own. */}
+      {game.id === 'deep-cut' ? null : <PlayNext game={game} />}
     </div>
+  );
+}
+
+/** The next three games in the site's order, so a finished round leads somewhere and every game gets its turn. */
+function PlayNext({ game }: { game: GameMeta }) {
+  const at = VISIBLE_GAMES.findIndex((other) => other.id === game.id);
+  const next = [1, 2, 3].map((step) => VISIBLE_GAMES[(at + step) % VISIBLE_GAMES.length]);
+  return (
+    <nav className="play-next" aria-label="Play next">
+      <span className="small muted">Play next</span>
+      {next.map((other) => (
+        <Link key={other.id} to={`/game/${other.slug}`}>
+          <span aria-hidden="true">{other.icon}</span> {other.title}
+        </Link>
+      ))}
+    </nav>
   );
 }
 

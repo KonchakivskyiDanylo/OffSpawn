@@ -28,9 +28,10 @@ export interface PageMeta {
 }
 
 export const HOME_META: PageMeta = {
-  title: 'OffSpawn — Competitive Fortnite Puzzles',
+  // "Krillion-style" describes two of the games; the site is not Krillion and does not take its name.
+  title: 'OffSpawn: Fortnite puzzles and Krillion-style daily games',
   description:
-    'Puzzle games about competitive Fortnite — guess pro players from their career results, teammates, earnings and FNCS titles. Play as many rounds as you like. Player data from Liquipedia.',
+    'Free puzzle games: guess competitive Fortnite pros from their results, teammates and earnings, or play a Krillion-style daily where the rarest answers score most. No sign-up.',
   path: '/',
   image: '/og/home.png',
 };
