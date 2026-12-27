@@ -20,12 +20,15 @@ export interface Displayable extends Nameable {
 export function OptionCard({
   label,
   hint,
+  badge,
   selected,
   disabled,
   onClick,
 }: {
   label: ReactNode;
   hint?: ReactNode;
+  /** A short tag on the card's top right corner: "22 days left". */
+  badge?: ReactNode;
   selected?: boolean;
   /** For a choice the data cannot serve — an empty tier in the chosen region. */
   disabled?: boolean;
@@ -40,6 +43,7 @@ export function OptionCard({
       onClick={onClick}
     >
       <span className="option__label">{label}</span>
+      {badge ? <span className="option__badge">{badge}</span> : null}
       {hint ? <span className="option__hint">{hint}</span> : null}
     </button>
   );

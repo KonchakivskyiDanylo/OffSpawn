@@ -7,7 +7,7 @@ import { GiveUpButton } from '@/components/GiveUpButton';
 import { LiquipediaGate, RosterNote } from '@/components/LiquipediaGate';
 import { PlayerSearch } from '@/components/PlayerSearch';
 import { DailyEnd, DailyPending } from '@/components/DailyEnd';
-import { Banner, Hearts, OptionCard, OptionGrid, Stat, StatusDot, StatusLegend } from '@/components/ui';
+import { Banner, Hearts, OptionCard, OptionGrid, Stat } from '@/components/ui';
 import { useDailyRound, usePlayMode } from '@/daily/useDailyRound';
 import { restoreDaily, result as dailyResult, shareGrid, snapshot } from './daily';
 import { WhatCounts } from '@/components/Glossary';
@@ -26,7 +26,7 @@ import { useRoster } from '@/data/liquipedia/useRoster';
 import { activePool, useEventMode } from '@/games/shared/mode';
 import { termsIn } from '@/games/shared/glossary';
 import { poolPlayers } from '@/games/shared/pool';
-import { pickFresh, useProgress, type PuzzleStatus } from '@/games/shared/progress';
+import { pickFresh, useProgress } from '@/games/shared/progress';
 import type { Searchable } from '@/lib/text';
 import { useBestScore } from '@/lib/storage';
 import { option, useChallenge } from '@/lib/challenge';
@@ -56,8 +56,7 @@ import { useSocials } from '@/data/useSocials';
 import { fieldBoards, poolRankings } from './pool-boards';
 import './tenaball.css';
 import { usePopularBoards } from './popular';
-import { boardQualities, boardSearchFields, pickerLabel } from './board-quality';
-import { categorySearch, groupByQuality } from '@/lib/category-search';
+import { BoardOption, BoardPicker } from './BoardPicker';
 
 const meta = getGame('tenaball')!;
 
@@ -163,14 +162,9 @@ function Game({
   useEffect(() => {
     if (game && game.status !== 'playing') mark(game.board.id, game.status === 'won');
   }, [game, mark]);
-  const [query, setQuery] = useState('');
-  /** The full category list, behind "All categories" so the popular ones come first. */
-  const [showAll, setShowAll] = useState(false);
   const [feedback, setFeedback] = useState<{ tone: string; message: string } | null>(null);
   /** Flags, by page name, for the flag hint. */
   const flags = useMemo(() => new Map(roster.players.map((player) => [player.id, player])), [roster]);
-  /** Fame band by page name, for the picker's order (`board-quality.ts`). */
-  const tierOf = useCallback((key: string) => flags.get(key)?.tier, [flags]);
 
   const [event] = useEventMode();
   const pool = activePool(pools, event);
@@ -420,49 +414,10 @@ function Game({
                   ))}
                 </div>
               </section>
-              {showAll ? (
-                <>
-                  <button
-                    type="button"
-                    className="btn btn--block"
-                    onClick={() => start(pickFresh(active.boards, statusOf))}
-                  >
-                    🎲 Random from all {active.boards.length}
-                  </button>
-                  <CategoryPicker
-                    rankings={active}
-                    query={query}
-                    onQuery={setQuery}
-                    onPick={(board) => start(board)}
-                    statusOf={statusOf}
-                    tierOf={tierOf}
-                  />
-                </>
-              ) : (
-                <button type="button" className="btn btn--block" onClick={() => setShowAll(true)}>
-                  All {active.boards.length} categories: seasons, regions, Div Cups…
-                </button>
-              )}
+              <BoardPicker boards={active.boards} roster={roster} statusOf={statusOf} onPick={(board) => start(board)} />
             </>
           ) : (
-            <>
-              <button
-                type="button"
-                className="btn btn--primary btn--lg btn--block"
-                onClick={() => start(pickFresh(active.boards, statusOf))}
-              >
-                🎲 Random category
-              </button>
-
-              <CategoryPicker
-                rankings={active}
-                query={query}
-                onQuery={setQuery}
-                onPick={(board) => start(board)}
-                statusOf={statusOf}
-                tierOf={tierOf}
-              />
-            </>
+            <BoardPicker boards={active.boards} roster={roster} statusOf={statusOf} onPick={(board) => start(board)} />
           )}
         </div>
       </GameShell>
@@ -774,111 +729,3 @@ function Slots({
     </ol>
   );
 }
-
-/**
- * The category list.
- *
- * About twelve hundred boards: too many for a grid of cards, exactly right for
- * a search box over headed groups — you either know what you want and type two
- * words of it, or you scroll the group you fancy.
- *
- * Unsearched, the groups run best first and so do the boards inside them
- * (`board-quality.ts`: career earnings and the World Cup at the top, single
- * Div Cup seasons of the small regions at the bottom). Searching flattens the
- * groups into one list, best match first (`lib/category-search.ts`): headings
- * over a ranked list would put a weak match under a strong heading above a
- * strong match under a weak one.
- */
-function CategoryPicker({
-  rankings,
-  query,
-  onQuery,
-  onPick,
-  statusOf,
-  tierOf,
-}: {
-  rankings: Rankings;
-  query: string;
-  onQuery: (value: string) => void;
-  onPick: (board: Board) => void;
-  statusOf: (board: string) => PuzzleStatus | null;
-  /** The roster's fame band for a page name: famous answers rank a board higher. */
-  tierOf: (key: string) => string | undefined;
-}) {
-  const quality = useMemo(() => boardQualities(rankings.boards, tierOf), [rankings, tierOf]);
-  const scoreOf = useCallback((board: Board) => quality.get(board.id) ?? 0, [quality]);
-  const grouped = useMemo(() => groupByQuality(rankings.boards, (board) => board.group, scoreOf), [rankings, scoreOf]);
-  const index = useMemo(() => categorySearch(rankings.boards, boardSearchFields, scoreOf), [rankings, scoreOf]);
-  const searching = query.trim() !== '';
-  const matches = useMemo(() => (searching ? index.search(query) : null), [index, query, searching]);
-
-  return (
-    <section className="card stack">
-      <div className="row-between">
-        <div className="card__title">Or pick a category</div>
-        <span className="tiny faint">
-          {matches ? plural(matches.length, 'match', 'matches') : `${rankings.boards.length} available`}
-        </span>
-      </div>
-      <StatusLegend statuses={rankings.boards.map((board) => statusOf(board.id))} />
-      <input
-        className="input"
-        value={query}
-        placeholder="Search — “wc”, “eu 2025”, “bugha”, “lan”…"
-        onChange={(event) => onQuery(event.target.value)}
-        aria-label="Search categories"
-        autoComplete="off"
-        spellCheck={false}
-      />
-      {matches && matches.length === 0 ? (
-        <p className="small muted">Nothing matches “{query}”.</p>
-      ) : (
-        <div className="picker-list">
-          {matches ? (
-            <div className="picker-list__group">
-              {matches.map((board) => (
-                <BoardOption key={board.id} board={board} status={statusOf(board.id)} onPick={onPick} />
-              ))}
-            </div>
-          ) : (
-            grouped.map(([group, boards]) => (
-              <div key={group} className="stack-sm">
-                <h3 className="picker-list__head">{group}</h3>
-                <div className="picker-list__group">
-                  {boards.map((board) => (
-                    <BoardOption key={board.id} board={board} status={statusOf(board.id)} onPick={onPick} />
-                  ))}
-                </div>
-              </div>
-            ))
-          )}
-        </div>
-      )}
-    </section>
-  );
-}
-
-/**
- * One board in a picker, by its short name ("Career earnings": every board is
- * a top ten, so the "Top 10" in front of each said nothing), with its dot:
- * green completed, yellow tried, a ring for not played yet. (The rings were
- * taken out on 20 Dec 2026 and put back the same day — the user: "I liked
- * having played, completed for tenite categories".)
- */
-function BoardOption({
-  board,
-  status,
-  onPick,
-}: {
-  board: Board;
-  status: PuzzleStatus | null;
-  onPick: (board: Board) => void;
-}) {
-  return (
-    <button type="button" className="picker-option" title={board.title} onClick={() => onPick(board)}>
-      <StatusDot status={status} />
-      {pickerLabel(board.title)}
-    </button>
-  );
-}
-

@@ -14,8 +14,8 @@ import { makeRng, randInt, shuffle, type Rng } from '@/lib/rng';
  */
 export type Mode = 'easy' | 'hard' | 'random';
 
-/** Seven, from ten (the user, 27 Dec 2026: "10 players is too many, the first five don't give enough"). */
-export const MAX_CLUES = 7;
+/** Eight, from ten (the user, 27 Dec 2026: ten "is too many"; seven left a gap in the second row of four). */
+export const MAX_CLUES = 8;
 /**
  * How far down the list of teammates a hand reaches. The whole fifty used to
  * be drawn from, so the average clue was the 25th teammate; within the first
@@ -88,11 +88,11 @@ export interface GameState {
   gaveUp: boolean;
   /** Whether the country hint has been taken (`takeCountryHint`). */
   countryHint: boolean;
-  /** Whether the tournament counts have been shown by a hint (`takeCountsHint`). */
-  countsHint: boolean;
+  /** Clues whose tournament count a hint has shown, in the order asked (`showCount`). */
+  hints: number[];
 }
 
-const hintsTaken = (state: GameState) => Number(state.countryHint) + Number(state.countsHint);
+const hintsTaken = (state: GameState) => Number(state.countryHint) + state.hints.length;
 export const heartsLeft = (state: GameState): number => livesLeft(state, hintsTaken(state));
 
 /** Whether a hint can be paid for: it takes a heart, and never the last one. */
@@ -111,18 +111,25 @@ export function takeCountryHint(state: GameState): GameState {
   return canHintCountry(state) ? { ...state, countryHint: true } : state;
 }
 
-/** The counts hint: how many tournaments each teammate shared with the player, for a heart. */
-export function canHintCounts(state: GameState): boolean {
-  return canPay(state) && !showsMatches(state);
+/** Whether clue `index` says how many tournaments they shared with the player. */
+export function showsCount(state: Pick<GameState, 'mode' | 'hints'>, index: number): boolean {
+  return state.mode === 'easy' || state.hints.includes(index);
 }
 
-export function takeCountsHint(state: GameState): GameState {
-  return canHintCounts(state) ? { ...state, countsHint: true } : state;
+/**
+ * The count hint: pick one teammate already showing and see how many
+ * tournaments they played with the player. A heart each time, as often as
+ * there is a heart to spare (the user, 27 Dec 2026: "a hint that show you
+ * amount of tournaments with specific player is the best and could be used
+ * until you have 1 heart"). For a few hours before that it was one hint that
+ * put every count on the board at once.
+ */
+export function canCount(state: GameState, index: number): boolean {
+  return canPay(state) && index >= 0 && index < state.revealed && !showsCount(state, index);
 }
 
-/** Whether the shared-tournament counts are on the clues. */
-export function showsMatches(state: Pick<GameState, 'mode' | 'countsHint'>): boolean {
-  return state.mode === 'easy' || state.countsHint;
+export function showCount(state: GameState, index: number): GameState {
+  return canCount(state, index) ? { ...state, hints: [...state.hints, index] } : state;
 }
 
 /**
@@ -135,9 +142,9 @@ export function showsMatches(state: Pick<GameState, 'mode' | 'countsHint'>): boo
  * memorable rather than repeatable.
  *
  * The draw keeps the number one teammate — the duo partner is the fact that
- * makes the chain solvable — and takes the other six one per stratum across
- * the rest of the first `CLUE_REACH`, so a hand looks like 1, 3, 6, 8, 11, 14,
- * 17: a different one each time, and never the weakest six.
+ * makes the chain solvable — and takes the other seven one per stratum across
+ * the rest of the first `CLUE_REACH`, so a hand looks like 1, 3, 5, 8, 10, 13,
+ * 15, 18: a different one each time, and never the weakest eight.
  */
 function draw(clues: readonly TeammateClue[], rng: Rng): TeammateClue[] {
   if (clues.length <= MAX_CLUES) return [...clues];
@@ -158,7 +165,7 @@ function draw(clues: readonly TeammateClue[], rng: Rng): TeammateClue[] {
  *
  * `clues` must be that player's teammates most-shared first, which is how
  * `Teammates.cluesFor` returns them. Those under `MIN_SHARED` are dropped,
- * and seven are drawn from the rest (see `draw`);
+ * and eight are drawn from the rest (see `draw`);
  * Easy and Hard then walk those backwards so the weakest hint lands first and
  * the strongest last, and Random shuffles — with the top teammate held back
  * (see `TOP_HELD_BACK`).
@@ -193,7 +200,7 @@ export function roundOf(secret: RosterPlayer, ordered: readonly TeammateClue[], 
     status: 'playing',
     gaveUp: false,
     countryHint: false,
-    countsHint: false,
+    hints: [],
   };
 }
 
@@ -258,7 +265,7 @@ export function record(state: GameState): { outcome: Outcome; r: GamePayloads['w
         correct: step.guess?.id === state.secret.id,
       })),
       hints: hintsTaken(state),
-      hinted: [...(state.countryHint ? ['country' as const] : []), ...(state.countsHint ? ['counts' as const] : [])],
+      hinted: [...(state.countryHint ? ['country' as const] : []), ...state.hints.map(() => 'count' as const)],
     },
   };
 }

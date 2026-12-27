@@ -9,6 +9,7 @@
  * an unsearched picker shows, what the searches people type find first, and
  * how long a search takes.
  */
+import { readFile } from 'node:fs/promises';
 import { loadRoster } from '@/data/liquipedia/roster';
 import { loadFacts } from '@/data/liquipedia/facts';
 import { loadOrgs } from '@/data/liquipedia/orgs';
@@ -23,7 +24,8 @@ import { globalsBoards } from '@/games/tenaball/globals-boards';
 import { socialBoards } from '@/games/tenaball/social-boards';
 import { recordBoards } from '@/games/tenaball/record-boards';
 import { winnerBoards } from '@/games/tenaball/winner-boards';
-import { boardQualities, boardSearchFields, pickerLabel } from '@/games/tenaball/board-quality';
+import { boardQualities, pickerLabel } from '@/games/tenaball/board-quality';
+import { browseFields, facetsOf, homeRegions, passes, NO_FILTERS, REGIONS, SERIES, TOPICS, type Filters } from '@/games/tenaball/board-facets';
 import { buildCriteria, type Criterion } from '@/games/list/criteria';
 import { groupOf, listQualities, listSearchFields } from '@/games/list/quality';
 import { agePenalty, categorySearch, groupByQuality, normalise, regionPenalty, yearOf } from '@/lib/category-search';
@@ -165,7 +167,64 @@ function timing<T>(index: { search(query: string): T[] }, queries: string[]): nu
   const worst = [...boards].sort((a, b) => scoreOf(a) - scoreOf(b)).slice(0, 25);
   check(worst.every((board) => /^(divcup|fpe)/.test(board.id)), `tenite: the bottom 25 is not all Div Cups and Evaluations: ${worst.filter((board) => !/^(divcup|fpe)/.test(board.id)).map((board) => board.title).join(', ')}`);
 
-  const index = categorySearch(boards, boardSearchFields, scoreOf);
+  // The browser's filters: what each board is about, read off its name.
+  const homes = homeRegions(roster);
+  const facets = new Map(boards.map((board) => [board.id, facetsOf(board, homes)]));
+  const about = (id: string) => {
+    const it = facets.get(id);
+    return it ? [it.region, it.year ?? 'all time', it.series.join('+') || '—', it.topic].join(' | ') : `no board ${id}`;
+  };
+  const placed: Record<string, string> = {
+    'career-earnings': 'Worldwide | all time | — | Earnings',
+    'earnings-no-wc': 'Worldwide | all time | World Cup+LANs | Earnings',
+    'country-earnings:Poland': 'Europe | all time | — | Earnings',
+    'country-year-earnings-player:South Korea:2019': 'Asia | 2019 | — | Earnings',
+    'tournament:C2S4: FNCS - Grand Finals: NA West': 'North America | 2020 | FNCS | Tournament results',
+    'tournament:FNCS 2026 Reload: NAC - Grand Finals': 'North America | 2026 | FNCS | Tournament results',
+    'tournament:FNCS 2025 - Major 1: Middle East - Grand Finals': 'Middle East | 2025 | FNCS | Tournament results',
+    'tournament:FNCS 2026 - Solos BR: North America Central - Grand Finals': 'North America | 2026 | FNCS | Tournament results',
+    'tournament:Fortnite World Cup Finals - Solo': 'Worldwide | 2019 | World Cup+LANs | Tournament results',
+    'tournament:DreamHack Open - October 2021: NA East': 'North America | 2021 | DreamHack | Tournament results',
+    'tournament:DreamHack Winter 2019': 'Worldwide | 2019 | DreamHack+LANs | Tournament results',
+    'tournament:Gamers8 2022': 'Worldwide | 2022 | LANs | Tournament results',
+    'divcup:average-trios:C6S3:Brazil': 'South America | 2025 | Div Cups | Season rankings',
+    'divcup-first:Asia': 'Asia | all time | Div Cups | Records',
+    'fncs-youngest:Europe': 'Europe | all time | FNCS | Age',
+    'fncs-most:NA Central': 'North America | all time | FNCS | Wins and titles',
+    'season:2026:world': 'Worldwide | 2026 | — | Season rankings',
+    'teammates:Bugha': 'Worldwide | all time | — | Teammates',
+    'paydays:Bugha': 'Worldwide | all time | — | Paydays',
+    'born:2006': 'Worldwide | all time | — | Age',
+    'org-year-earnings:2024': 'Worldwide | 2024 | — | Organisations',
+    'region-country-earnings:Asia': 'Asia | all time | — | Countries',
+  };
+  for (const [id, want] of Object.entries(placed)) check(about(id) === want, `tenite: ${id} is filed under ${about(id)}, not ${want}`);
+  const all = [...facets.values()];
+  const having = (change: Partial<Filters>) => all.filter((it) => passes(it, { ...NO_FILTERS, ...change })).length;
+  for (const region of REGIONS) check(having({ region }) >= 40, `tenite: only ${having({ region })} boards for ${region}`);
+  for (const series of SERIES) check(having({ series }) >= 3, `tenite: only ${having({ series })} boards for ${series}`);
+  for (const topic of TOPICS) check(having({ topic }) >= 5 || (topic === 'Followers' && !boards.some((board) => board.id.startsWith('social:'))), `tenite: only ${having({ topic })} boards for ${topic}`);
+  check(all.every(({ year }) => year === null || (year >= 2017 && year <= 2030)), 'tenite: a board about an impossible year');
+  const undated = boards.filter((board) => board.id.startsWith('tournament:') && facets.get(board.id)!.year === null);
+  check(undated.length === 0, `tenite: tournaments with no year: ${undated.map((board) => board.id).join(', ')}`);
+  // Against the days the events were really played, where the full export is here (it is not in git).
+  const dates = await readFile(new URL('../liquipedia_data/clean_data/fortnite/tournaments.json', import.meta.url), 'utf8').then(
+    (text) => JSON.parse(text) as { name?: string; startdate?: string; enddate?: string }[],
+    () => null,
+  );
+  if (dates) {
+    const played = new Map(dates.map((row) => [row.name, Number((row.enddate ?? row.startdate ?? '').slice(0, 4))]));
+    const events = boards.filter((board) => board.id.startsWith('tournament:') && played.get(board.id.slice(11)));
+    const wrong = events.filter((board) => played.get(board.id.slice(11)) !== facets.get(board.id)!.year);
+    check(wrong.length === 0, `tenite: filed under the wrong year: ${wrong.map((board) => `${board.id.slice(11)} (${played.get(board.id.slice(11))}, not ${facets.get(board.id)!.year})`).join('; ')}`);
+    notes.push(`tenite: ${events.length} event boards checked against the date they were played`);
+  }
+  const tally = (values: readonly string[], of: (value: string) => number) => values.map((value) => `${value} ${of(value)}`).join(', ');
+  notes.push(`tenite regions: ${tally(REGIONS, (region) => having({ region: region as Filters['region'] }))}`);
+  notes.push(`tenite tournaments: ${tally(SERIES, (series) => having({ series: series as Filters['series'] }))}`);
+  notes.push(`tenite types: ${tally(TOPICS, (topic) => having({ topic: topic as Filters['topic'] }))}`);
+
+  const index = categorySearch(boards, (board) => browseFields(board, facets.get(board.id)!), scoreOf);
   const top = (query: string, n = 3) => index.search(query).slice(0, n).map((board) => board.id);
   const expect = (query: string, id: string, n = 3) =>
     check(top(query, n).includes(id), `tenite: "${query}" does not show ${id} in its top ${n}: ${top(query, n).join(', ')}`);

@@ -259,7 +259,7 @@ if (majors) {
     );
   }
 
-  // Three hearts, however many clues: a wrong guess costs one and brings the next
+  // Five hearts, however many clues: a wrong guess costs one and brings the next
   // clue, a skip is free, a hint costs one and never the last.
   const [secret, ...others] = answerable;
   const wrongs = (game: career.GameState, n: number) =>
@@ -282,8 +282,8 @@ if (majors) {
   }
 
   // The teammate hint: offered on a team result showing, never on a solo one,
-  // once per round (`TEAMMATE_HINTS`), and it names a whole team — the right
-  // number of partners, the secret not among them.
+  // once per result but as often as there are hearts, and it names a whole team
+  // — the right number of partners, the secret not among them.
   {
     const sizes: Record<string, number> = { Duo: 1, Trio: 2, Squad: 3 };
     let named = 0;
@@ -311,10 +311,20 @@ if (majors) {
     if (at >= 0) {
       const hinted = career.showTeammates(open, at, majors);
       check(career.heartsLeft(hinted) === LIVES - 1, 'career-path: the teammate hint did not cost a heart');
-      check(hinted.hints.length === 1 && career.hintsLeft(hinted) === career.TEAMMATE_HINTS - 1, 'career-path: the hint was not spent');
+      check(hinted.hints.length === 1, 'career-path: the hint was not spent');
       check(career.showTeammates(hinted, at, majors) === hinted, 'career-path: one result hinted twice');
       check(career.record(hinted).r.hints?.[0] === at, 'career-path: the hint is not recorded');
     }
+    // Asked for on every result, somebody's hand runs the hearts down to one and no further.
+    let most = 0;
+    for (const player of answerable.slice(0, 60)) {
+      let state = career.createGame(player, majors.resultsFor(player.id), 'random', majors, 'hint')!;
+      while (career.cluesLeft(state)) state = career.revealNext(state);
+      for (let i = 0; i < state.clues.length; i++) state = career.showTeammates(state, i, majors);
+      check(career.heartsLeft(state) >= 1 && state.status === 'playing', `career-path: hints ended ${player.name}'s round`);
+      most = Math.max(most, state.hints.length);
+    }
+    check(most === LIVES - 1, `career-path: at most ${most} teammate hints on ${LIVES} hearts`);
     const hidden = hand.clues.findIndex((clue, i) => i >= hand.revealed && career.teammatesAt(clue.result, secret.id, majors));
     if (hidden >= 0) check(!career.canHint(hand, hidden, majors), 'career-path: a hint on a result not showing yet');
   }
@@ -375,7 +385,7 @@ if (teammates && facts) {
   }
   check(early === 0, `who-are-ya random: the top teammate came in the first ${whoAreYa.TOP_HELD_BACK} clues ${early} times`);
 
-  // Three hearts on any hand, and the two hints: one heart each, never the last.
+  // Five hearts on any hand; the country hint and one count per teammate asked: a heart each, never the last.
   const secret = answerable.find((p) => p.countryName !== null)!;
   const others = roster.players.filter((p) => p.id !== secret.id);
   for (const size of [2, 50]) {
@@ -385,10 +395,15 @@ if (teammates && facts) {
     check(wrongs(LIVES - 1).status === 'playing' && whoAreYa.heartsLeft(wrongs(LIVES - 1)) === 1, 'who-are-ya: a hand ended before its hearts');
     check(wrongs(LIVES).status === 'lost', 'who-are-ya: a hand outlived its hearts');
     check(whoAreYa.record(whoAreYa.giveUp(wrongs(1))).outcome === 'gave-up', 'who-are-ya: giving up read as running out');
-    const both = whoAreYa.takeCountsHint(whoAreYa.takeCountryHint(hand));
-    check(whoAreYa.heartsLeft(both) === 1 && both.revealed === 1 && whoAreYa.showsMatches(both) && !whoAreYa.showsMatches(hand), 'who-are-ya: the hints did not cost a heart each');
-    check(whoAreYa.record(both).r.hints === 2, 'who-are-ya: the hints are not recorded');
-    const one = whoAreYa.takeCountryHint(whoAreYa.submitGuess(hand, others[0]));
-    check(whoAreYa.takeCountsHint(one) === one, 'who-are-ya: a hint was sold for the last heart');
+    const both = whoAreYa.showCount(whoAreYa.takeCountryHint(hand), 0);
+    check(whoAreYa.heartsLeft(both) === LIVES - 2 && both.revealed === 1, 'who-are-ya: the hints did not cost a heart each');
+    check(whoAreYa.showsCount(both, 0) && !whoAreYa.showsCount(both, 1) && !whoAreYa.showsCount(hand, 0), 'who-are-ya: the count hint showed another teammate');
+    check(whoAreYa.record(both).r.hints === 2 && whoAreYa.record(both).r.hinted?.join() === 'country,count', 'who-are-ya: the hints are not recorded');
+    check(whoAreYa.showCount(both, 0) === both && whoAreYa.showCount(hand, 1) === hand, 'who-are-ya: a count sold twice, or for a teammate not showing');
+    let all = hand;
+    while (whoAreYa.cluesLeft(all)) all = whoAreYa.revealNext(all);
+    for (let i = 0; i < all.clues.length; i++) all = whoAreYa.showCount(all, i);
+    check(all.hints.length === Math.min(all.clues.length, LIVES - 1) && whoAreYa.heartsLeft(all) >= 1, `who-are-ya: ${all.hints.length} counts on ${LIVES} hearts`);
+    if (whoAreYa.heartsLeft(all) === 1) check(whoAreYa.takeCountryHint(all) === all, 'who-are-ya: a hint was sold for the last heart');
   }
 }

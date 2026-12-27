@@ -38,10 +38,10 @@ import {
   MIN_TOURNAMENTS,
   revealNext,
   takeCountryHint,
-  takeCountsHint,
-  showsMatches,
+  showCount,
+  showsCount,
   canHintCountry,
-  canHintCounts,
+  canCount,
   heartsLeft,
   submitGuess,
   type GameState,
@@ -97,6 +97,8 @@ function Game({
   const [seed, setSeed] = useState('');
   const { challenge, clear: clearChallenge } = useChallenge();
   const [challenged, setChallenged] = useState(false);
+  /** Choosing which teammate's tournament count the hint shows. */
+  const [picking, setPicking] = useState(false);
   const game = dailyOn ? daily.state : practice;
   const setGame = (next: GameState) => (dailyOn ? daily.setState(next) : setPractice(next));
 
@@ -166,6 +168,7 @@ function Game({
     }
     writeLocal(key, drawn.seen);
     setError(null);
+    setPicking(false);
     clearChallenge();
     setChallenged(false);
     sendStart('who-are-ya', false);
@@ -235,7 +238,8 @@ function Game({
   const finished = game.status !== 'playing';
   const visible = game.clues.slice(0, game.revealed);
   const guessedIds = new Set(game.guesses.map((p) => p.id));
-  const withMatches = showsMatches(game);
+  const countable = !finished && visible.some((_clue, index) => canCount(game, index));
+  const choosing = picking && countable;
   /** The hand's biggest count, so each teammate's bar reads against it. */
   const topCount = Math.max(1, ...game.clues.map((clue) => clue.events));
   const hearts = heartsLeft(game);
@@ -290,28 +294,48 @@ function Game({
                   </li>
                 );
               }
-              const isNew = index === visible.length - 1 && !finished;
-              const shown = withMatches || finished;
+              const isNew = index === visible.length - 1 && !finished && !choosing;
+              const shown = finished || showsCount(game, index);
+              const pickable = choosing && canCount(game, index);
+              const className =
+                `board-card${isNew ? ' board-card--new' : ''}${finished && index >= game.earned ? ' board-card--late' : ''}` +
+                (pickable ? ' board-card--pick' : choosing ? ' board-card--nopick' : '');
+              const body = (
+                <>
+                  <span className="board-card__num">{index + 1}</span>
+                  {isNew ? <span className="board-card__flag">new</span> : null}
+                  <PlayerAvatar player={clue.player} size={42} />
+                  <span className="board-card__title">{clue.player.name}</span>
+                  {/* Country only, spelled out: no org, no country code (the user, 13 Oct 2026). */}
+                  <span className="board-card__meta">{clue.player.countryName ?? '—'}</span>
+                  <span className={shown ? 'board-card__with' : 'board-card__meta'}>
+                    {shown ? plural(clue.events, 'tournament') : '? tournaments'}
+                  </span>
+                  {/* Only with every count out: one bar on its own would say how it compares with the hidden ones. */}
+                  {finished || game.mode === 'easy' ? (
+                    <span className="board-bar" aria-hidden="true">
+                      <span style={{ width: `${Math.round((clue.events / topCount) * 100)}%` }} />
+                    </span>
+                  ) : null}
+                </>
+              );
               return (
                 <li key={clue.player.id} className="board-step">
-                  <div
-                    className={`board-card${isNew ? ' board-card--new' : ''}${finished && index >= game.earned ? ' board-card--late' : ''}`}
-                  >
-                    <span className="board-card__num">{index + 1}</span>
-                    {isNew ? <span className="board-card__flag">new</span> : null}
-                    <PlayerAvatar player={clue.player} size={42} />
-                    <span className="board-card__title">{clue.player.name}</span>
-                    {/* Country only, spelled out: no org, no country code (the user, 13 Oct 2026). */}
-                    <span className="board-card__meta">{clue.player.countryName ?? '—'}</span>
-                    <span className="board-card__meta" style={{ fontWeight: 700 }}>
-                      {shown ? plural(clue.events, 'tournament') : '? tournaments'}
-                    </span>
-                    {shown ? (
-                      <span className="board-bar" aria-hidden="true">
-                        <span style={{ width: `${Math.round((clue.events / topCount) * 100)}%` }} />
-                      </span>
-                    ) : null}
-                  </div>
+                  {pickable ? (
+                    <button
+                      type="button"
+                      className={className}
+                      onClick={() => {
+                        setGame(showCount(game, index));
+                        setPicking(false);
+                      }}
+                      aria-label={`Show how many tournaments ${clue.player.name} played with the player`}
+                    >
+                      {body}
+                    </button>
+                  ) : (
+                    <div className={className}>{body}</div>
+                  )}
                 </li>
               );
             })}
@@ -329,6 +353,27 @@ function Game({
               {game.secret.country ? <CountryBadge code={game.secret.country} name={game.secret.countryName} /> : null}{' '}
               <strong>{game.secret.countryName ?? 'no country on record'}</strong>.
             </p>
+          ) : null}
+          {choosing ? (
+            <div className="board-hints">
+              <span className="small muted">Pick a teammate to see how many tournaments they played together.</span>
+              <button type="button" className="btn btn--ghost" onClick={() => setPicking(false)}>
+                Cancel
+              </button>
+            </div>
+          ) : countable || canHintCountry(game) ? (
+            <div className="board-hints">
+              {countable ? (
+                <button type="button" className="btn btn--ghost" onClick={() => setPicking(true)}>
+                  🔢 Tournaments with a teammate (−1 ♥)
+                </button>
+              ) : null}
+              {canHintCountry(game) ? (
+                <button type="button" className="btn btn--ghost" onClick={() => setGame(takeCountryHint(game))}>
+                  🌍 Their country (−1 ♥)
+                </button>
+              ) : null}
+            </div>
           ) : null}
         </section>
 
@@ -367,8 +412,8 @@ function Game({
                       : game.gaveUp
                         ? `Gave up after ${game.earned} of ${game.clues.length} teammates`
                         : `Out of hearts after ${game.earned} of ${game.clues.length} teammates`,
-                    ...(game.countryHint || game.countsHint
-                      ? [`with ${[game.countryHint ? '🌍 country' : '', game.countsHint ? '🔢 tournament counts' : ''].filter(Boolean).join(' and ')} hint`]
+                    ...(game.countryHint || game.hints.length
+                      ? [`with hints: ${[game.countryHint ? '🌍 country' : '', '🔢'.repeat(game.hints.length)].filter(Boolean).join(' ')}`]
                       : []),
                     ...clueGrid(game),
                   ]}
@@ -403,20 +448,6 @@ function Game({
               </button>
               <GiveUpButton onGiveUp={() => setGame(giveUp(game))} variant="danger" />
             </div>
-            {canHintCountry(game) || canHintCounts(game) ? (
-              <div className="action-pair">
-                {canHintCountry(game) ? (
-                  <button type="button" className="btn btn--ghost" onClick={() => setGame(takeCountryHint(game))}>
-                    🌍 Their country (−1 ♥)
-                  </button>
-                ) : null}
-                {canHintCounts(game) ? (
-                  <button type="button" className="btn btn--ghost" onClick={() => setGame(takeCountsHint(game))}>
-                    🔢 Tournaments together (−1 ♥)
-                  </button>
-                ) : null}
-              </div>
-            ) : null}
           </div>
         )}
 

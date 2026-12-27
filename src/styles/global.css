@@ -727,6 +727,7 @@ textarea {
 }
 
 .option {
+  position: relative;
   min-height: var(--tap);
   padding: 14px 16px;
   border-radius: var(--radius);
@@ -780,6 +781,20 @@ textarea {
 
 .option__label {
   font-weight: 700;
+}
+/* On the border rather than inside, so it never pushes or covers the label. */
+.option__badge {
+  position: absolute;
+  top: -10px;
+  right: 10px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--primary);
+  color: var(--on-primary);
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1.35;
+  white-space: nowrap;
 }
 .option__hint {
   font-size: 0.82rem;

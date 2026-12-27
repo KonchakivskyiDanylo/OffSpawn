@@ -39,7 +39,7 @@ export interface GameState {
    * right after the 2024 Globals" is exactly that question.
    */
   steps: { clue: number; guess: RosterPlayer | null }[];
-  /** Clues whose teammates a hint has shown, in the order asked — see `TEAMMATE_HINTS`. */
+  /** Clues whose teammates a hint has shown, in the order asked (`showTeammates`). */
   hints: number[];
   /** Whether the nationality hint has been taken (`takeCountryHint`). */
   countryHint: boolean;
@@ -340,15 +340,6 @@ export function roundOf(secret: RosterPlayer, clues: readonly MajorResult[], mod
   };
 }
 
-/**
- * Teammate hints a round gets: pick a team result already showing and see who
- * the player finished it with (the user, 31 Oct 2026: "the player chooses hint
- * and he can click on any tournament that he has already revealed and see who
- * was the teammate… Maybe even more than 1, but implement it at least"). It
- * costs a heart, like the nationality hint.
- */
-export const TEAMMATE_HINTS = 1;
-
 /** Players on a team, by Liquipedia's format label. A solo result has no teammate to show. */
 const TEAM_SIZE: Record<string, number> = { Duo: 2, Trio: 3, Squad: 4 };
 
@@ -379,15 +370,18 @@ export function takeCountryHint(state: GameState): GameState {
   return canHintCountry(state) ? { ...state, countryHint: true } : state;
 }
 
-export function hintsLeft(state: GameState): number {
-  return Math.max(0, TEAMMATE_HINTS - state.hints.length);
-}
-
-/** Whether a hint may show clue `index`'s teammates now: a team result already showing, not shown yet. */
+/**
+ * The teammate hint: pick a team result already showing and see who the player
+ * finished it with (the user, 31 Oct 2026: "he can click on any tournament that
+ * he has already revealed and see who was the teammate"). A heart each, as
+ * often as there is a heart to spare (27 Dec 2026: "teammate clue unlimited but
+ * takes heart until 1 heart"); it was one a round before.
+ *
+ * Whether a hint may show clue `index`'s teammates now: a team result already showing, not shown yet.
+ */
 export function canHint(state: GameState, index: number, field: Field): boolean {
   return (
     canPay(state) &&
-    hintsLeft(state) > 0 &&
     index < state.revealed &&
     !state.hints.includes(index) &&
     teammatesAt(state.clues[index].result, state.secret.id, field) !== null

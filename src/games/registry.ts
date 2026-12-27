@@ -207,13 +207,13 @@ export const GAMES: GameMeta[] = [
     icon: '🗺️',
     intro: [
       'Up to eight of a player’s major results are revealed one at a time. Name the player.',
-      'You have 3 hearts. A wrong guess costs one and reveals the next clue. Skipping is free.',
+      'You have 5 hearts. A wrong guess costs one and reveals the next clue. Skipping is free.',
     ],
     rules: [
       'Majors only: Epic’s grand finals since the 2019 World Cup — regional FNCS finals, the Globals, the World Cup.',
       'Each clue is a tournament and the player’s finish.',
       'Only players with five or more majors can be the answer.',
-      'Two hints, one heart each: 💡 who the player finished a duo, trio or squad result with, and 🌍 their country. Your last heart cannot buy one.',
+      'Hints cost a heart each, but never your last: 💡 pick a duo, trio or squad result to see who the player finished it with, as often as you like, and 🌍 their country.',
     ],
     sections: [
       {
@@ -254,18 +254,18 @@ export const GAMES: GameMeta[] = [
     icon: '🤝',
     intro: [
       'A secret player’s teammates are revealed one at a time. Name the player.',
-      'You have 3 hearts. A wrong guess costs one and reveals the next teammate. Skipping is free.',
+      'You have 5 hearts. A wrong guess costs one and reveals the next teammate. Skipping is free.',
     ],
     rules: [
-      'Up to seven teammates, in random order.',
+      'Up to eight teammates, in random order.',
       'A clue is a teammate with three or more tournaments together. The answer has at least three such teammates and five majors.',
-      'Two hints, one heart each: 🌍 the player’s country, and 🔢 how many tournaments each teammate played with them. Your last heart cannot buy one.',
+      'Hints cost a heart each, but never your last: 🔢 pick a teammate to see how many tournaments they played together, as often as you like, and 🌍 the player’s country.',
     ],
     daily: {
       rules: [
-        'Up to seven teammates, in random order.',
+        'Up to eight teammates, in random order.',
         'A clue is a teammate with three or more tournaments together. The answer has at least three such teammates and five majors.',
-        'Two hints, one heart each: 🌍 the player’s country, and 🔢 how many tournaments each teammate played with them. Your last heart cannot buy one.',
+        'Hints cost a heart each, but never your last: 🔢 pick a teammate to see how many tournaments they played together, as often as you like, and 🌍 the player’s country.',
       ],
     },
     sections: [
@@ -313,7 +313,7 @@ export const GAMES: GameMeta[] = [
         title: 'Categories',
         practiceOnly: true,
         items: [
-          'About thirteen hundred boards: players, regions, countries, tournaments, FNCS finals, season averages, Div Cups, DreamHack and the other big LANs, organisations, paydays. The popular ones come first; “All categories” opens the rest, best-known first. Its search forgives typos and knows “wc”, “eu”, “globals”, “lan”, “dh” and player names. Pick one or hit Random.',
+          'About thirteen hundred boards: players, regions, countries, tournaments, FNCS finals, season averages, Div Cups, DreamHack and the other big LANs, organisations, paydays. The popular ones come first. Below them, filter the rest by region, year, tournament and type, or search: it forgives typos and knows “wc”, “eu”, “globals”, “lan”, “dh” and player names. Random picks from whatever is showing.',
           'Some boards want an organisation, a country or a tournament — the input says which.',
         ],
       },
@@ -467,15 +467,13 @@ export const GAMES: GameMeta[] = [
     rules: [
       'A player who fits no open cell costs a life.',
       'Each player can be used once.',
-      'No player fits more than 4 cells on Easy, 3 on Medium, 2 on Hard.',
       'You are only offered cells that keep the rest of the grid fillable.',
-      'Hint: pick an empty cell to see the first letter and length of a player who fits it. Two a board, free on Easy and a life on Medium; one on Hard, free.',
     ],
     daily: {
       rules: [
         '3 lives: a player who fits no open cell costs one.',
         'Each player can be used once.',
-        'Every cell has two or more well-known answers; no player fits more than 3 cells.',
+        'Every cell has two or more well-known answers.',
         'You are only offered cells that keep the rest of the grid fillable.',
       ],
     },
@@ -523,13 +521,13 @@ export const GAMES: GameMeta[] = [
     icon: '🧩',
     intro: [
       '16 players, 4 hidden groups of 4. Select four and submit; a right group locks in and shows its connection.',
-      'You have 4 lives; every wrong group costs one.',
+      'You have 5 hearts; every wrong group costs one.',
     ],
     rules: [
-      'A group is a country, a region, an organisation, a title (FNCS, major, major LAN) or an earnings threshold.',
-      'Each connection fits exactly its four: if the group is Poland, there is no fifth Pole.',
+      'The four players in a group have one thing in common.',
+      'Nobody else on the board fits it, so there is only one way to sort all 16.',
       'A wrong guess with three of one group says so.',
-      'Stuck? Reveal a connection shows one unsolved group’s title, not who is in it. It costs a life, once a round, never on your last life.',
+      'Stuck? 💡 names what one unsolved group has in common, not who is in it. A heart each time, for up to all four groups, but never your last heart.',
     ],
     sections: [POOL_SECTION],
     terms: ['nationality', 'region', 'org', 'fncs-title', 'lan', 'major', 'earnings'],
@@ -700,11 +698,11 @@ export const GAMES: GameMeta[] = [
     icon: '🏢',
     intro: [
       'An organisation’s players are revealed one at a time, up to eight. Name the org.',
-      'A wrong guess or a skip reveals the next clue. Run out and you lose.',
+      'You have 5 hearts. A wrong guess costs one and reveals the next player. Skipping is free.',
     ],
     rules: [
       'Its best-known players are never in the first three.',
-      'Between players come the org’s region, founding year and prize money.',
+      'Three hints, one heart each: 🌍 the org’s region, 📅 the year it was founded, 💰 its prize money. Your last heart cannot buy one.',
     ],
     sections: [
       {
@@ -835,18 +833,16 @@ export const GAMES: GameMeta[] = [
     },
     icon: '🔁',
     intro: [
-      'A player’s organisations are revealed one at a time. Name the player.',
-      'A wrong guess or a skip reveals the next. Run out and you lose.',
+      'A player’s organisations are revealed one at a time, oldest first. Name the player.',
+      'You have 5 hearts. A wrong guess costs one and reveals the next move. Skipping is free.',
     ],
-    rules: ['Every answer has three or more organisations.', 'After the organisations: FNCS titles, then prize money.'],
+    rules: [
+      'Every answer has three or more organisations.',
+      'Each card has the dates, the time spent there and a 🏆 for every regional FNCS won there.',
+      'Leaving and coming straight back is one card, marked “2 spells”.',
+      'Three hints, one heart each: 🌍 the player’s country, 🏆 their FNCS titles, 💰 their prize money. Your last heart cannot buy one.',
+    ],
     sections: [
-      {
-        title: 'Modes',
-        items: [
-          'Timeline — oldest first, with the dates and the FNCS titles won at each.',
-          'Shuffled — no order and no dates.',
-        ],
-      },
       {
         title: 'Difficulty',
         items: [

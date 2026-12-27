@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { sendStart, useRoundRecorder } from '@/analytics/client';
-import { ClueActions, GuessChips } from '@/components/ClueControls';
+import { GuessChips } from '@/components/ClueControls';
+import { CountryBadge } from '@/components/CountryBadge';
 import { GameShell } from '@/components/GameShell';
+import { GiveUpButton } from '@/components/GiveUpButton';
 import { LiquipediaGate, RosterNote } from '@/components/LiquipediaGate';
 import { PlayerSearch } from '@/components/PlayerSearch';
 import { LevelSetup, type LevelOption } from '@/components/PoolSetup';
 import { SecretCard } from '@/components/SecretCard';
 import { ChallengeNote, ShareRound } from '@/components/ShareRound';
-import { Banner, OptionCard, OptionGrid, Stat } from '@/components/ui';
+import { Banner, Hearts, Stat } from '@/components/ui';
 import { clueGrid } from '@/daily/clue-round';
 import type { Bios } from '@/data/liquipedia/bios';
 import type { Facts } from '@/data/liquipedia/facts';
@@ -19,21 +21,26 @@ import { useOrgs } from '@/data/liquipedia/useOrgs';
 import { usePools } from '@/data/liquipedia/usePools';
 import { useRoster } from '@/data/liquipedia/useRoster';
 import { getGame } from '@/games/registry';
-import { giveUp, guess, skip } from '@/games/shared/clue-round';
+import { cluesLeft, giveUp, skip } from '@/games/shared/clue-round';
 import { dealFresh, LEVEL_IDS, LEVEL_LABEL, levelPlayers, type Level } from '@/games/shared/levels';
+import { heartsLeft, submitGuess } from '@/games/shared/heart-round';
+import { LIVES } from '@/games/shared/lives';
 import { option, useChallenge, type Challenge } from '@/lib/challenge';
 import { avatarColors, initials } from '@/lib/text';
 import { plural } from '@/lib/format';
 import {
+  canHint,
   createGame,
-  duration,
   eligible,
+  FACT_IDS,
+  factOf,
+  lengthOf,
   MIN_ORGS,
   record as roundRecord,
   span,
-  type Clue,
+  takeHint,
+  type FactId,
   type GameState,
-  type Mode,
   type OrgCard,
 } from './engine';
 import './transfer-window.css';
@@ -46,10 +53,11 @@ const LEVELS: LevelOption<Level>[] = [
   { id: 'hard', label: LEVEL_LABEL.hard, hint: `Anyone with ${MIN_ORGS} organisations or more.` },
 ];
 
-const MODES: { id: Mode; label: string; hint: string }[] = [
-  { id: 'timeline', label: '🗓️ Timeline', hint: 'Oldest first, with the dates and the FNCS titles won at each.' },
-  { id: 'shuffled', label: '🔀 Shuffled', hint: 'No order and no dates.' },
-];
+const FACTS: Record<FactId, { button: string; label: string }> = {
+  country: { button: '🌍 Their country', label: 'Country' },
+  titles: { button: '🏆 FNCS titles', label: 'FNCS titles' },
+  earnings: { button: '💰 Prize money', label: 'Prize money' },
+};
 
 export default function TransferWindowGame() {
   const { roster, error } = useRoster();
@@ -70,8 +78,8 @@ export default function TransferWindowGame() {
 }
 
 /**
- * The round a friend's challenge link names: their player, mode and seed, so
- * the same cards come up in the same order. The player is looked up by page
+ * The round a friend's challenge link names: their player, whose cards are the
+ * same for everyone. The player is looked up by page
  * name rather than dealt, so this browser's own rotation does not move. Null
  * when the link names nobody with enough organisations on record.
  */
@@ -81,15 +89,13 @@ function fromChallenge(
   bios: Bios,
   orgs: Orgs | null,
   facts: Facts | null,
-): { level: Level; mode: Mode; game: GameState } | null {
+): { level: Level; game: GameState } | null {
   if (!challenge) return null;
   const secret = roster.players.find((player) => player.id === challenge.s);
   if (!secret || eligible(bios)([secret]).length === 0) return null;
-  const mode = option(challenge, 'mode', MODES.map((entry) => entry.id), 'timeline');
   return {
     level: option(challenge, 'level', LEVEL_IDS, 'easy'),
-    mode,
-    game: createGame(secret, bios, orgs, facts, mode, String(challenge.o?.seed ?? '')),
+    game: createGame(secret, bios, orgs, facts),
   };
 }
 
@@ -101,7 +107,6 @@ function Game({ roster, bios, orgs, facts }: { roster: Roster; bios: Bios; orgs:
   /** The challenge this round is, until the player deals one of their own (`clear`). */
   const friend = opened ? challenge : null;
   const [level, setLevel] = useState<Level>(opened?.level ?? 'easy');
-  const [mode, setMode] = useState<Mode>(opened?.mode ?? 'timeline');
   const [game, setGame] = useState<GameState | null>(opened?.game ?? null);
   const [error, setError] = useState<string | null>(null);
 
@@ -129,8 +134,8 @@ function Game({ roster, bios, orgs, facts }: { roster: Roster; bios: Bios; orgs:
     }
     setError(null);
     sendStart('transfer-window', false);
-    setGame(createGame(pick, bios, orgs, facts, mode));
-  }, [roster, bios, orgs, facts, level, mode, clear]);
+    setGame(createGame(pick, bios, orgs, facts));
+  }, [roster, bios, orgs, facts, level, clear]);
 
   if (!game) {
     return (
@@ -143,28 +148,6 @@ function Game({ roster, bios, orgs, facts }: { roster: Roster; bios: Bios; orgs:
             value={level}
             onChange={setLevel}
             onStart={start}
-            extra={
-              <section className="card stack">
-                <div className="card__title">Mode</div>
-                <OptionGrid>
-                  {MODES.map((option) => (
-                    <OptionCard
-                      key={option.id}
-                      label={option.label}
-                      hint={option.hint}
-                      selected={(bios.dated ? mode : 'shuffled') === option.id}
-                      disabled={option.id === 'timeline' && !bios.dated}
-                      onClick={() => setMode(option.id)}
-                    />
-                  ))}
-                </OptionGrid>
-                {bios.dated ? null : (
-                  <p className="tiny faint" style={{ margin: 0 }}>
-                    The timeline arrives with the next data build (bios.json). Until then, shuffled.
-                  </p>
-                )}
-              </section>
-            }
           />
           {error ? (
             <Banner tone="danger" title="Cannot start">
@@ -178,8 +161,7 @@ function Game({ roster, bios, orgs, facts }: { roster: Roster; bios: Bios; orgs:
 
   const finished = game.status !== 'playing';
   const newest = finished ? -1 : game.revealed - 1;
-  const cards = game.clues.map((clue, index) => ({ clue, index })).filter(({ clue }) => clue.kind === 'org');
-  const factClues = game.clues.map((clue, index) => ({ clue, index })).filter(({ clue }) => clue.kind === 'fact');
+  const hintable = FACT_IDS.filter((id) => canHint(game, id));
 
   return (
     <GameShell
@@ -206,31 +188,24 @@ function Game({ roster, bios, orgs, facts }: { roster: Roster; bios: Bios; orgs:
       <div className="stack">
         <ChallengeNote challenge={finished ? null : friend} />
         <div className="stats">
-          <Stat label="Clues" value={`${finished ? game.earned : game.revealed}/${game.clues.length}`} />
-          <Stat label="Guesses" value={game.guesses.length} />
-          <Stat label="Mode" value={game.mode === 'timeline' ? 'Timeline' : 'Shuffled'} />
+          <Stat label="Clues used" value={`${finished ? game.earned : game.revealed}/${game.clues.length}`} />
+          <Stat label="Hearts" value={<Hearts left={heartsLeft(game)} total={LIVES} />} />
         </div>
 
         <section className="card stack">
-          <div className="row-between">
-            <div className="card__title" style={{ marginBottom: 0 }}>
-              {game.mode === 'timeline' ? 'Career, oldest first' : 'Organisations, in no order'}
-            </div>
-            <span className="tiny faint">
-              {game.mode === 'timeline' ? plural(cards.length, 'stint') : plural(cards.length, 'organisation')}
-            </span>
+          <div className="card__title">
+            {game.mode === 'timeline' ? 'Career, oldest first' : 'Organisations, in no order'}
           </div>
-          <ol className={`tw-path list-reset${game.mode === 'timeline' ? ' tw-path--timeline' : ''}`}>
-            {cards.map(({ clue, index }, position) => (
-              <li key={`${(clue as Extract<Clue, { kind: 'org' }>).card.org}-${index}`} className="tw-step">
+          <ol className="tw-path list-reset">
+            {game.clues.map((card, index) => (
+              <li key={`${card.org}-${index}`} className="tw-step">
                 <Card
-                  card={(clue as Extract<Clue, { kind: 'org' }>).card}
+                  card={card}
                   hidden={index >= game.revealed}
                   isNew={index === newest}
                   late={finished && index >= game.earned}
-                  timeline={game.mode === 'timeline'}
                 />
-                {position < cards.length - 1 ? (
+                {index < game.clues.length - 1 ? (
                   <span className="tw-arrow" aria-hidden="true">
                     {game.mode === 'timeline' ? '→' : '·'}
                   </span>
@@ -238,18 +213,30 @@ function Game({ roster, bios, orgs, facts }: { roster: Roster; bios: Bios; orgs:
               </li>
             ))}
           </ol>
-          <dl className="tw-facts">
-            {factClues.map(({ clue, index }) => {
-              const fact = clue as Extract<Clue, { kind: 'fact' }>;
-              const open = index < game.revealed;
-              return (
-                <div key={fact.id} className={`tw-fact${index === newest ? ' tw-fact--new' : ''}`}>
-                  <dt>{fact.label}</dt>
-                  <dd aria-label={open ? undefined : 'Not revealed yet'}>{open ? fact.value : '?'}</dd>
+          {game.hints.length ? (
+            <dl className="tw-facts" aria-live="polite">
+              {game.hints.map((id) => (
+                <div key={id} className="tw-fact">
+                  <dt>{FACTS[id].label}</dt>
+                  <dd>
+                    {id === 'country' && game.secret.country ? (
+                      <CountryBadge code={game.secret.country} name={game.secret.countryName} />
+                    ) : null}{' '}
+                    {factOf(game.secret, id)}
+                  </dd>
                 </div>
-              );
-            })}
-          </dl>
+              ))}
+            </dl>
+          ) : null}
+          {hintable.length ? (
+            <div className="board-hints">
+              {hintable.map((id) => (
+                <button key={id} type="button" className="btn btn--ghost" onClick={() => setGame(takeHint(game, id))}>
+                  {FACTS[id].button} (−1 ♥)
+                </button>
+              ))}
+            </div>
+          ) : null}
         </section>
 
         {finished ? (
@@ -261,7 +248,7 @@ function Game({ roster, bios, orgs, facts }: { roster: Roster; bios: Bios; orgs:
                   ? `Got it in ${plural(game.earned, 'clue')}!`
                   : game.gaveUp
                     ? 'Round over'
-                    : 'Out of clues'
+                    : 'Out of hearts'
               }
             >
               Those moves were <strong>{game.secret.name}</strong>’s.
@@ -271,7 +258,7 @@ function Game({ roster, bios, orgs, facts }: { roster: Roster; bios: Bios; orgs:
             <ShareRound
               game={meta}
               lines={shareLines(game, level)}
-              challenge={{ s: game.secret.id, o: { level, mode: game.mode, seed: game.seed }, b: `${score(game)} clues` }}
+              challenge={{ s: game.secret.id, o: { level }, b: `${score(game)} clues` }}
             />
             <button type="button" className="btn btn--primary btn--lg btn--block" onClick={start}>
               Next player
@@ -281,11 +268,16 @@ function Game({ roster, bios, orgs, facts }: { roster: Roster; bios: Bios; orgs:
           <div className="stack-sm">
             <PlayerSearch
               players={roster.players}
-              onPick={(player) => setGame(guess(game, player))}
+              onPick={(player) => setGame(submitGuess(game, player))}
               exclude={new Set(game.guesses.map((g) => g.id))}
               autoFocus
             />
-            <ClueActions round={game} noun="clue" onReveal={() => setGame(skip(game))} onGiveUp={() => setGame(giveUp(game))} />
+            <div className="action-pair">
+              <button type="button" className="btn" onClick={() => setGame(skip(game))} disabled={cluesLeft(game) === 0}>
+                {cluesLeft(game) > 0 ? `Skip to the next move (${cluesLeft(game)} left)` : 'All moves revealed'}
+              </button>
+              <GiveUpButton onGiveUp={() => setGame(giveUp(game))} variant="danger" />
+            </div>
           </div>
         )}
 
@@ -303,9 +295,9 @@ function score(game: GameState): string {
 /** What Share sends: how many clues it took, never whose career it was. */
 function shareLines(game: GameState, level: Level): string[] {
   const result = game.status === 'won' ? `got it in ${score(game)} clues` : `missed it: ${score(game)} clues`;
-  const mode = game.mode === 'timeline' ? 'Timeline' : 'Shuffled';
   // `clueGrid` reads only ids off the steps, which every guess here has.
-  return [`${LEVEL_LABEL[level]} · ${mode} · ${result}`, ...clueGrid(game as unknown as Parameters<typeof clueGrid>[0])];
+  const hints = game.hints.length ? [`with ${plural(game.hints.length, 'hint')}`] : [];
+  return [`${LEVEL_LABEL[level]} · ${result}`, ...hints, ...clueGrid(game as unknown as Parameters<typeof clueGrid>[0])];
 }
 
 function Card({
@@ -313,13 +305,11 @@ function Card({
   hidden,
   isNew,
   late,
-  timeline,
 }: {
   card: OrgCard;
   hidden: boolean;
   isNew: boolean;
   late: boolean;
-  timeline: boolean;
 }) {
   if (hidden) {
     return (
@@ -331,8 +321,7 @@ function Card({
     );
   }
   const [from, to] = avatarColors(card.org);
-  const when = timeline ? span(card) : null;
-  const long = timeline ? duration(card.from, card.current ? null : card.to) : null;
+  const when = span(card);
   return (
     <div className={`tw-card${isNew ? ' tw-card--new' : ''}${late ? ' tw-card--late' : ''}${card.current ? ' tw-card--now' : ''}`}>
       <span className="tw-crest" style={{ background: `linear-gradient(135deg, ${from}, ${to})` }} aria-hidden="true">
@@ -341,13 +330,13 @@ function Card({
       <span className="tw-card__name">{card.name}</span>
       {when ? <span className="tw-card__when">{when}</span> : null}
       <span className="tw-card__meta">
-        {long ? <span>{long}</span> : null}
+        {card.days !== null ? <span>{lengthOf(card.days)}</span> : null}
+        {card.spells > 1 ? <span>{card.spells} spells</span> : null}
         {card.titles ? (
           <span className="tw-card__titles" title={plural(card.titles, 'FNCS title')}>
             🏆{card.titles > 1 ? `×${card.titles}` : ''}
           </span>
         ) : null}
-        {card.current && !timeline ? <span className="tw-card__now">now</span> : null}
       </span>
     </div>
   );

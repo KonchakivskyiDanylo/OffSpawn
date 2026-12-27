@@ -35,7 +35,6 @@ import {
   createGame,
   giveUp,
   heartsLeft,
-  hintsLeft,
   revealNext,
   showTeammates,
   submitGuess,
@@ -250,7 +249,6 @@ function Game({ roster, majors, pools }: { roster: Roster; majors: Majors; pools
   const finished = game.status !== 'playing';
   const visible = game.clues.slice(0, game.revealed);
   const guessedIds = new Set(game.guesses.map((p) => p.id));
-  const hints = hintsLeft(game);
   const hintable = visible.some((_clue, index) => canHint(game, index, majors));
   const choosing = picking && !finished && hintable;
   /** The names a hint showed on clue `index`; a partner off the roster by their page name. */
@@ -364,26 +362,26 @@ function Game({ roster, majors, pools }: { roster: Roster; majors: Majors; pools
               <strong>{game.secret.countryName ?? 'no country on record'}</strong>.
             </p>
           ) : null}
-          {!canPay(game) || (hints === 0 && !canHintCountry(game)) ? null : choosing ? (
-            <div className="cp-hint">
+          {!canPay(game) ? null : choosing ? (
+            <div className="board-hints">
               <span className="small muted">Pick a highlighted result to see who they played it with.</span>
               <button type="button" className="btn btn--ghost" onClick={() => setPicking(false)}>
                 Cancel
               </button>
             </div>
           ) : (
-            <div className="cp-hint">
-              {hints > 0 ? (
-                <button type="button" className="btn btn--ghost" onClick={() => setPicking(true)} disabled={!hintable}>
-                  💡 A teammate (−1 ♥)
-                </button>
-              ) : null}
+            <div className="board-hints">
+              <button type="button" className="btn btn--ghost" onClick={() => setPicking(true)} disabled={!hintable}>
+                💡 A teammate (−1 ♥)
+              </button>
               {canHintCountry(game) ? (
                 <button type="button" className="btn btn--ghost" onClick={() => setGame(takeCountryHint(game))}>
                   🌍 Their country (−1 ♥)
                 </button>
               ) : null}
-              {hints === 0 || hintable ? null : <span className="tiny faint">The teammate hint needs a duo, trio or squad result.</span>}
+              {hintable ? null : (
+                <span className="tiny faint">The teammate hint needs {game.hints.length ? 'another' : 'a'} duo, trio or squad result.</span>
+              )}
             </div>
           )}
         </section>

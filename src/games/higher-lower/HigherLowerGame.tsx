@@ -118,11 +118,11 @@ function secondaryFact(player: Contender, category: Category): string {
     : plural(player.fncsWins, 'FNCS win');
 }
 
-/** A category card's text; a seasonal one says how long it is still here. */
-function hintFor(item: CategoryMeta, today: string): string {
-  if (!item.until) return item.hint;
+/** How long a seasonal category is still here, for the corner of its card. */
+function timeLeft(item: CategoryMeta, today: string): string | undefined {
+  if (!item.until) return undefined;
   const left = daysBetween(today, item.until);
-  return `${item.hint} ⏳ ${left <= 0 ? 'Last day today.' : `${plural(left + 1, 'day')} left.`}`;
+  return `⏳ ${left <= 0 ? 'Last day' : `${plural(left + 1, 'day')} left`}`;
 }
 
 /**
@@ -455,7 +455,8 @@ function Game({
                       <OptionCard
                         key={item.id}
                         label={item.label}
-                        hint={waiting ? 'Where each player finished. Opens once the results are in.' : hintFor(item, today)}
+                        hint={waiting ? 'Where each player finished. Opens once the results are in.' : item.hint}
+                        badge={timeLeft(item, today)}
                         selected={category === item.id}
                         disabled={waiting}
                         onClick={() => setCategory(item.id)}

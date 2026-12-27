@@ -139,21 +139,51 @@
 
 .stats-collections {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 8px;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 10px;
 }
 .stats-collection {
   display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 16px;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: 14px;
+  background: var(--surface-2);
   color: var(--text);
   text-decoration: none;
 }
 .stats-collection:hover {
   border-color: var(--primary);
+}
+.stats-collection__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+}
+.stats-collection__go {
+  margin-left: auto;
+  color: var(--text-faint);
+}
+.stats-collection:hover .stats-collection__go {
+  color: var(--primary);
+}
+.stats-collection__count strong {
+  font-size: 1.6rem;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+.stats-collection__bar {
+  height: 6px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--warning);
+}
+.stats-collection__bar > span {
+  display: block;
+  height: 100%;
+  background: var(--success);
 }
 .stats-chips {
   display: flex;

@@ -32,6 +32,8 @@ import './stats.css';
  */
 const WEEKS = 20;
 const YEAR_WEEKS = 53;
+/** Solve times are logged (`ms`) but not shown: the user, 27 Dec 2026, "hide it for the future. Don't want it now". */
+const SHOW_TIMES: boolean = false;
 /** Latest rounds listed: fourteen, "because Fortnite". */
 const LATEST = 14;
 
@@ -153,7 +155,7 @@ export function Stats() {
                       <WinBar won={line.won} decided={line.decided} />
                     </td>
                     <td className="num">{averageOf(line)}</td>
-                    <td className="num">{line.best ?? (line.guesses.rounds && line.fastest !== null ? duration(line.fastest) : '—')}</td>
+                    <td className="num">{line.best ?? (SHOW_TIMES && line.guesses.rounds && line.fastest !== null ? duration(line.fastest) : '—')}</td>
                     <td className="num muted stats-when">{ago(line.last)}</td>
                   </tr>
                 ))}
@@ -167,8 +169,7 @@ export function Stats() {
         )}
         <p className="tiny faint" style={{ margin: 0 }}>
           Average and best are the game’s own score, like a Higher or Lower streak or Cash Out points. In guessing games the
-          average is guesses per solved round and the best your fastest solve, counted from 27 December 2026. Won counts only
-          puzzles you can win.
+          average is guesses per solved round, counted from 27 December 2026. Won counts only puzzles you can win.
         </p>
       </section>
 
@@ -373,24 +374,8 @@ function Collections() {
         Collections
       </div>
       <div className="stats-collections">
-        {tenite.total ? (
-          <Link to="/game/tenite" className="stats-collection">
-            <span aria-hidden="true">🔟</span>
-            <span>
-              <strong>{tenite.won}</strong> Tenite boards cleared
-              <span className="muted small"> · {tenite.total - tenite.won} more tried</span>
-            </span>
-          </Link>
-        ) : null}
-        {list.total ? (
-          <Link to="/game/list" className="stats-collection">
-            <span aria-hidden="true">⏰</span>
-            <span>
-              <strong>{list.won}</strong> List categories cleared
-              <span className="muted small"> · {list.total - list.won} more tried</span>
-            </span>
-          </Link>
-        ) : null}
+        {tenite.total ? <Collection to="/game/tenite" icon="🔟" title="Tenite" noun="board" {...tenite} /> : null}
+        {list.total ? <Collection to="/game/list" icon="⏰" title="List" noun="category" {...list} /> : null}
       </div>
       {bests.length ? (
         <div className="stack-sm">
@@ -424,6 +409,29 @@ function Collections() {
         </div>
       ) : null}
     </section>
+  );
+}
+
+/** One game's cleared puzzles: the number, then what you have opened as a bar, green cleared and yellow not yet. */
+function Collection({ to, icon, title, noun, won, total }: { to: string; icon: string; title: string; noun: 'board' | 'category'; won: number; total: number }) {
+  const many = (n: number) => (n === 1 ? noun : noun === 'board' ? 'boards' : 'categories');
+  const left = total - won;
+  return (
+    <Link to={to} className="stats-collection">
+      <span className="stats-collection__head">
+        <span aria-hidden="true">{icon}</span> {title}
+        <span className="stats-collection__go" aria-hidden="true">
+          →
+        </span>
+      </span>
+      <span className="stats-collection__count">
+        <strong>{won}</strong> {many(won)} cleared
+      </span>
+      <span className="stats-collection__bar" aria-hidden="true">
+        <span style={{ width: `${(won / total) * 100}%` }} />
+      </span>
+      <span className="small muted">{left ? `${left} started, not cleared` : 'Every one you started'}</span>
+    </Link>
   );
 }
 
@@ -479,7 +487,7 @@ function Recent({ log }: { log: readonly LoggedRound[] }) {
               ) : round.n && round.o === 'won' ? (
                 <span className="small muted">
                   {round.n === 1 ? '1 guess' : `${round.n} guesses`}
-                  {round.ms ? ` · ${duration(round.ms)}` : ''}
+                  {SHOW_TIMES && round.ms ? ` · ${duration(round.ms)}` : ''}
                 </span>
               ) : null}
               {round.c ? <span className="small muted">· a friend’s challenge</span> : null}

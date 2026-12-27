@@ -21,7 +21,7 @@
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 10px;
 }
-/* Seven or eight slots: Career Path's results, Ready Up's teammates. */
+/* Eight slots, two rows of four: Career Path's results, Ready Up's teammates. */
 .board-grid--four {
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 10px;
@@ -288,4 +288,38 @@
   border: 1px solid color-mix(in srgb, var(--primary) 35%, var(--border));
   background: var(--primary-soft);
   font-size: 0.9rem;
+}
+
+/*
+ * A hint you place on a card (Career Path's teammate, Ready Up's count): its
+ * buttons under the board, and while it is being placed the cards it can go on
+ * lit up and the rest faded back.
+ */
+.board-hints {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.board-card--pick {
+  font: inherit;
+  color: inherit;
+  width: 100%;
+  cursor: pointer;
+  border-color: var(--warning);
+  box-shadow: 0 0 0 3px var(--warning-soft);
+}
+.board-card--pick:hover {
+  background: var(--surface-3);
+}
+.board-card--nopick {
+  opacity: 0.4;
+}
+
+.board-card__with {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--warning);
+  overflow-wrap: anywhere;
 }

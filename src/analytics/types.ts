@@ -119,8 +119,8 @@ export interface GamePayloads {
   'guess-the-player': { secret: Ref; guesses: Ref[] };
   /** `hints`: the clues, by index, whose teammates a hint showed. Absent from rounds recorded before 31 Oct 2026. `country`: the nationality hint was taken (from 27 Dec 2026). */
   'career-path': { secret: Ref; clues: Ref[]; steps: Step[]; hints?: number[]; country?: true };
-  /** `hints`: how many were taken (from 19 Dec 2026; absent before), `hinted`: which (from 27 Dec 2026; before it was always the country, and also a skip in `steps`). */
-  'who-are-ya': { secret: Ref; clues: Ref[]; steps: Step[]; hints?: number; hinted?: ('country' | 'counts')[] };
+  /** `hints`: how many were taken (from 19 Dec 2026; absent before), `hinted`: which, one entry each (from 27 Dec 2026; before it was always the country, and also a skip in `steps`). */
+  'who-are-ya': { secret: Ref; clues: Ref[]; steps: Step[]; hints?: number; hinted?: ('country' | 'count')[] };
   tenaball: {
     board: Ref;
     /** Every answer on the board, found or not — per-answer hit rates need both. */
@@ -141,7 +141,7 @@ export interface GamePayloads {
     cols: Ref[];
     placed: { row: number; col: number; player: Ref }[];
     mistakes: number;
-    /** Hints taken (from 19 Dec 2026; absent before). */
+    /** Hints taken, 19 to 27 Dec 2026: the game had them only then. */
     hints?: number;
   };
   connections: {
@@ -177,14 +177,15 @@ export interface GamePayloads {
   /** The clues are the years of the curve, as they were shown: "2019 — $3.1M". */
   /** `hints`: 1 when the country hint was taken (from 19 Dec 2026; absent before). It is also recorded as a skip in `steps`. */
   curveball: ClueRoundPayload & { hints?: number };
-  /** The secret is an organisation; the clues its players and facts. */
-  'org-chart': ClueRoundPayload;
+  /** The secret is an organisation; the clues its players. `hints`: the facts asked for, a heart each (from 27 Dec 2026; before, they were clues). */
+  'org-chart': ClueRoundPayload & { hints?: ('region' | 'founded' | 'earnings')[] };
   /** Every guess in order and how many hints were taken. */
   contextinho: { secret: Ref; guesses: Ref[]; hints: number };
   /** Pyramid's shape: the events, and whether each ended in its place. */
   rewind: { puzzle: Ref; items: { id: string; name: string; placed: boolean }[]; checks: number };
   irl: ClueRoundPayload;
-  'transfer-window': ClueRoundPayload;
+  /** `hints`: the facts asked for, a heart each (from 27 Dec 2026; before, they were the last clues). */
+  'transfer-window': ClueRoundPayload & { hints?: ('country' | 'titles' | 'earnings')[] };
   /** The secret is a tournament; the clues are its finishers. */
   'which-lobby': ClueRoundPayload;
   /**

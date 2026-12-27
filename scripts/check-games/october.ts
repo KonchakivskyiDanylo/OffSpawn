@@ -3,10 +3,12 @@ import * as curveball from '@/games/curveball/engine';
 import * as orgChart from '@/games/org-chart/engine';
 import * as contextinho from '@/games/contextinho/engine';
 import * as irl from '@/games/irl/engine';
+import * as hearts from '@/games/shared/heart-round';
+import { LIVES } from '@/games/shared/lives';
 import * as transferWindow from '@/games/transfer-window/engine';
 import * as whichLobby from '@/games/which-lobby/engine';
 import * as rewind from '@/games/rewind/engine';
-import { loadBios } from '@/data/liquipedia/bios';
+import { Bios, loadBios } from '@/data/liquipedia/bios';
 import { guess as clueGuess, skip as clueSkip, type ClueRound, type Named } from '@/games/shared/clue-round';
 import { LEVEL_IDS, levelPlayers, type Level } from '@/games/shared/levels';
 import { lobbiesOf, parseLobby, roundLabel } from '@/games/shared/lobbies';
@@ -93,7 +95,7 @@ function checkClueRound<R extends ClueRound<Named, unknown>>(round: R, tag: stri
   );
 }
 
-// Org Chart: famous players never open a round, and the facts sit where promised.
+// Org Chart: famous players never open a round, and the facts are hints for a heart each.
 if (orgs) {
   const sizes: string[] = [];
   for (const level of LEVEL_IDS) {
@@ -105,41 +107,39 @@ if (orgs) {
       for (const style of ['dates', 'joined', 'names'] as const) {
         const game = orgChart.createGame(org, roster, bios, style, `oc-${level}-${i}`);
         const tag = `org-chart ${level} ${org.name}`;
-        const players = game.clues.flatMap((c) => (c.kind === 'player' ? [c.player] : []));
+        const players = game.clues.map((c) => c.player);
         check(players.length >= orgChart.MIN_MEMBERS, `${tag}: only ${players.length} player clues`);
         check(new Set(players.map((p) => p.id)).size === players.length, `${tag}: a player twice`);
         const famous = [...players].sort((a, b) => b.earnings - a.earnings).slice(0, orgChart.HELD_BACK);
         const firstThree = game.clues.slice(0, orgChart.OPENING);
         // The org's two best-known players overall are the ones held back.
         check(
-          !firstThree.some((c) => c.kind === 'player' && famous.includes(c.player) && players.length > orgChart.OPENING + orgChart.HELD_BACK),
+          !firstThree.some((c) => famous.includes(c.player) && players.length > orgChart.OPENING + orgChart.HELD_BACK),
           `${tag}: a famous player in the first three clues`,
         );
-        check(game.clues[0].kind === 'player', `${tag}: opens on a fact`);
         check(bios.dated || game.style === 'names', `${tag}: dates without dated stints`);
-        if (i === 0 && style === 'dates') checkClueRound(game, tag, orgs.orgs.filter((o) => o.id !== org.id));
+        if (i > 0 || style !== 'dates') continue;
+        const others = orgs.orgs.filter((o) => o.id !== org.id);
+        const after = (n: number) => others.slice(0, n).reduce((state, o) => hearts.submitGuess(state, o), game);
+        check(after(LIVES - 1).status === 'playing' && hearts.heartsLeft(after(LIVES - 1)) === 1, `${tag}: a round ended before its hearts`);
+        check(after(LIVES).status === 'lost' && orgChart.record(after(LIVES)).outcome === 'lost', `${tag}: a round outlived its hearts`);
+        check(hearts.submitGuess(after(LIVES - 1), org).status === 'won', `${tag}: the last heart cannot win`);
+        const told = orgChart.FACT_IDS.reduce((state, id) => orgChart.takeHint(state, id), game);
+        check(told.hints.length >= 2 && hearts.heartsLeft(told) === LIVES - told.hints.length && told.revealed === 1, `${tag}: the hints are not a heart each`);
+        check(orgChart.takeHint(told, told.hints[0]) === told, `${tag}: a hint sold twice`);
+        check(orgChart.takeHint(after(LIVES - 1), 'region').hints.length === 0, `${tag}: a hint was sold for the last heart`);
       }
     }
-    // A full hand wherever the org has the players for it, and the facts where promised.
+    // A full hand wherever the org has the players for it.
     const onRoster = new Set(roster.players.map((p) => p.id));
     let eight = 0;
     for (const org of pool) {
       const members = new Set([...org.ever, ...bios.membersOf(org.id).keys()].filter((id) => onRoster.has(id))).size;
       const game = orgChart.createGame(org, roster, bios, 'names', `oc-full-${org.id}`);
       const tag = `org-chart ${level} ${org.name}`;
-      const players = game.clues.filter((c) => c.kind === 'player').length;
+      const players = game.clues.length;
       check(players === Math.min(orgChart.PLAYER_CLUES, members), `${tag}: ${players} player clues from ${members} players`);
       if (players === orgChart.PLAYER_CLUES) eight++;
-      const before = (id: string) => {
-        const at = game.clues.findIndex((c) => c.kind === 'fact' && c.id === id);
-        return at < 0 ? null : game.clues.slice(0, at).filter((c) => c.kind === 'player').length;
-      };
-      const region = before('region');
-      const founded = before('founded');
-      check(region === null || region === orgChart.REGION_AFTER, `${tag}: the region after ${region} players`);
-      check(founded === null || founded === Math.min(orgChart.FOUNDED_AFTER, players), `${tag}: the founding year after ${founded} players`);
-      const last = game.clues[game.clues.length - 1];
-      check(!(org.earnings > 0) || (last.kind === 'fact' && last.id === 'earnings'), `${tag}: the prize money is not last`);
     }
     notes.push(`org-chart ${level}: ${eight} of ${pool.length} orgs get ${orgChart.PLAYER_CLUES} players`);
   }
@@ -248,30 +248,49 @@ if (teammates) {
   check(irl.handleShape('Bugha') === 'B _ _ _ _', `irl: Bugha's shape reads "${irl.handleShape('Bugha')}"`);
 }
 
-// Transfer Window: three orgs or more, oldest first in Timeline.
+// Transfer Window: three orgs or more, oldest first, no crest twice in a row,
+// five hearts and three facts to ask for.
 {
   for (const level of LEVEL_IDS) {
     const pool = levelPlayers(roster, level, transferWindow.eligible(bios));
     check(pool.length >= 40, `transfer-window ${level}: only ${pool.length} players`);
-    for (const secret of pool.slice(0, 30)) {
-      for (const mode of ['timeline', 'shuffled'] as const) {
-        const game = transferWindow.createGame(secret, bios, orgs, facts, mode, `tw-${secret.id}`);
-        const cards = game.clues.flatMap((c) => (c.kind === 'org' ? [c.card] : []));
-        const tag = `transfer-window ${level}/${mode} ${secret.name}`;
-        check(cards.length >= transferWindow.MIN_ORGS && cards.length <= transferWindow.MAX_CARDS, `${tag}: ${cards.length} cards`);
-        check(game.clues[0].kind === 'org', `${tag}: opens on a fact`);
-        if (game.mode === 'timeline') {
-          const days = cards.map((c) => c.from ?? c.to ?? '9999');
-          check(days.every((d, i) => i === 0 || days[i - 1] <= d), `${tag}: the timeline is not oldest first`);
-        } else {
-          check(new Set(cards.map((c) => c.org)).size === cards.length, `${tag}: an org twice in Shuffled`);
-          check(cards.every((c) => !c.from && !c.to), `${tag}: dates in Shuffled`);
-        }
+    for (const secret of pool) {
+      const game = transferWindow.createGame(secret, bios, orgs, facts);
+      const cards = game.clues;
+      const tag = `transfer-window ${level} ${secret.name}`;
+      check(cards.length >= transferWindow.MIN_ORGS && cards.length <= transferWindow.MAX_CARDS, `${tag}: ${cards.length} cards`);
+      check(cards.every((card, i) => card.org !== cards[i - 1]?.org), `${tag}: the same organisation twice in a row`);
+      check(cards.every((card) => card.days === null || card.days >= 0), `${tag}: less than no time at an org`);
+      if (game.mode === 'timeline') {
+        const days = cards.flatMap((card) => card.from ?? []);
+        check(days.every((day, i) => i === 0 || days[i - 1] <= day), `${tag}: the timeline is not oldest first`);
+      } else {
+        check(new Set(cards.map((card) => card.org)).size === cards.length, `${tag}: an org twice without dates`);
       }
     }
     notes.push(`transfer-window ${level}: ${pool.length} players with ${transferWindow.MIN_ORGS}+ orgs`);
   }
-  check(transferWindow.duration('2019-03-25', '2022-12-28') === '3y 9m', `transfer-window: Bugha's Sentinels stint reads ${transferWindow.duration('2019-03-25', '2022-12-28')}`);
+  check(transferWindow.lengthOf(1374) === '3y 9m', `transfer-window: Bugha's Sentinels stint reads ${transferWindow.lengthOf(1374)}`);
+
+  // One signing Liquipedia lists twice is one card; coming straight back is one card of two spells.
+  const [who] = levelPlayers(roster, 'easy', transferWindow.eligible(bios));
+  const made = (stints: [string, string | null, string | null][]) =>
+    transferWindow.createGame(who, new Bios(new Map(), new Map([[who.id, stints.map(([org, from, to]) => ({ org, from, to }))]]), true, null), null, null).clues;
+  const psq = made([['A', '2021-01-01', '2021-06-01'], ['PSQ', '2022-01-10', '2022-05-01'], ['PSQ', null, '2022-05-01'], ['B', '2022-06-01', '2022-09-01']]);
+  check(psq.length === 3 && psq[1].from === '2022-01-10' && psq[1].to === '2022-05-01' && psq[1].spells === 1, `transfer-window: a signing listed twice reads ${JSON.stringify(psq)}`);
+  const back = made([['A', '2021-01-01', '2021-02-01'], ['A', '2021-06-01', '2021-07-01'], ['B', '2022-01-01', '2022-02-01'], ['A', '2022-03-01', '2022-04-01']]);
+  check(back.length === 3 && back[0].spells === 2 && Math.round(back[0].days ?? 0) === 61, `transfer-window: a player who came straight back reads ${JSON.stringify(back)}`);
+
+  const hand = transferWindow.createGame(who, bios, orgs, facts);
+  const wrong = roster.players.filter((p) => p.id !== who.id);
+  const after = (n: number) => wrong.slice(0, n).reduce((state, p) => hearts.submitGuess(state, p), hand);
+  check(after(LIVES - 1).status === 'playing' && hearts.heartsLeft(after(LIVES - 1)) === 1, 'transfer-window: a round ended before its hearts');
+  check(after(LIVES).status === 'lost' && transferWindow.record(after(LIVES)).outcome === 'lost', 'transfer-window: a round outlived its hearts');
+  check(hearts.submitGuess(after(LIVES - 1), who).status === 'won', 'transfer-window: the last heart cannot win');
+  const told = transferWindow.FACT_IDS.reduce((state, id) => transferWindow.takeHint(state, id), hand);
+  check(hearts.heartsLeft(told) === LIVES - told.hints.length && told.hints.length >= 2 && told.revealed === 1, 'transfer-window: the hints are not a heart each');
+  check(transferWindow.takeHint(told, 'titles') === told, 'transfer-window: a hint sold twice');
+  check(transferWindow.takeHint(after(LIVES - 1), 'titles').hints.length === 0, 'transfer-window: a hint was sold for the last heart');
 }
 
 // Which Lobby?: the leaderboard climbs to the winner, every finisher typable.

@@ -18,6 +18,7 @@ import * as curveball from '@/games/curveball/engine';
 import * as orgChart from '@/games/org-chart/engine';
 import * as contextinho from '@/games/contextinho/engine';
 import * as irl from '@/games/irl/engine';
+import { submitGuess } from '@/games/shared/heart-round';
 import * as transferWindow from '@/games/transfer-window/engine';
 import * as whichLobby from '@/games/which-lobby/engine';
 import * as rewind from '@/games/rewind/engine';
@@ -246,10 +247,10 @@ const teammates = teammatesFile;
   }
   {
     const who = levelPlayers(roster, 'easy', transferWindow.eligible(bios))[0];
-    let game = transferWindow.createGame(who, bios, orgs, facts, 'timeline', 'analytics');
+    let game = transferWindow.createGame(who, bios, orgs, facts);
     for (const wrong of roster.players.filter((p) => p.id !== who.id)) {
       if (game.status !== 'playing') break;
-      game = clueGuess(game, wrong);
+      game = submitGuess(game, wrong);
     }
     const made = transferWindow.record(game);
     check(made.outcome === 'lost', `analytics: transfer-window running out recorded as ${made.outcome}`);
@@ -257,7 +258,7 @@ const teammates = teammatesFile;
   }
   if (orgs) {
     const org = orgChart.orgPool(orgs, roster, 'easy')[0];
-    const made = orgChart.record(clueGuess(orgChart.createGame(org, roster, bios, 'names', 'analytics'), org));
+    const made = orgChart.record(submitGuess(orgChart.createGame(org, roster, bios, 'names', 'analytics'), org));
     check(made.outcome === 'won' && made.r.secret.id === org.id, `analytics: org-chart recorded ${made.outcome}`);
     keep('org-chart', made, { level: 'easy', mode: 'names' });
   }

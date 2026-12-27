@@ -50,17 +50,27 @@ export type Difficulty = 'easy' | 'medium' | 'hard';
  * guesses, one per cell", which is one life said the long way round: the
  * first wrong guess left eight for nine cells.
  *
- * `reach` is the most cells any one player may fit. Without it the board was
- * often solved by one name: on 15 of 80 Easy boards EpikWhale, Bugha or
- * Peterbot fitted all nine cells, and someone fitted six on 48 more. Easy's
- * pool is only the hundred-odd famous players, who share most achievements,
- * so four is as tight as it can reliably go there.
+ * `reach` is how many cells a player may fit before counting as one who fits
+ * most of the board, and only `MAX_OVER` of those are allowed. It keeps the six
+ * rules asking for different people.
  */
 export const LEVELS: Record<Difficulty, { answers: number; lives: number; reach: number }> = {
   easy: { answers: 3, lives: 3, reach: 4 },
   medium: { answers: 2, lives: 3, reach: 3 },
   hard: { answers: 1, lives: 1, reach: 2 },
 };
+
+/**
+ * Players who may fit more than a level's `reach`.
+ *
+ * It was none, which kept every star off half the board to stop one name
+ * solving it. One name filling many cells is fine — a player goes in once —
+ * and what makes a board dull is a crowd that does, six rules asking for much
+ * the same people (the user, 27 Dec 2026: "if there is 1 player that goes into
+ * a lot of categories it's fine, but not if there is like 20"). With no rule at
+ * all a Hard board had up to 29 of them.
+ */
+export const MAX_OVER = 3;
 
 export interface Board {
   rows: PlayerCriterion[];
@@ -92,32 +102,6 @@ export interface GameState {
   /** Every player submitted, right or wrong. */
   guesses: number;
   status: 'playing' | 'won' | 'lost';
-  /** Hints taken: the cell asked about ("row,col") and the player the hint describes. */
-  hints: { cell: string; player: RosterPlayer }[];
-}
-
-/**
- * Hints a board allows: the first letter and length of one player who would
- * fit a chosen empty cell.
- *
- * The user, 19 Dec 2026: "some games are actually difficult". A cell nobody
- * can name stalls the whole board, and a letter and a length are usually
- * enough to jog the memory without handing over the answer. Free on Easy,
- * a life on Medium, and never with the last life, which it would end the
- * board on. Hard has one life, so its hint is free instead, and there is only
- * one (the user, 20 Dec 2026: "Box Fight and Pyramid have no hint on Hard…
- * Add it").
- */
-export const MAX_HINTS = 2;
-
-/** Hints a board allows at a level: one on Hard, where it is free. */
-export function maxHints(difficulty: Difficulty): number {
-  return difficulty === 'hard' ? 1 : MAX_HINTS;
-}
-
-/** Lives a hint costs at a level. */
-export function hintCost(difficulty: Difficulty): number {
-  return difficulty === 'medium' ? 1 : 0;
 }
 
 export const cellKey = (row: number, col: number) => `${row},${col}`;
@@ -221,8 +205,8 @@ export interface Inspection {
   answers: RosterPlayer[][][];
   /** [row][col]: everyone the guess box takes who fits. */
   accepted: number[][];
-  /** The most cells one player fits, and who. */
-  reach: { cells: number; player: string | null };
+  /** The most cells one player fits, and who; and everyone past the level's `reach`. */
+  reach: { cells: number; player: string | null; over: string[] };
   /** Rule pairs where one (nearly) implies the other — `NEAR_NESTED`. */
   nested: [string, string][];
   /** Kinds used more than twice. */
@@ -235,7 +219,7 @@ export interface Inspection {
 
 /**
  * Checks a board someone chose by hand against everything `generateBoard`
- * promises at `difficulty`: the answers per cell, the reach cap, no
+ * promises at `difficulty`: the answers per cell, how many players fit most of it, no
  * (near-)nested pair, at most two of a kind, and nine different players. A
  * board with problems can still be played; the builder says what they are.
  */
@@ -256,7 +240,8 @@ export function inspectBoard(
     }
   }
   const [top] = [...fits].sort((a, b) => b[1] - a[1]);
-  const reach = { cells: top?.[1] ?? 0, player: top?.[0] ?? null };
+  const over = [...fits].filter(([, cells]) => cells > level.reach).map(([name]) => name);
+  const reach = { cells: top?.[1] ?? 0, player: top?.[0] ?? null, over };
 
   const all = [...board.rows, ...board.cols];
   const nested: [string, string][] = [];
@@ -275,7 +260,7 @@ export function inspectBoard(
   if (new Set(ids).size < ids.length) problems.push('A rule is used twice.');
   const thin = answers.flat().filter((cell) => cell.length < level.answers).length;
   if (thin) problems.push(`${thin} cell${thin === 1 ? ' has' : 's have'} fewer than ${level.answers} answers from this level's players.`);
-  if (reach.cells > level.reach) problems.push(`${reach.player} fits ${reach.cells} cells; this level allows ${level.reach}.`);
+  if (over.length > MAX_OVER) problems.push(`${over.length} players fit more than ${level.reach} cells; at most ${MAX_OVER} may.`);
   for (const [a, b] of nested) problems.push(`"${a}" and "${b}" are nearly the same rule.`);
   for (const kind of crowded) problems.push(`More than two rules of one kind (${kind}).`);
   if (!distinct.anyone) problems.push('Nine different players cannot fill it.');
@@ -283,13 +268,8 @@ export function inspectBoard(
   return { answers, accepted: everyone.map((line) => line.map((cell) => cell.length)), reach, nested, crowded, distinct, problems };
 }
 
-/**
- * The most cells one player fits: the rows they fit times the columns.
- *
- * Counted over the rules' own matches — the level's fame band, which on every
- * level includes the famous players this is about.
- */
-export function maxReach(board: Pick<Board, 'rows' | 'cols'>): number {
+/** How many cells each player of the rules' own matches fits: the rows they fit times the columns. */
+function cellsFitted(board: Pick<Board, 'rows' | 'cols'>): number[] {
   const count = (axes: PlayerCriterion[]) => {
     const out = new Map<string, number>();
     for (const axis of axes) {
@@ -297,11 +277,18 @@ export function maxReach(board: Pick<Board, 'rows' | 'cols'>): number {
     }
     return out;
   };
-  const rows = count(board.rows);
   const cols = count(board.cols);
-  let most = 0;
-  for (const [id, fits] of rows) most = Math.max(most, fits * (cols.get(id) ?? 0));
-  return most;
+  return [...count(board.rows)].map(([id, fits]) => fits * (cols.get(id) ?? 0));
+}
+
+/**
+ * How many players fit more than `reach` cells.
+ *
+ * Counted over the rules' own matches — the level's fame band, which on every
+ * level includes the famous players this is about.
+ */
+export function overReach(board: Pick<Board, 'rows' | 'cols'>, reach: number): number {
+  return cellsFitted(board).filter((cells) => cells > reach).length;
 }
 
 /**
@@ -369,7 +356,7 @@ function attemptBoards(
   }: {
     strict: boolean;
     answers: number;
-    /** The most cells one player may fit. */
+    /** Cells past which only `MAX_OVER` players may go. */
     reach: number;
     weights: Map<string, number>;
     /** Rules to leave out. */
@@ -400,8 +387,8 @@ function attemptBoards(
       // and so is one that nearly does ("Won NA FNCS" vs "North America").
       if (hasNestedPair(picked, NEAR_NESTED)) continue;
     }
-    // No one name for the whole board.
-    if (maxReach({ rows, cols }) > reach) continue;
+    // No crowd of players who fit most of the board.
+    if (overReach({ rows, cols }, reach) > MAX_OVER) continue;
 
     const candidates: RosterPlayer[][][] = rows.map((row) =>
       cols.map((col) => intersect(row, col)),
@@ -466,48 +453,12 @@ function canComplete(candidates: RosterPlayer[][][], filled: Map<string, RosterP
 }
 
 export function createGame(board: Board, difficulty: Difficulty): GameState {
-  return { board, difficulty, filled: new Map(), mistakes: 0, guesses: 0, status: 'playing', hints: [] };
+  return { board, difficulty, filled: new Map(), mistakes: 0, guesses: 0, status: 'playing' };
 }
 
-/** Lives left: a wrong guess spends one, and so does a hint above Easy. */
+/** Lives left: a wrong guess spends one. */
 export function livesLeft(state: GameState): number {
-  const spent = state.mistakes + hintCost(state.difficulty) * state.hints.length;
-  return Math.max(0, LEVELS[state.difficulty].lives - spent);
-}
-
-/** Whether a hint can be taken now: some left, and not one that would spend the last life. */
-export function canHint(state: GameState): boolean {
-  return (
-    state.status === 'playing' &&
-    state.hints.length < maxHints(state.difficulty) &&
-    livesLeft(state) > hintCost(state.difficulty)
-  );
-}
-
-/** The hint standing on an empty cell, while its player is not on the board yet. */
-export function hintAt(state: GameState, cell: Cell): RosterPlayer | null {
-  const key = cellKey(cell.row, cell.col);
-  if (state.filled.has(key)) return null;
-  const used = new Set([...state.filled.values()].map((player) => player.id));
-  const hint = [...state.hints].reverse().find((entry) => entry.cell === key);
-  return hint && !used.has(hint.player.id) ? hint.player : null;
-}
-
-/**
- * Takes a hint on an empty cell: the player it describes is one `submit`
- * would put there right now — fits the cell, is not on the board, and leaves
- * every other cell fillable — the biggest earner of those, so the name is one
- * worth knowing. Unchanged when no hint can be taken or the cell already has one.
- */
-export function takeHint(state: GameState, cell: Cell): GameState {
-  if (!canHint(state) || hintAt(state, cell)) return state;
-  const key = cellKey(cell.row, cell.col);
-  if (state.filled.has(key)) return state;
-  const used = new Set([...state.filled.values()].map((player) => player.id));
-  const player = state.board.candidates[cell.row][cell.col].find(
-    (candidate) => !used.has(candidate.id) && keepsBoardWinnable(state, cell, candidate),
-  );
-  return player ? { ...state, hints: [...state.hints, { cell: key, player }] } : state;
+  return Math.max(0, LEVELS[state.difficulty].lives - state.mistakes);
 }
 
 export interface Cell {
@@ -623,7 +574,6 @@ function charge(state: GameState, correct: boolean): GameState {
   const guesses = state.guesses + 1;
   const mistakes = state.mistakes + (correct ? 0 : 1);
   const out = { ...state, guesses, mistakes };
-  // Lives a hint spent count too.
   return livesLeft(out) <= 0 ? { ...out, status: 'lost' } : out;
 }
 
@@ -662,7 +612,6 @@ export function record(state: GameState): { outcome: Outcome; r: GamePayloads['t
         return { row, col, player: ref(player) };
       }),
       mistakes: state.mistakes,
-      hints: state.hints.length,
     },
   };
 }
