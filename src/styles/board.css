@@ -16,9 +16,14 @@
   gap: 10px;
 }
 
-/* Ten slots as two rows of five — Career Path's results, Who Are Ya's teammates. */
+/* Ten slots as two rows of five. */
 .board-grid--five {
   grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+}
+/* Seven or eight slots: Career Path's results, Ready Up's teammates. */
+.board-grid--four {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 10px;
 }
 @media (max-width: 760px) {
@@ -251,6 +256,7 @@
 /* A phone: one card per line, the arrows turned to point down. */
 @media (max-width: 460px) {
   .board-grid,
+  .board-grid--four,
   .board-grid--five {
     grid-template-columns: 1fr 1fr;
     gap: 10px;

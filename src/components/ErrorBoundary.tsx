@@ -1,13 +1,14 @@
 import { Component, type ReactNode } from 'react';
 import { reportError } from '@/analytics/client';
+import { isReloading, reloadIfStale } from '@/lib/stale-build';
 
 /**
  * What shows when a page breaks while drawing. Without this React takes the
  * whole site off the screen and leaves it blank.
  *
  * The usual cause on a healthy build is a deploy: a tab opened before it asks
- * for a game's old file, which is gone. Reloading fixes that, so it is the
- * first button. Results are in local storage and are not touched.
+ * for a game's old file, which is gone. The page reloads itself for that, once
+ * (`lib/stale-build.ts`); for the rest, reloading is the first button. Results are in local storage and are not touched.
  *
  * `resetOn` clears it: moving to another page must not keep the error up.
  */
@@ -19,6 +20,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode; resetOn?: st
   }
 
   componentDidCatch(error: unknown) {
+    if (reloadIfStale(error)) return;
     // React catches it here, so the window's own error listener never hears of it.
     reportError(error);
   }
@@ -29,6 +31,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode; resetOn?: st
 
   render() {
     if (!this.state.failed) return this.props.children;
+    if (isReloading()) return <p className="page center muted">Loading the new version…</p>;
     return (
       <div className="page center stack" role="alert">
         <h1>This page broke</h1>

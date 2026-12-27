@@ -8,7 +8,8 @@ import { PoolSetup } from '@/components/PoolSetup';
 import { SecretCard } from '@/components/SecretCard';
 import { ChallengeNote, ShareRound } from '@/components/ShareRound';
 import { DailyEnd, DailyPending } from '@/components/DailyEnd';
-import { Banner, OptionCard, OptionGrid, Stat } from '@/components/ui';
+import { CountryBadge } from '@/components/CountryBadge';
+import { Banner, Hearts, OptionCard, OptionGrid, Stat } from '@/components/ui';
 import { clueGrid, clueResult, snapClues } from '@/daily/clue-round';
 import { useDailyRound, usePlayMode } from '@/daily/useDailyRound';
 import { restoreDaily } from './daily';
@@ -18,6 +19,7 @@ import type { Roster, RosterPlayer } from '@/data/liquipedia/roster';
 import { useMajors } from '@/data/liquipedia/useMajors';
 import { usePools } from '@/data/liquipedia/usePools';
 import { useRoster } from '@/data/liquipedia/useRoster';
+import { LIVES } from '@/games/shared/lives';
 import { rotationKey } from '@/games/shared/rotation';
 import { activePool, useEventMode } from '@/games/shared/mode';
 import { dealSecret, poolPlayers, poolScope, resolvePool, usePoolChoice } from '@/games/shared/pool';
@@ -27,15 +29,17 @@ import { readLocal, writeLocal } from '@/lib/storage';
 import { getGame } from '@/games/registry';
 import {
   canHint,
+  canHintCountry,
+  canPay,
   cluesLeft,
   createGame,
   giveUp,
-  guessesLeft,
+  heartsLeft,
   hintsLeft,
-  MIN_GUESSES,
   revealNext,
   showTeammates,
   submitGuess,
+  takeCountryHint,
   teammatesAt,
   type GameState,
   type Mode,
@@ -45,20 +49,10 @@ import './career-path.css';
 
 const meta = getGame('career-path')!;
 
-// Random first and the default since 14 Oct 2026 (the user: "random would be a
-// better game mode overall, with like last placements which give you better
-// information").
+// Order first and the default since 27 Dec 2026 (the user: "Order is probably the better mode").
 const MODES: { id: Mode; label: string; hint: string }[] = [
-  {
-    id: 'random',
-    label: 'Random',
-    hint: 'Ten results from any year, best results last.',
-  },
-  {
-    id: 'order',
-    label: 'Order',
-    hint: 'Ten results from across the career, oldest first.',
-  },
+  { id: 'order', label: 'Order', hint: 'Results from across the career, oldest first.' },
+  { id: 'random', label: 'Random', hint: 'Results from any year, best results last.' },
 ];
 
 export default function CareerPathGame() {
@@ -76,7 +70,7 @@ export default function CareerPathGame() {
 /**
  * The round a friend's challenge link names: the secret by page name, the
  * clue order, and the seed the clues were drawn with — the same three give the
- * same ten clues in the same order (`createGame`). Null for a link this game
+ * same clues in the same order (`createGame`). Null for a link this game
  * cannot deal: a player no longer on the roster, or one with no major.
  */
 function readChallenge(
@@ -89,7 +83,7 @@ function readChallenge(
   const seed = challenge.o?.seed;
   return {
     secret,
-    mode: option(challenge, 'mode', ['order', 'random'] as const, 'random'),
+    mode: option(challenge, 'mode', ['order', 'random'] as const, 'order'),
     seed: typeof seed === 'string' && seed ? seed : secret.id,
   };
 }
@@ -107,7 +101,7 @@ function Game({ roster, majors, pools }: { roster: Roster; majors: Majors; pools
     [dailyOn, challenge, byId, majors],
   );
   // The friend's clue order becomes this page's, so Next player carries on in it.
-  const [mode, setMode] = useState<Mode>(() => challenged?.mode ?? 'random');
+  const [mode, setMode] = useState<Mode>(() => challenged?.mode ?? 'order');
   const daily = useDailyRound('career-path', {
     on: dailyOn,
     ready: true,
@@ -118,7 +112,7 @@ function Game({ roster, majors, pools }: { roster: Roster; majors: Majors; pools
   });
   /**
    * The seed the unlimited round's clues were drawn with, kept so its
-   * challenge link can draw the same ten. A friend's round starts from the
+   * challenge link can draw the same ones. A friend's round starts from the
    * initial state, with the link's seed.
    */
   const [seed, setSeed] = useState(() => challenged?.seed ?? '');
@@ -256,9 +250,6 @@ function Game({ roster, majors, pools }: { roster: Roster; majors: Majors; pools
   const finished = game.status !== 'playing';
   const visible = game.clues.slice(0, game.revealed);
   const guessedIds = new Set(game.guesses.map((p) => p.id));
-  /** A career shorter than the guesses every round gets — see `MIN_GUESSES`. */
-  const short = game.clues.length < MIN_GUESSES;
-  const left = guessesLeft(game);
   const hints = hintsLeft(game);
   const hintable = visible.some((_clue, index) => canHint(game, index, majors));
   const choosing = picking && !finished && hintable;
@@ -297,7 +288,7 @@ function Game({ roster, majors, pools }: { roster: Roster; majors: Majors; pools
         {finished ? null : <ChallengeNote challenge={challenged ? challenge : null} />}
         <div className="stats">
           <Stat label="Clues used" value={`${finished ? game.earned : game.revealed}/${game.clues.length}`} />
-          <Stat label="Guesses" value={short ? `${game.guesses.length}/${MIN_GUESSES}` : game.guesses.length} />
+          <Stat label="Hearts" value={<Hearts left={heartsLeft(game)} total={LIVES} />} />
           {dailyOn ? null : <Stat label="Mode" value={game.mode === 'order' ? 'Order' : 'Random'} />}
         </div>
 
@@ -307,7 +298,7 @@ function Game({ roster, majors, pools }: { roster: Roster; majors: Majors; pools
           </div>
           {/*
             One list, start to finish. Ending the round fills in the rest of the
-            ten *here*, continuing what you were already reading, rather than
+            clues *here*, continuing what you were already reading, rather than
             printing a second copy of the career in a card underneath the
             answer. Clues you never needed are dimmed.
           */}
@@ -316,7 +307,7 @@ function Game({ roster, majors, pools }: { roster: Roster; majors: Majors; pools
             to come dashed with a ?, so you can see how much career is left.
             Numbered, so Order reads oldest first without arrows to wrap.
           */}
-          <ol className="board-grid board-grid--five list-reset">
+          <ol className="board-grid board-grid--four list-reset">
             {game.clues.map((clue, index) => (
               <li key={clue.result.tournament.name} className="board-step">
                 {index < visible.length ? (
@@ -361,18 +352,19 @@ function Game({ roster, majors, pools }: { roster: Roster; majors: Majors; pools
               {game.clues.length - game.earned === 1 ? 'was' : 'were'} still to come.
             </p>
           ) : null}
-          {short && !finished ? (
-            <p className="tiny faint" style={{ margin: 0 }}>
-              A short career: {plural(game.clues.length, 'major')} on record, so this is all there is.
-              You still get {MIN_GUESSES} guesses — the ones after the last clue reveal nothing new.
-            </p>
-          ) : null}
           {/*
             The teammate hint: pick a duo, trio or squad result already showing
             and it names who the player finished it with. Solo results, and
             teams the data cannot name in full, cannot be picked.
           */}
-          {finished || hints === 0 ? null : choosing ? (
+          {game.countryHint ? (
+            <p className="wy-country" aria-live="polite">
+              🌍 Hint: the player represents{' '}
+              {game.secret.country ? <CountryBadge code={game.secret.country} name={game.secret.countryName} /> : null}{' '}
+              <strong>{game.secret.countryName ?? 'no country on record'}</strong>.
+            </p>
+          ) : null}
+          {!canPay(game) || (hints === 0 && !canHintCountry(game)) ? null : choosing ? (
             <div className="cp-hint">
               <span className="small muted">Pick a highlighted result to see who they played it with.</span>
               <button type="button" className="btn btn--ghost" onClick={() => setPicking(false)}>
@@ -381,10 +373,17 @@ function Game({ roster, majors, pools }: { roster: Roster; majors: Majors; pools
             </div>
           ) : (
             <div className="cp-hint">
-              <button type="button" className="btn btn--ghost" onClick={() => setPicking(true)} disabled={!hintable}>
-                💡 Show a teammate ({hints} left)
-              </button>
-              {hintable ? null : <span className="tiny faint">Once a duo, trio or squad result is showing.</span>}
+              {hints > 0 ? (
+                <button type="button" className="btn btn--ghost" onClick={() => setPicking(true)} disabled={!hintable}>
+                  💡 A teammate (−1 ♥)
+                </button>
+              ) : null}
+              {canHintCountry(game) ? (
+                <button type="button" className="btn btn--ghost" onClick={() => setGame(takeCountryHint(game))}>
+                  🌍 Their country (−1 ♥)
+                </button>
+              ) : null}
+              {hints === 0 || hintable ? null : <span className="tiny faint">The teammate hint needs a duo, trio or squad result.</span>}
             </div>
           )}
         </section>
@@ -398,9 +397,7 @@ function Game({ roster, majors, pools }: { roster: Roster; majors: Majors; pools
                   ? `Got it in ${game.guesses.length}!`
                   : game.gaveUp
                     ? 'Round over'
-                    : short
-                      ? 'Out of guesses'
-                      : 'Out of clues'
+                    : 'Out of hearts'
               }
             >
               The player was <strong>{game.secret.name}</strong>.
@@ -420,7 +417,7 @@ function Game({ roster, majors, pools }: { roster: Roster; majors: Majors; pools
                 <ChallengeNote challenge={challenged ? challenge : null} done />
                 {/*
                   The link carries the secret, the clue order and the seed, so
-                  the friend reads the same ten results in the same order. The
+                  the friend reads the same results in the same order. The
                   text says how many clues it took, never who it was.
                 */}
                 <ShareRound
@@ -431,7 +428,7 @@ function Game({ roster, majors, pools }: { roster: Roster; majors: Majors; pools
                         ? `got it on ${game.earned} of ${plural(game.clues.length, 'clue')}`
                         : game.gaveUp
                           ? `gave up after ${game.earned} of ${plural(game.clues.length, 'clue')}`
-                          : `missed it with all ${plural(game.clues.length, 'clue')} out`
+                          : `out of hearts after ${game.earned} of ${plural(game.clues.length, 'clue')}`
                     }`,
                     ...clueGrid(game),
                   ]}
@@ -469,10 +466,8 @@ function Game({ roster, majors, pools }: { roster: Roster; majors: Majors; pools
                 disabled={cluesLeft(game) === 0}
               >
                 {cluesLeft(game) > 0
-                  ? `Reveal next clue (${cluesLeft(game)} left)`
-                  : left > 1
-                    ? `All clues revealed — ${left} guesses left`
-                    : 'All clues revealed — last guess!'}
+                  ? `Skip to the next clue (${cluesLeft(game)} left)`
+                  : 'All clues revealed'}
               </button>
               <GiveUpButton onGiveUp={() => setGame(giveUp(game))} variant="danger" />
             </div>

@@ -24,6 +24,7 @@ import { SITE_HOST, SITE_URL } from '@/lib/site';
 import { accountOf, deleteAccount, logIn, logOut, recover, signUp } from './accounts';
 import { dataStatus } from './data-status';
 import { answerRound, boardFor, dayCounts, joinBoard, leaveBoard, mustBeOpen, removeName, startRound } from './deep-cut';
+import * as higherLower from './higher-lower';
 import { HttpError } from './http-error';
 import { refreshSocials, scheduleSocials, servedSocials, socialsStatus, startTwitchLogin } from './socials';
 import { hourKey, openStore, type PageChange } from './store';
@@ -38,6 +39,10 @@ import { hourKey, openStore, type PageChange } from './store';
  *   GET  /api/daily/<day>
  *                       that day's daily puzzles, made on first request and kept
  *                       (anyone; never a day after today)
+ *   GET  /api/higher-lower/rates/<day>, /api/higher-lower/board
+ *   POST /api/higher-lower/start, /finish, /leave
+ *                       how past rounds went, for the pairing, and the leaderboard
+ *                       (anyone; see higher-lower.ts)
  *   GET  /api/deep-cut/<day>
  *                       Deep Cut's picks that day, a set per question (anyone)
  *   POST /api/deep-cut/<day>/start
@@ -464,6 +469,26 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
     return send(res, 200, await answerRound(store, day, body));
   }
 
+  // ---- Higher or Lower: how past rounds went, and the leaderboard — see higher-lower.ts.
+  const rates = /^GET \/api\/higher-lower\/rates\/([0-9-]+)$/.exec(route);
+  if (rates) {
+    if (!allowed(req, 'higher-lower-read', 240, 10)) throw new HttpError(429, 'Slow down');
+    return send(res, 200, await higherLower.ratesOn(store, rates[1]), { 'cache-control': 'public, max-age=3600' });
+  }
+  if (route === 'GET /api/higher-lower/board') {
+    if (!allowed(req, 'higher-lower-read', 240, 10)) throw new HttpError(429, 'Slow down');
+    return send(res, 200, await higherLower.boardFor(store, url.searchParams, await accountOf(store, req)));
+  }
+  const run = /^POST \/api\/higher-lower\/(start|finish|leave)$/.exec(route)?.[1];
+  if (run) {
+    if (!allowed(req, `higher-lower-${run}`, 210, 10)) throw new HttpError(429, 'Slow down');
+    const body = await readJson(req, 4_096);
+    if (!isObject(body)) throw new HttpError(400, 'Not a run');
+    if (run === 'start') return send(res, 200, await higherLower.startRun(store, body));
+    const account = await accountOf(store, req);
+    return send(res, 200, await (run === 'finish' ? higherLower.finishRun : higherLower.leaveBoard)(store, body, account));
+  }
+
   // ---- Player accounts — see accounts.ts.
   if (route === 'GET /api/account') {
     return send(res, 200, { name: (await accountOf(store, req))?.name ?? null });
@@ -709,6 +734,14 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
       if (!isObject(body) || !(await removeName(store, day, body.name, body.ban === true))) throw new HttpError(404, 'Not on that board');
     }
     return send(res, 200, await boardFor(store, day, undefined, Infinity));
+  }
+
+  // Higher or Lower's leaderboards, whole, and taking a name off one.
+  if (route === 'GET /api/admin/higher-lower') return send(res, 200, await higherLower.boardFor(store, url.searchParams, null, Infinity));
+  if (route === 'DELETE /api/admin/higher-lower') {
+    const body = await readJson(req, 512);
+    if (!isObject(body) || !(await higherLower.removeName(store, body))) throw new HttpError(404, 'Not on that board');
+    return send(res, 204);
   }
 
   const status = /^POST \/api\/admin\/support\/(\d+)$/.exec(route);

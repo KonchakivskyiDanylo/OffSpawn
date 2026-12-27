@@ -5,6 +5,7 @@ import { getGame } from '@/games/registry';
 import { moneyShort } from '@/lib/format';
 import { AdminContext, api } from './api';
 import { DeepCutNames } from './DeepCutNames';
+import { HigherLowerNames } from './HigherLowerNames';
 import { Card } from './ui';
 
 interface Cell {
@@ -109,6 +110,7 @@ export function Daily() {
   return (
     <div className="stack">
       <DeepCutNames today={schedule.today} />
+      <HigherLowerNames />
       <Card title="Daily puzzles">
         <p className="small muted" style={{ margin: 0 }}>
           Today and the coming days, one game at a time. ↑ and ↓ swap a puzzle with the day before or after it;

@@ -1,6 +1,7 @@
 import { ordinal } from '@/lib/format';
 import * as wordle from '@/games/wordle/engine';
 import * as career from '@/games/career-path/engine';
+import { LIVES } from '@/games/shared/lives';
 import * as whoAreYa from '@/games/who-are-ya/engine';
 import * as wordleDaily from '@/games/wordle/daily';
 import { check, facts as factsFile, majors as majorsFile, notes, pools, roster, teammates as teammatesFile } from './setup';
@@ -171,7 +172,7 @@ if (majors) {
 
         // A known name never opens on the result that gives them away — as far
         // as the career has ordinary results to open on instead.
-        const ordinary = clues.filter((clue) => !career.isSignature(clue)).length;
+        const ordinary = clues.filter((clue) => !career.isSignature(clue) && !career.isWorldCup(clue)).length;
         const opening = Math.min(guard[secret.tier], ordinary);
         if (results.length > career.MAX_CLUES || mode === 'random') {
           check(
@@ -180,17 +181,25 @@ if (majors) {
           );
         }
 
+        // The World Cup comes last whenever it was, and a top 10 there is always in.
+        const world = clues.filter(career.isWorldCup).length;
+        const rest = clues.slice(0, clues.length - world);
+        check(!rest.some(career.isWorldCup), `career-path ${mode}: ${secret.name}'s World Cup is not last`);
+        check(
+          results.every((result) => !career.isWorldCup(result) || result.placement > 10 || clues.includes(result)),
+          `career-path ${mode}: ${secret.name}'s World Cup top 10 was left out`,
+        );
         if (mode === 'order') {
-          for (let i = 1; i < clues.length; i++) {
+          for (let i = 1; i < rest.length; i++) {
             check(
-              clues[i - 1].tournament.date <= clues[i].tournament.date,
+              rest[i - 1].tournament.date <= rest[i].tournament.date,
               `career-path: ${secret.name}'s story is out of order at clue ${i}`,
             );
           }
         } else {
           // The last clue is within the jitter of the most telling in the hand,
           // and no clue comes before one less telling by more than the jitter.
-          const told = clues.map(career.telling);
+          const told = rest.length ? rest.map(career.telling) : [0];
           lastPlaces.push(clues[clues.length - 1].placement);
           const reversed = told.some((value, i) => told.slice(i + 1).some((later) => value - later > career.RAMP_JITTER + 1e-9));
           if (Math.max(...told) - told[told.length - 1] > career.RAMP_JITTER + 1e-9 || reversed) flat++;
@@ -245,33 +254,31 @@ if (majors) {
     const opening = game?.clues[0]?.result;
     notes.push(`career-path: Bugha's Order path opens on ${opening?.tournament.shortName} (${opening?.placement})`);
     check(
-      !opening?.tournament.name.startsWith('Fortnite World Cup'),
-      "career-path: Bugha's path still opens on the World Cup",
+      !opening?.tournament.name.startsWith('Fortnite World Cup') && Boolean(game?.clues.at(-1)?.result.tournament.name.startsWith('Fortnite World Cup')),
+      "career-path: Bugha's path does not keep the World Cup for last",
     );
   }
 
-  // Every round gets MIN_GUESSES guesses, however short the career: an event
-  // field's two-major qualifier plays two clues, then three spare guesses that
-  // reveal nothing. A ten-clue round is unchanged — its tenth wrong guess ends it.
+  // Three hearts, however many clues: a wrong guess costs one and brings the next
+  // clue, a skip is free, a hint costs one and never the last.
   const [secret, ...others] = answerable;
   const wrongs = (game: career.GameState, n: number) =>
     others.slice(0, n).reduce((state, other) => career.submitGuess(state, other), game);
-  const two = career.createGame(secret, majors.resultsFor(secret.id).slice(0, 2), 'order', majors, 'short')!;
-  const fourIn = wrongs(two, career.MIN_GUESSES - 1);
-  check(
-    fourIn.status === 'playing' && career.guessesLeft(fourIn) === 1,
-    `career-path: a two-clue round ended or miscounted after ${career.MIN_GUESSES - 1} wrong guesses`,
-  );
-  const fiveIn = wrongs(two, career.MIN_GUESSES);
-  check(fiveIn.status === 'lost' && career.record(fiveIn).outcome === 'lost', 'career-path: a two-clue round outlived its guesses');
-  check(
-    career.record(career.giveUp(wrongs(two, 3))).outcome === 'gave-up',
-    'career-path: giving up on the spare guesses was recorded as running out',
-  );
-  const full = career.createGame(secret, majors.resultsFor(secret.id), 'order', majors, 'full')!;
-  if (full.clues.length === career.MAX_CLUES) {
-    check(wrongs(full, career.MAX_CLUES - 1).status === 'playing', 'career-path: a ten-clue round ended early');
-    check(wrongs(full, career.MAX_CLUES).status === 'lost', 'career-path: a ten-clue round outlived its clues');
+  for (const results of [majors.resultsFor(secret.id).slice(0, 1), majors.resultsFor(secret.id)]) {
+    const game = career.createGame(secret, results, 'order', majors, 'hearts')!;
+    const nearly = wrongs(game, LIVES - 1);
+    check(nearly.status === 'playing' && career.heartsLeft(nearly) === 1, `career-path: ${LIVES - 1} wrong guesses on ${results.length} clues left ${career.heartsLeft(nearly)} hearts`);
+    check(nearly.revealed === Math.min(game.clues.length, LIVES), 'career-path: a wrong guess did not bring the next clue');
+    check(career.takeCountryHint(nearly) === nearly, 'career-path: a hint was sold for the last heart');
+    const over = wrongs(game, LIVES);
+    check(over.status === 'lost' && over.revealed === game.clues.length && career.record(over).outcome === 'lost', 'career-path: a round outlived its hearts');
+    check(career.submitGuess(nearly, secret).status === 'won', 'career-path: the last heart cannot win');
+    check(career.record(career.giveUp(nearly)).outcome === 'gave-up', 'career-path: giving up was recorded as running out');
+    let skipped = game;
+    for (let i = 0; i < 20; i++) skipped = career.revealNext(skipped);
+    check(skipped.status === 'playing' && career.heartsLeft(skipped) === LIVES && career.cluesLeft(skipped) === 0, 'career-path: skipping cost a heart or ended the round');
+    const told = career.takeCountryHint(game);
+    check(career.heartsLeft(told) === LIVES - 1 && told.revealed === 1 && career.record(told).r.country === true, 'career-path: the nationality hint is not one heart');
   }
 
   // The teammate hint: offered on a team result showing, never on a solo one,
@@ -303,6 +310,7 @@ if (majors) {
     const at = open.clues.findIndex((_clue, i) => career.canHint(open, i, majors));
     if (at >= 0) {
       const hinted = career.showTeammates(open, at, majors);
+      check(career.heartsLeft(hinted) === LIVES - 1, 'career-path: the teammate hint did not cost a heart');
       check(hinted.hints.length === 1 && career.hintsLeft(hinted) === career.TEAMMATE_HINTS - 1, 'career-path: the hint was not spent');
       check(career.showTeammates(hinted, at, majors) === hinted, 'career-path: one result hinted twice');
       check(career.record(hinted).r.hints?.[0] === at, 'career-path: the hint is not recorded');
@@ -367,13 +375,20 @@ if (teammates && facts) {
   }
   check(early === 0, `who-are-ya random: the top teammate came in the first ${whoAreYa.TOP_HELD_BACK} clues ${early} times`);
 
-  // A two-teammate hand — an event field's short record — still plays five
-  // wrong guesses, and giving up on the spares is not running out.
-  const secret = answerable[0];
-  const two = whoAreYa.createGame(secret, teammates.cluesFor(secret.id, byId).slice(0, 2), 'easy', 'short')!;
+  // Three hearts on any hand, and the two hints: one heart each, never the last.
+  const secret = answerable.find((p) => p.countryName !== null)!;
   const others = roster.players.filter((p) => p.id !== secret.id);
-  const wrongs = (n: number) => others.slice(0, n).reduce((state, p) => whoAreYa.submitGuess(state, p), two);
-  check(wrongs(career.MIN_GUESSES - 1).status === 'playing', 'who-are-ya: a two-clue hand ended before five guesses');
-  check(wrongs(career.MIN_GUESSES).status === 'lost', 'who-are-ya: a two-clue hand outlived five guesses');
-  check(whoAreYa.record(whoAreYa.giveUp(wrongs(3))).outcome === 'gave-up', 'who-are-ya: giving up on the spares read as running out');
+  for (const size of [2, 50]) {
+    const hand = whoAreYa.createGame(secret, teammates.cluesFor(secret.id, byId).slice(0, size), 'random', 'hearts')!;
+    const wrongs = (n: number) => others.slice(0, n).reduce((state, p) => whoAreYa.submitGuess(state, p), hand);
+    check(hand.clues.length <= whoAreYa.MAX_CLUES, `who-are-ya: a hand of ${hand.clues.length}`);
+    check(wrongs(LIVES - 1).status === 'playing' && whoAreYa.heartsLeft(wrongs(LIVES - 1)) === 1, 'who-are-ya: a hand ended before its hearts');
+    check(wrongs(LIVES).status === 'lost', 'who-are-ya: a hand outlived its hearts');
+    check(whoAreYa.record(whoAreYa.giveUp(wrongs(1))).outcome === 'gave-up', 'who-are-ya: giving up read as running out');
+    const both = whoAreYa.takeCountsHint(whoAreYa.takeCountryHint(hand));
+    check(whoAreYa.heartsLeft(both) === 1 && both.revealed === 1 && whoAreYa.showsMatches(both) && !whoAreYa.showsMatches(hand), 'who-are-ya: the hints did not cost a heart each');
+    check(whoAreYa.record(both).r.hints === 2, 'who-are-ya: the hints are not recorded');
+    const one = whoAreYa.takeCountryHint(whoAreYa.submitGuess(hand, others[0]));
+    check(whoAreYa.takeCountsHint(one) === one, 'who-are-ya: a hint was sold for the last heart');
+  }
 }

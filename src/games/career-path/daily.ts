@@ -6,11 +6,10 @@ import { levelPlayers } from '@/games/shared/levels';
 import { createGame, roundOf, type GameState, type Mode } from './engine';
 
 /**
- * The daily builds up, best results last, the way the game opens by default
- * since 14 Oct 2026 (oldest first before; no Career Path daily was served in
- * between, so no kept day changes its label).
+ * The daily reads the career oldest first, the way the game opens by default
+ * since 27 Dec 2026.
  */
-export const DAILY_MODE: Mode = 'random';
+export const DAILY_MODE: Mode = 'order';
 
 type Puzzle = DailyPuzzles['career-path'];
 
@@ -24,7 +23,7 @@ export function dailyPool(roster: Roster, majors: Majors): RosterPlayer[] {
   return levelPlayers(roster, 'medium', majors.eligible);
 }
 
-/** The puzzle on a secret already chosen: its ten clues, drawn and ordered. */
+/** The puzzle on a secret already chosen: its clues, drawn and ordered. */
 export function puzzleFor(secret: RosterPlayer, majors: Majors, seed: string): Puzzle | null {
   const round = createGame(secret, majors.resultsFor(secret.id), DAILY_MODE, majors, seed);
   return round ? { secret: secret.id, clues: round.clues.map((clue) => clue.result.tournament.name) } : null;

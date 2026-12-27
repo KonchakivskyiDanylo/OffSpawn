@@ -103,6 +103,12 @@ export interface Store {
   deepCutBoard(day: string): Promise<DeepCutRun[]>;
   /** Takes an account's name off every board; its dives stay its own. */
   clearDeepCutName(account: string): Promise<void>;
+  /** One Higher or Lower leaderboard, in no order. */
+  higherLowerBoard(category: string, level: string): Promise<HigherLowerScore[]>;
+  /** Keeps a score if it beats the account's best on that board. */
+  keepHigherLower(score: HigherLowerScore): Promise<void>;
+  /** Takes an account off one board, or off all of them. */
+  dropHigherLower(account: string, board?: { category: string; level: string }): Promise<void>;
   /** Player accounts — see accounts.ts. False when the name is taken. */
   addAccount(account: Account): Promise<boolean>;
   account(id: string): Promise<Account | null>;
@@ -110,7 +116,7 @@ export interface Store {
   accountNamed(key: string): Promise<Account | null>;
   /** Replaces an account's record. Its name never changes. */
   saveAccount(account: Account): Promise<void>;
-  /** The account, its sessions, and its name and link on every dive. */
+  /** The account, its sessions, its leaderboard scores, and its name and link on every dive. */
   deleteAccount(id: string): Promise<void>;
   /** A logged-in browser, by the hash of its cookie's token. */
   addSession(token: string, account: string, expires: Date): Promise<void>;
@@ -152,6 +158,17 @@ export interface DeepCutRun {
   rounds: { started: number; pick: string | null; points: number }[];
   /** Taken off the board by the owner: it cannot go back on. */
   removed?: true;
+}
+
+/** An account's best streak in one category and level. */
+export interface HigherLowerScore {
+  account: string;
+  name: string;
+  category: string;
+  level: string;
+  score: number;
+  /** When it was made, ISO: of two level scores the earlier is higher. */
+  at: string;
 }
 
 export interface SocialCounts {
@@ -241,6 +258,14 @@ class PostgresStore implements Store {
         id text primary key,
         name_key text not null unique,
         body jsonb not null
+      );
+      create table if not exists higher_lower_scores (
+        category text not null,
+        level text not null,
+        account text not null references accounts (id) on delete cascade,
+        score integer not null,
+        body jsonb not null,
+        primary key (category, level, account)
       );
       create table if not exists sessions (
         token text primary key,
@@ -471,6 +496,27 @@ class PostgresStore implements Store {
     await this.pool.query(`update deep_cut_runs set body = body || '{"name": null}' where account = $1`, [account]);
   }
 
+  async higherLowerBoard(category: string, level: string): Promise<HigherLowerScore[]> {
+    const { rows } = await this.pool.query('select body from higher_lower_scores where category = $1 and level = $2', [category, level]);
+    return rows.map((row) => row.body);
+  }
+
+  async keepHigherLower(score: HigherLowerScore): Promise<void> {
+    await this.pool.query(
+      `insert into higher_lower_scores (category, level, account, score, body) values ($1, $2, $3, $4, $5)
+       on conflict (category, level, account) do update set score = excluded.score, body = excluded.body
+       where higher_lower_scores.score < excluded.score`,
+      [score.category, score.level, score.account, score.score, score],
+    );
+  }
+
+  async dropHigherLower(account: string, board?: { category: string; level: string }): Promise<void> {
+    await this.pool.query(
+      'delete from higher_lower_scores where account = $1 and ($2::text is null or (category = $2 and level = $3))',
+      [account, board?.category ?? null, board?.level ?? null],
+    );
+  }
+
   async addAccount(account: Account): Promise<boolean> {
     const { rowCount } = await this.pool.query(
       'insert into accounts (id, name_key, body) values ($1, $2, $3) on conflict (name_key) do nothing',
@@ -543,6 +589,8 @@ class FileStore implements Store {
   private tallies = new Map<string, Map<string, number>>();
   /** Deep Cut's dives by id. On disk, one line per save; the last one stands. */
   private dives = new Map<string, DeepCutRun>();
+  /** Higher or Lower's scores by "category|level|account", one small JSON file rewritten whole. */
+  private streaks = new Map<string, HigherLowerScore>();
   /** Accounts by id and sessions by token hash, each one small JSON file rewritten whole. */
   private people = new Map<string, Account>();
   private sessions = new Map<string, { account: string; expires: string }>();
@@ -562,6 +610,7 @@ class FileStore implements Store {
     for (const key of await store.read<Omit<FunnelCount, 'n'>>('funnel')) store.count(key);
     for (const { k, f } of await store.read<{ k: string; f: string }>('counters')) store.tally(k, f);
     for (const run of await store.read<DeepCutRun>('deep-cut-runs')) store.dives.set(run.id, run);
+    store.streaks = new Map(Object.entries((await store.readOne<Record<string, HigherLowerScore>>('higher-lower-scores')) ?? {}));
     store.people = new Map(Object.entries((await store.readOne<Record<string, Account>>('accounts')) ?? {}));
     store.sessions = new Map(Object.entries((await store.readOne<Record<string, { account: string; expires: string }>>('sessions')) ?? {}));
     return store;
@@ -784,6 +833,26 @@ class FileStore implements Store {
     await this.changeDives(account, { name: null });
   }
 
+  private keepStreaks = () => this.writeOne('higher-lower-scores', Object.fromEntries(this.streaks));
+
+  async higherLowerBoard(category: string, level: string): Promise<HigherLowerScore[]> {
+    return [...this.streaks.values()].filter((row) => row.category === category && row.level === level);
+  }
+
+  async keepHigherLower(score: HigherLowerScore): Promise<void> {
+    const key = `${score.category}|${score.level}|${score.account}`;
+    if ((this.streaks.get(key)?.score ?? 0) >= score.score) return;
+    this.streaks.set(key, score);
+    await this.keepStreaks();
+  }
+
+  async dropHigherLower(account: string, board?: { category: string; level: string }): Promise<void> {
+    for (const [key, row] of this.streaks) {
+      if (row.account === account && (!board || (row.category === board.category && row.level === board.level))) this.streaks.delete(key);
+    }
+    await this.keepStreaks();
+  }
+
   private keepPeople = () => this.writeOne('accounts', Object.fromEntries(this.people));
   private keepSessions = () => this.writeOne('sessions', Object.fromEntries(this.sessions));
 
@@ -809,6 +878,7 @@ class FileStore implements Store {
 
   async deleteAccount(id: string): Promise<void> {
     await this.changeDives(id, { name: null, account: null });
+    await this.dropHigherLower(id);
     await this.endSessions(id);
     this.people.delete(id);
     await this.keepPeople();

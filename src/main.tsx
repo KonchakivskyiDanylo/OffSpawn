@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import { installErrorReporting } from './analytics/client';
 import { App } from './App';
+import { installStaleReload } from './lib/stale-build';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import '@fontsource/barlow/latin-500.css';
 import '@fontsource/barlow/latin-ext-500.css';
@@ -18,6 +19,8 @@ import './styles/global.css';
 import './styles/board.css';
 import './styles/fx.css';
 
+// First: a stale tab reloads instead of reporting an error.
+installStaleReload();
 installErrorReporting();
 
 /*

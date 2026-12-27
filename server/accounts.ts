@@ -8,7 +8,8 @@ import type { Account, Store } from './store';
 /**
  * Player accounts (the user, 24 Dec 2026: "if you want to appear in the
  * leaderboard create an account"). Every game plays without one; it exists to
- * put one lasting name, and one dive a day, on Deep Cut's board.
+ * put one lasting name on the leaderboards: one dive a day on Deep Cut's, the
+ * best streaks on Higher or Lower's.
  *
  * A nickname and a password, and no email: there is nothing here that says who
  * someone is, and nothing to send mail with. A recovery code, shown once, is

@@ -1,15 +1,27 @@
 import { ref, type GamePayloads, type Outcome } from '@/analytics/types';
-import { lastGuess } from '@/games/career-path/engine';
+import { livesLeft } from '@/games/shared/lives';
 import type { TeammateClue } from '@/data/liquipedia/teammates';
 import type { RosterPlayer } from '@/data/liquipedia/roster';
 import { makeRng, randInt, shuffle, type Rng } from '@/lib/rng';
 
 /** Pure logic for Who Are Ya? */
 
-/** What the clue list does, not how famous the answer is — that is the difficulty. */
+/**
+ * The clue order. Every round is `random` since 27 Dec 2026: shuffled, with the
+ * tournament counts hidden (the user: "maybe only random with hidden numbers,
+ * I liked it most"). `easy` (fewest first, counts shown) and `hard` (fewest
+ * first, counts hidden) are kept for the challenge links that name them.
+ */
 export type Mode = 'easy' | 'hard' | 'random';
 
-export const MAX_CLUES = 10;
+/** Seven, from ten (the user, 27 Dec 2026: "10 players is too many, the first five don't give enough"). */
+export const MAX_CLUES = 7;
+/**
+ * How far down the list of teammates a hand reaches. The whole fifty used to
+ * be drawn from, so the average clue was the 25th teammate; within the first
+ * eighteen every one is somebody the player has really played with.
+ */
+export const CLUE_REACH = 18;
 /**
  * Teammates a secret player needs before the round is fair.
  *
@@ -27,7 +39,7 @@ export const MIN_CLUES = 3;
  * it is a coin toss. Five majors means there is a career to recognise.
  *
  * Neither minimum applies to an event field, which asks about everyone in it
- * with a teammate at all — a short hand gets `MIN_GUESSES` guesses instead.
+ * with a teammate at all.
  */
 export const MIN_TOURNAMENTS = 5;
 
@@ -51,7 +63,7 @@ export function usableClues(clues: readonly TeammateClue[]): TeammateClue[] {
  *
  * Usually the duo partner, and for a known player the one name that ends the
  * round on sight. A plain shuffle dealt them first one round in ten, and the
- * other nine clues went to waste. Counts shown and hidden already save them
+ * other clues went to waste. Counts shown and hidden already save them
  * for last.
  */
 export const TOP_HELD_BACK = 4;
@@ -76,49 +88,60 @@ export interface GameState {
   gaveUp: boolean;
   /** Whether the country hint has been taken (`takeCountryHint`). */
   countryHint: boolean;
+  /** Whether the tournament counts have been shown by a hint (`takeCountsHint`). */
+  countsHint: boolean;
 }
 
+const hintsTaken = (state: GameState) => Number(state.countryHint) + Number(state.countsHint);
+export const heartsLeft = (state: GameState): number => livesLeft(state, hintsTaken(state));
+
+/** Whether a hint can be paid for: it takes a heart, and never the last one. */
+const canPay = (state: GameState) => state.status === 'playing' && heartsLeft(state) > 1;
+
 /**
- * The country hint: the secret player's flag and country, once a round.
- *
- * First shown by itself halfway through the hand; the user then asked for it
- * as a hint you choose instead (19 Dec 2026: "maybe just add a hint?"). It is
- * paid for like Curveball's: as a skip, so the next teammate comes with it and
- * the round counts one more clue. With every teammate showing there is
- * nothing left to pay with, and it is free. Never offered for a player with
- * no country on record.
+ * The country hint: the secret player's flag and country, once a round, for a
+ * heart. Never offered for a player with no country on record. Until 27 Dec
+ * 2026 it was paid for with a clue instead.
  */
 export function canHintCountry(state: GameState): boolean {
-  return state.status === 'playing' && !state.countryHint && state.secret.countryName !== null;
+  return canPay(state) && !state.countryHint && state.secret.countryName !== null;
 }
 
 export function takeCountryHint(state: GameState): GameState {
-  if (!canHintCountry(state)) return state;
-  return { ...revealNext(state), countryHint: true };
+  return canHintCountry(state) ? { ...state, countryHint: true } : state;
 }
 
-/** Shared-tournament counts are only shown on the first mode. */
-export function showsMatches(mode: Mode): boolean {
-  return mode === 'easy';
+/** The counts hint: how many tournaments each teammate shared with the player, for a heart. */
+export function canHintCounts(state: GameState): boolean {
+  return canPay(state) && !showsMatches(state);
+}
+
+export function takeCountsHint(state: GameState): GameState {
+  return canHintCounts(state) ? { ...state, countsHint: true } : state;
+}
+
+/** Whether the shared-tournament counts are on the clues. */
+export function showsMatches(state: Pick<GameState, 'mode' | 'countsHint'>): boolean {
+  return state.mode === 'easy' || state.countsHint;
 }
 
 /**
- * The ten clues a round is built from, drawn across the whole teammate list.
+ * The clues a round is built from, drawn across the closest teammates.
  *
- * It used to be `clues.slice(0, MAX_CLUES)` — the ten strongest, every time.
+ * It used to be `clues.slice(0, MAX_CLUES)` — the strongest, every time.
  * With `teammates.json` keeping fifty per player that is now a choice rather
  * than the only option, and it was the wrong one: the same secret player dealt
- * the same ten names in the same order every time you met them, so a round was
+ * the same names in the same order every time you met them, so a round was
  * memorable rather than repeatable.
  *
  * The draw keeps the number one teammate — the duo partner is the fact that
- * makes the chain solvable — and takes the other nine one per stratum across
- * everyone else, so a hand looks like 1, 3, 9, 14, 19, 25, 30, 36, 41, 47. That
- * is a spread by construction: you cannot be dealt the ten weakest, and the
- * average clue sits where the average teammate sits.
+ * makes the chain solvable — and takes the other six one per stratum across
+ * the rest of the first `CLUE_REACH`, so a hand looks like 1, 3, 6, 8, 11, 14,
+ * 17: a different one each time, and never the weakest six.
  */
 function draw(clues: readonly TeammateClue[], rng: Rng): TeammateClue[] {
   if (clues.length <= MAX_CLUES) return [...clues];
+  clues = clues.slice(0, CLUE_REACH);
   const picked = [clues[0]];
   const rest = clues.length - 1;
   const bucket = rest / (MAX_CLUES - 1);
@@ -135,7 +158,7 @@ function draw(clues: readonly TeammateClue[], rng: Rng): TeammateClue[] {
  *
  * `clues` must be that player's teammates most-shared first, which is how
  * `Teammates.cluesFor` returns them. Those under `MIN_SHARED` are dropped,
- * and ten are drawn from the rest (see `draw`);
+ * and seven are drawn from the rest (see `draw`);
  * Easy and Hard then walk those backwards so the weakest hint lands first and
  * the strongest last, and Random shuffles — with the top teammate held back
  * (see `TOP_HELD_BACK`).
@@ -170,6 +193,7 @@ export function roundOf(secret: RosterPlayer, ordered: readonly TeammateClue[], 
     status: 'playing',
     gaveUp: false,
     countryHint: false,
+    countsHint: false,
   };
 }
 
@@ -196,11 +220,11 @@ export function submitGuess(state: GameState, guess: RosterPlayer): GameState {
   if (guess.id === state.secret.id) {
     return { ...state, guesses, steps, revealed: state.clues.length, status: 'won' };
   }
-  // Out of clues: a short hand's spare guesses first, then the end.
-  if (state.revealed >= state.clues.length) {
-    return { ...state, guesses, steps, status: lastGuess(state) ? 'lost' : 'playing' };
+  if (heartsLeft({ ...state, steps }) === 0) {
+    return { ...state, guesses, steps, revealed: state.clues.length, status: 'lost' };
   }
-  const revealed = state.revealed + 1;
+  // A wrong guess skips to the next teammate, while there is one.
+  const revealed = Math.min(state.clues.length, state.revealed + 1);
   return { ...state, guesses, steps, revealed, earned: revealed };
 }
 
@@ -233,7 +257,8 @@ export function record(state: GameState): { outcome: Outcome; r: GamePayloads['w
         guess: step.guess ? ref(step.guess) : null,
         correct: step.guess?.id === state.secret.id,
       })),
-      hints: state.countryHint ? 1 : 0,
+      hints: hintsTaken(state),
+      hinted: [...(state.countryHint ? ['country' as const] : []), ...(state.countsHint ? ['counts' as const] : [])],
     },
   };
 }

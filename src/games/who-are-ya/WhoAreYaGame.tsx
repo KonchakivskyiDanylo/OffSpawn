@@ -10,7 +10,7 @@ import { PlayerSearch } from '@/components/PlayerSearch';
 import { PoolSetup } from '@/components/PoolSetup';
 import { SecretCard } from '@/components/SecretCard';
 import { DailyEnd, DailyPending } from '@/components/DailyEnd';
-import { Banner, OptionCard, OptionGrid, Stat } from '@/components/ui';
+import { Banner, Hearts, Stat } from '@/components/ui';
 import { clueGrid, clueResult, snapClues } from '@/daily/clue-round';
 import { option, useChallenge } from '@/lib/challenge';
 import { useDailyRound, usePlayMode } from '@/daily/useDailyRound';
@@ -26,7 +26,7 @@ import { useTeammates } from '@/data/liquipedia/useTeammates';
 import { rotationKey } from '@/games/shared/rotation';
 import { activePool, useEventMode } from '@/games/shared/mode';
 import { dealSecret, poolPlayers, poolScope, resolvePool, usePoolChoice } from '@/games/shared/pool';
-import { guessesLeft, MIN_GUESSES } from '@/games/career-path/engine';
+import { LIVES } from '@/games/shared/lives';
 import { plural } from '@/lib/format';
 import { readLocal, writeLocal } from '@/lib/storage';
 import { getGame } from '@/games/registry';
@@ -38,33 +38,18 @@ import {
   MIN_TOURNAMENTS,
   revealNext,
   takeCountryHint,
+  takeCountsHint,
   showsMatches,
   canHintCountry,
+  canHintCounts,
+  heartsLeft,
   submitGuess,
   type GameState,
-  type Mode,
   record as roundRecord,
   usableClues,
 } from './engine';
 
 const meta = getGame('who-are-ya')!;
-
-/**
- * The three clue orders.
- *
- * Named for what they do rather than Easy/Hard, because the fame difficulty
- * above them already owns those words and two Easys on one screen mean two
- * different things.
- */
-const MODES: { id: Mode; label: string; hint: string }[] = [
-  { id: 'easy', label: 'Counts shown', hint: 'Fewest to most shared tournaments, with each count.' },
-  { id: 'hard', label: 'Counts hidden', hint: 'The same order, no numbers.' },
-  {
-    id: 'random',
-    label: 'Random order',
-    hint: 'Shuffled, no counts. The top teammate is never in the first four.',
-  },
-];
 
 export default function WhoAreYaGame() {
   const { roster, error: rosterError } = useRoster();
@@ -97,7 +82,6 @@ function Game({
 }) {
   const [choice, setChoice] = usePoolChoice();
   const [event] = useEventMode();
-  const [mode, setMode] = useState<Mode>('easy');
   const byId = useMemo(() => new Map(roster.players.map((player) => [player.id, player])), [roster]);
   const [dailyOn, setDailyOn] = usePlayMode('who-are-ya');
   const daily = useDailyRound('who-are-ya', {
@@ -140,8 +124,7 @@ function Game({
    * three-major career is not something anyone can recognise.
    *
    * An event field asks about everyone in it with a teammate at all: a player
-   * who qualified is worth a round however short their record, and a short
-   * hand still gets `MIN_GUESSES` guesses.
+   * who qualified is worth a round however short their record.
    */
   const field = activePool(pools, event);
   const onRoster = useCallback(
@@ -188,8 +171,8 @@ function Game({
     sendStart('who-are-ya', false);
     const dealt = String(Date.now());
     setSeed(dealt);
-    setPractice(createGame(drawn.pick, cluesFor(drawn.pick.id), mode, dealt));
-  }, [players, pools, event, choice, cluesFor, mode, field, clearChallenge]);
+    setPractice(createGame(drawn.pick, cluesFor(drawn.pick.id), 'random', dealt));
+  }, [players, pools, event, choice, cluesFor, field, clearChallenge]);
 
   /**
    * A challenge link deals the friend's round: the same player, clue order and
@@ -202,11 +185,10 @@ function Game({
     if (!challenge || dailyOn || tried.current) return;
     tried.current = true;
     const secret = byId.get(challenge.s);
-    const linkMode = option(challenge, 'mode', ['easy', 'hard', 'random'] as const, 'easy');
+    const linkMode = option(challenge, 'mode', ['easy', 'hard', 'random'] as const, 'random');
     const linkSeed = typeof challenge.o?.seed === 'string' ? challenge.o.seed : challenge.s;
     const round = secret ? createGame(secret, cluesFor(secret.id), linkMode, linkSeed) : null;
     if (!round) return;
-    setMode(linkMode);
     setSeed(linkSeed);
     setChallenged(true);
     sendStart('who-are-ya', false);
@@ -234,22 +216,6 @@ function Game({
             eligible={eligible}
             onStart={start}
             startLabel="Start"
-            extra={
-              <section className="card stack">
-                <div className="card__title">Clue order</div>
-                <OptionGrid>
-                  {MODES.map((option) => (
-                    <OptionCard
-                      key={option.id}
-                      label={option.label}
-                      hint={option.hint}
-                      selected={mode === option.id}
-                      onClick={() => setMode(option.id)}
-                    />
-                  ))}
-                </OptionGrid>
-              </section>
-            }
           />
           {error ? (
             <Banner tone="danger" title="Cannot start">
@@ -269,12 +235,10 @@ function Game({
   const finished = game.status !== 'playing';
   const visible = game.clues.slice(0, game.revealed);
   const guessedIds = new Set(game.guesses.map((p) => p.id));
-  const withMatches = showsMatches(game.mode);
+  const withMatches = showsMatches(game);
   /** The hand's biggest count, so each teammate's bar reads against it. */
   const topCount = Math.max(1, ...game.clues.map((clue) => clue.events));
-  /** A hand shorter than the guesses every round gets — see `MIN_GUESSES`. */
-  const short = game.clues.length < MIN_GUESSES;
-  const left = guessesLeft(game);
+  const hearts = heartsLeft(game);
 
   return (
     <GameShell
@@ -303,8 +267,7 @@ function Game({
         {!dailyOn && challenged ? <ChallengeNote challenge={challenge} done={finished} /> : null}
         <div className="stats">
           <Stat label="Clues used" value={`${finished ? game.earned : game.revealed}/${game.clues.length}`} />
-          <Stat label="Guesses" value={short ? `${game.guesses.length}/${MIN_GUESSES}` : game.guesses.length} />
-          {dailyOn ? null : <Stat label="Order" value={MODES.find((m) => m.id === game.mode)!.label} />}
+          <Stat label="Hearts" value={<Hearts left={hearts} total={LIVES} />} />
         </div>
 
         <section className="card stack">
@@ -315,7 +278,7 @@ function Game({
             dimmed; it does not print a second list of everyone on record.
           */}
           {/* Every teammate's slot on the board from the start, like Career Path's. */}
-          <ol className="board-grid board-grid--five list-reset">
+          <ol className="board-grid board-grid--four list-reset">
             {game.clues.map((clue, index) => {
               if (index >= visible.length) {
                 return (
@@ -367,16 +330,6 @@ function Game({
               <strong>{game.secret.countryName ?? 'no country on record'}</strong>.
             </p>
           ) : null}
-          {short && !finished ? (
-            <p className="tiny faint" style={{ margin: 0 }}>
-              A short list: {plural(game.clues.length, 'teammate')} on record. You still get {MIN_GUESSES}{' '}
-              guesses — the ones after the last clue reveal nothing new.
-            </p>
-          ) : null}
-          <p className="tiny faint">
-            Ranked by tournaments entered together, across every event in the export
-            {game.mode === 'random' ? ', shown in random order.' : ', fewest first.'}
-          </p>
         </section>
 
         {finished ? (
@@ -388,9 +341,7 @@ function Game({
                   ? `Got it after ${plural(game.earned, 'clue')}!`
                   : game.gaveUp
                     ? 'Round over'
-                    : short
-                      ? 'Out of guesses'
-                      : 'Out of clues'
+                    : 'Out of hearts'
               }
             >
               The player was <strong>{game.secret.name}</strong>.
@@ -415,8 +366,10 @@ function Game({
                       ? `Got the player on ${game.earned} of ${game.clues.length} teammates`
                       : game.gaveUp
                         ? `Gave up after ${game.earned} of ${game.clues.length} teammates`
-                        : `Missed the player after all ${game.clues.length} teammates`,
-                    ...(game.countryHint ? ['🌍 with the country hint'] : []),
+                        : `Out of hearts after ${game.earned} of ${game.clues.length} teammates`,
+                    ...(game.countryHint || game.countsHint
+                      ? [`with ${[game.countryHint ? '🌍 country' : '', game.countsHint ? '🔢 tournament counts' : ''].filter(Boolean).join(' and ')} hint`]
+                      : []),
                     ...clueGrid(game),
                   ]}
                   challenge={{
@@ -439,7 +392,6 @@ function Game({
               exclude={guessedIds}
               autoFocus
             />
-            {/* Same pairing as Career Path: take a clue, or stop. */}
             <div className="action-pair">
               <button
                 type="button"
@@ -447,18 +399,23 @@ function Game({
                 onClick={() => setGame(revealNext(game))}
                 disabled={cluesLeft(game) === 0}
               >
-                {cluesLeft(game) > 0
-                  ? `Reveal next teammate (${cluesLeft(game)} left)`
-                  : left > 1
-                    ? `All teammates revealed — ${left} guesses left`
-                    : 'All teammates revealed — last guess!'}
+                {cluesLeft(game) > 0 ? `Skip to the next teammate (${cluesLeft(game)} left)` : 'All teammates revealed'}
               </button>
               <GiveUpButton onGiveUp={() => setGame(giveUp(game))} variant="danger" />
             </div>
-            {canHintCountry(game) ? (
-              <button type="button" className="btn btn--ghost" onClick={() => setGame(takeCountryHint(game))}>
-                🌍 Hint: their country{cluesLeft(game) > 0 ? ' (reveals the next teammate too)' : ''}
-              </button>
+            {canHintCountry(game) || canHintCounts(game) ? (
+              <div className="action-pair">
+                {canHintCountry(game) ? (
+                  <button type="button" className="btn btn--ghost" onClick={() => setGame(takeCountryHint(game))}>
+                    🌍 Their country (−1 ♥)
+                  </button>
+                ) : null}
+                {canHintCounts(game) ? (
+                  <button type="button" className="btn btn--ghost" onClick={() => setGame(takeCountsHint(game))}>
+                    🔢 Tournaments together (−1 ♥)
+                  </button>
+                ) : null}
+              </div>
             ) : null}
           </div>
         )}

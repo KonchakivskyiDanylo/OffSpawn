@@ -37,6 +37,7 @@ export const OUTCOME_LABEL: Record<Outcome, string> = {
 
 const CATEGORY_LABEL: Record<string, string> = {
   earnings: 'Career earnings',
+  yearEarnings: 'Earnings in the year',
   fncsWins: 'FNCS wins',
   fncsFinals: 'FNCS finals',
   age: 'Age',

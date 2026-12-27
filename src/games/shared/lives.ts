@@ -1,0 +1,21 @@
+/**
+ * Hearts, for the games that reveal clues one at a time: Career Path and Ready
+ * Up (the user, 27 Dec 2026: "3 hearts for 5–7 players; skip or guess").
+ *
+ * A wrong guess costs a heart and brings the next clue. Skipping brings the
+ * next clue for free. A hint costs a heart and is refused on the last one, so
+ * taking one never ends a round. The round is lost when the hearts are gone,
+ * not when the clues are: with every clue out, the hearts left are guesses.
+ */
+export const LIVES = 3;
+
+interface HeartRound {
+  secret: { id: string };
+  steps: readonly { guess: { id: string } | null }[];
+}
+
+/** Hearts left, `hints` being how many hints were taken. */
+export function livesLeft(state: HeartRound, hints: number): number {
+  const wrong = state.steps.filter((step) => step.guess !== null && step.guess.id !== state.secret.id).length;
+  return Math.max(0, LIVES - wrong - hints);
+}

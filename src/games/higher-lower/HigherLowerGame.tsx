@@ -10,7 +10,8 @@ import { GiveUpButton } from '@/components/GiveUpButton';
 import { PlayerAvatar } from '@/components/PlayerAvatar';
 import { LevelSetup, type LevelOption } from '@/components/PoolSetup';
 import { Banner, OptionCard, OptionGrid, Stat } from '@/components/ui';
-import { loadFacts, type Facts } from '@/data/liquipedia/facts';
+import type { Facts } from '@/data/liquipedia/facts';
+import { useFacts } from '@/data/liquipedia/useFacts';
 import { useSocials } from '@/data/useSocials';
 import { usePools } from '@/data/liquipedia/usePools';
 import { useRoster } from '@/data/liquipedia/useRoster';
@@ -22,7 +23,9 @@ import { poolPlayers } from '@/games/shared/pool';
 import { option, useChallenge, type Challenge } from '@/lib/challenge';
 import { money, ordinal, playerMoney, plural } from '@/lib/format';
 import { CountryBadge } from '@/components/CountryBadge';
-import { useBestScore, useLocalState } from '@/lib/storage';
+import { readLocal, useBestScore, useLocalState, writeLocal } from '@/lib/storage';
+import { newId } from '@/lib/uuid';
+import { daysBetween, isDayKey } from '@/daily/day';
 import { getGame } from '@/games/registry';
 import {
   CATEGORIES,
@@ -31,6 +34,7 @@ import {
   answerLabel,
   correctAnswer,
   createGame,
+  freshest,
   giveUp,
   hasEqualButton,
   isOffered,
@@ -41,6 +45,7 @@ import {
   withPlacements,
   type Answer,
   type Category,
+  type CategoryMeta,
   type Choice,
   type Contender,
   type Difficulty,
@@ -61,19 +66,28 @@ import {
   truthAt,
   type DailyState,
 } from './daily';
+import { choicesOn, withFame, writeAnswers, type Deal } from './deal';
+import { Leaderboard, type FinishedRun } from './Leaderboard';
+import { sendRunStart, useDeck, type Deck } from './online';
 import './higher-lower.css';
 
 const meta = getGame('higher-lower')!;
 
+/** Runs dealt for each start, of which the one with the fewest players seen lately is played. */
+const SEEDS = 5;
+/** The players of the last few runs in this browser, latest first. */
+const RECENT = 'higher-lower:recent';
+const RECENT_KEPT = 40;
+
 /**
- * The levels, each described by what it does to a run — in the same words as
- * How to play, not the schedule behind them (see the pairing notes in
- * `engine.ts`).
+ * The levels, each described by who it asks about and how fast it closes in —
+ * in the same words as How to play, not the schedule behind them (see the
+ * pairing notes in `engine.ts`).
  */
 const LEVELS: LevelOption<Difficulty>[] = [
-  { id: 'easy', label: '🟢 Easy', hint: 'Gets closer and less known slowly.' },
-  { id: 'medium', label: '🟡 Medium', hint: 'Gets closer and less known sooner.' },
-  { id: 'hard', label: '🔴 Hard', hint: 'Gets closer and less known fast.' },
+  { id: 'easy', label: '🟢 Easy', hint: 'Players most fans know. Gets closer slowly.' },
+  { id: 'medium', label: '🟡 Medium', hint: 'Famous players first, then regulars. Gets closer sooner.' },
+  { id: 'hard', label: '🔴 Hard', hint: 'Famous players first, then some deep cuts. Gets close fast.' },
 ];
 
 function displayValue(player: Contender, category: Category): string {
@@ -104,6 +118,13 @@ function secondaryFact(player: Contender, category: Category): string {
     : plural(player.fncsWins, 'FNCS win');
 }
 
+/** A category card's text; a seasonal one says how long it is still here. */
+function hintFor(item: CategoryMeta, today: string): string {
+  if (!item.until) return item.hint;
+  const left = daysBetween(today, item.until);
+  return `${item.hint} ⏳ ${left <= 0 ? 'Last day today.' : `${plural(left + 1, 'day')} left.`}`;
+}
+
 /**
  * What a challenge link may name on `today`: Mixed, or a category the setup
  * offers on the whole scene — the same list Mixed draws from. Placement is a
@@ -111,9 +132,7 @@ function secondaryFact(player: Contender, category: Category): string {
  * data a link cannot promise is there, and a seasonal one is gone once its
  * season is over.
  */
-function linkable(today: string): Choice[] {
-  return ['mixed', ...mixedCategories(today)];
-}
+const linkable = choicesOn;
 
 /**
  * The run a friend's challenge link names: its seed, category (or Mixed) and
@@ -121,17 +140,31 @@ function linkable(today: string): Choice[] {
  *
  * Each round's challenger — and in Mixed its category — is drawn from the seed
  * and the streak alone (`nextRound`), never from which button was pressed, so
- * the same three deal the same players in the same order for as long as the
- * friend keeps answering right. Null for a link this page cannot deal.
+ * the same link deals the same players in the same order for as long as the
+ * friend keeps answering right. That takes the day it was dealt on too, for how
+ * known everyone was and how past rounds had gone; a link from before 27 Dec
+ * 2026 has none and is dealt as today's. Null for a link this page cannot deal.
  */
 function readChallenge(
   challenge: Challenge | null,
   today: string,
-): { seed: string; category: Choice; level: Difficulty } | null {
+): Deal | null {
   const category = linkable(today).find((id) => id === challenge?.o?.category);
   if (!challenge || !category) return null;
-  return { seed: challenge.s, category, level: option(challenge, 'level', DIFFICULTIES, 'easy') };
+  const day = linkDay(challenge);
+  return {
+    seed: challenge.s,
+    category,
+    level: option(challenge, 'level', DIFFICULTIES, 'easy'),
+    day: day ?? today,
+    rated: day !== null && challenge.o?.rated === true,
+  };
 }
+
+const linkDay = (challenge: Challenge | null): string | null => {
+  const day = challenge?.o?.day;
+  return isDayKey(day) ? day : null;
+};
 
 /** A finished run as its Share button sends it: category, level and streak, then the answers as squares. */
 function shareLines(game: GameState): string[] {
@@ -146,29 +179,50 @@ function shareLines(game: GameState): string[] {
 export default function HigherLowerGame() {
   const { roster, error: loadError } = useRoster();
   const { pools } = usePools();
+  const { facts, error: factsError } = useFacts();
+  const today = useToday();
+  const deck = useDeck(today);
+  // The day the link was dealt on, as it was when the page opened; today's again without one.
+  const { challenge } = useChallenge();
+  const [linked] = useState(() => linkDay(challenge));
+  const linkedDeck = useDeck(linked ?? today);
+  const failed = loadError ?? factsError;
 
-  if (loadError) {
+  if (failed) {
     return (
       <div className="card banner banner--danger">
         <div>
           <div className="banner__title">Player data unavailable</div>
-          <div className="small">{loadError}</div>
+          <div className="small">{failed}</div>
         </div>
       </div>
     );
   }
-  if (!roster) return <div className="card center muted">Loading players…</div>;
-  return <Game roster={roster} pools={pools} />;
+  if (!roster || !facts || !deck || !linkedDeck) return <div className="card center muted">Loading players…</div>;
+  return <Game roster={roster} pools={pools} facts={facts} deck={deck} linkedDeck={linkedDeck} />;
 }
 
-function Game({ roster, pools }: { roster: Roster; pools: Pools | null }) {
+function Game({
+  roster,
+  pools,
+  facts,
+  deck,
+  linkedDeck,
+}: {
+  roster: Roster;
+  pools: Pools | null;
+  facts: Facts;
+  /** What a new run is dealt with. */
+  deck: Deck;
+  /** What the friend's run in the address was dealt with. */
+  linkedDeck: Deck;
+}) {
   const [event] = useEventMode();
   const pool = activePool(pools, event);
   const socials = useSocials();
   const [dailyOn, setDailyOn] = usePlayMode('higher-lower');
   /** The day, for the seasonal category: offered until its `until`, in the setup and in Mixed. */
   const today = useToday();
-  const mix = useMemo(() => mixedCategories(today), [today]);
   // A challenge link opens straight onto the friend's run. Not in event mode,
   // whose runs are over a field the link does not carry, and not while the
   // daily is on, which is the shared round.
@@ -203,7 +257,21 @@ function Game({ roster, pools }: { roster: Roster; pools: Pools | null }) {
    * same either way, so the seed gives the sender's players.
    */
   const [game, setGame] = useState<GameState | null>(() =>
-    challenged ? createGame(roster.players, challenged.category, challenged.level, challenged.seed, false, mix) : null,
+    challenged
+      ? createGame(
+          withFame(roster.players, facts, challenged.day),
+          challenged.category,
+          challenged.level,
+          challenged.seed,
+          false,
+          mixedCategories(challenged.day),
+          challenged.rated ? linkedDeck.rates : null,
+        )
+      : null,
+  );
+  /** What the run on the board was dealt from: what its share link names, and with a token what the leaderboard takes. */
+  const [dealt, setDealt] = useState<{ deal: Deal; token: Promise<string | null> | null } | null>(() =>
+    challenged ? { deal: { ...challenged, rated: challenged.rated && linkedDeck.rates !== null }, token: null } : null,
   );
   // Once: StrictMode runs a mount effect twice on the dev server.
   const adopted = useRef(false);
@@ -258,51 +326,29 @@ function Game({ roster, pools }: { roster: Roster; pools: Pools | null }) {
   const { best, submit: submitBest } = useBestScore(scope);
 
   /**
-   * `facts.json`, fetched the first time FNCS Finals is picked. It is the one
-   * category that needs it, and 577 KB is a lot to charge everyone who came to
-   * play Career Earnings.
-   */
-  const [facts, setFacts] = useState<Facts | null>(null);
-  const [factsFailed, setFactsFailed] = useState(false);
-  useEffect(() => {
-    if (category !== 'fncsFinals' || facts) return;
-    let cancelled = false;
-    loadFacts().then(
-      (loaded) => !cancelled && setFacts(loaded),
-      () => !cancelled && setFactsFailed(true),
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [category, facts]);
-
-  /**
    * The whole roster, or the event's field with its finishes attached. The
    * level narrows it round by round from the top earners down, so nothing is
    * cut from it up front.
    */
   const players = useMemo((): Contender[] => {
     const field = poolPlayers(roster, pools, event);
-    const base = field.length > 0 ? field : roster.players;
+    const base = withFame(field.length > 0 ? field : roster.players, facts, deck.day);
     const counted = base.map((p) => ({
       ...p,
-      ...(facts ? { fncsFinals: facts.of(p.id).fncsApps } : {}),
+      fncsFinals: facts.of(p.id).fncsApps,
       ...(socials ? { twitch: socials.of('twitch', p) ?? undefined, youtube: socials.of('youtube', p) ?? undefined } : {}),
     }));
     return withPlacements(counted, pool?.placements);
-  }, [roster, pools, event, facts, pool, socials]);
+  }, [roster, pools, event, facts, deck.day, pool, socials]);
 
   const start = useCallback(() => {
-    if (category === 'fncsFinals' && !facts) {
-      setError(
-        factsFailed
-          ? 'FNCS finals come from facts.json, which could not be loaded.'
-          : 'Still loading the FNCS finals — try again in a moment.',
-      );
-      return;
-    }
     // A field takes its regions in turn; the whole scene has no such promise.
-    const created = createGame(players, category, difficulty, undefined, Boolean(pools?.get(event)), mix);
+    const spread = Boolean(pools?.get(event));
+    const created = freshest(
+      Array.from({ length: SEEDS }, newId),
+      (seed) => createGame(players, category, difficulty, seed, spread, mixedCategories(deck.day), deck.rates),
+      readLocal<string[]>(RECENT, []),
+    );
     if (!created) {
       setError('Not enough players in this field have that value on record.');
       return;
@@ -311,8 +357,11 @@ function Game({ roster, pools }: { roster: Roster; pools: Pools | null }) {
     // A run of their own: the friend's link stops applying.
     clear();
     sendStart('higher-lower', false);
+    const deal: Deal = { seed: created.seed, category, level: difficulty, day: deck.day, rated: deck.rates !== null };
+    // A field's run is not the whole scene's, which is what the boards compare.
+    setDealt({ deal, token: event || !choicesOn(deck.day).includes(category) ? null : sendRunStart(deal) });
     setGame(created);
-  }, [players, category, difficulty, pools, event, facts, factsFailed, clear, mix]);
+  }, [players, category, difficulty, pools, event, deck, clear]);
 
   // Reveal the answer for a beat, then slide to the next pair.
   useEffect(() => {
@@ -322,8 +371,16 @@ function Game({ roster, pools }: { roster: Roster; pools: Pools | null }) {
   }, [game?.status, game?.challenger.id]);
 
   useEffect(() => {
-    if (game && (game.status === 'gameover' || game.status === 'cleared')) submitBest(game.score);
+    if (!game || (game.status !== 'gameover' && game.status !== 'cleared')) return;
+    submitBest(game.score);
+    const recent = readLocal<string[]>(RECENT, []).filter((id) => !game.shown.has(id));
+    writeLocal(RECENT, [...[...game.shown].reverse(), ...recent].slice(0, RECENT_KEPT));
   }, [game, submitBest]);
+
+  const run = useMemo((): FinishedRun | null => {
+    if (!game || !dealt?.token || (game.status !== 'gameover' && game.status !== 'cleared')) return null;
+    return { deal: dealt.deal, token: dealt.token, answers: writeAnswers(game.history.map((pair) => pair.answer)) };
+  }, [game, dealt]);
 
   const answer = (choiceMade: Answer) =>
     setGame((prev) => (prev ? submitAnswer(prev, choiceMade) : prev));
@@ -398,7 +455,7 @@ function Game({ roster, pools }: { roster: Roster; pools: Pools | null }) {
                       <OptionCard
                         key={item.id}
                         label={item.label}
-                        hint={waiting ? 'Where each player finished. Opens once the results are in.' : item.hint}
+                        hint={waiting ? 'Where each player finished. Opens once the results are in.' : hintFor(item, today)}
                         selected={category === item.id}
                         disabled={waiting}
                         onClick={() => setCategory(item.id)}
@@ -425,6 +482,7 @@ function Game({ roster, pools }: { roster: Roster; pools: Pools | null }) {
             </Banner>
           ) : null}
           <p className="tiny faint center">Endless mode · one mistake ends the run</p>
+          {!event && linkable(today).includes(category) ? <Leaderboard category={category} level={difficulty} /> : null}
         </div>
       ) : (
         <Board
@@ -432,6 +490,8 @@ function Game({ roster, pools }: { roster: Roster; pools: Pools | null }) {
           best={best}
           eventLabel={pool?.label ?? null}
           challenge={challenged ? challenge : null}
+          deal={dealt?.deal ?? null}
+          run={run}
           linkable={!event && linkable(today).includes(game.mixed ? 'mixed' : game.category)}
           onAnswer={answer}
           onRestart={start}
@@ -447,6 +507,8 @@ function Board({
   best,
   eventLabel,
   challenge,
+  deal,
+  run,
   linkable,
   onAnswer,
   onRestart,
@@ -458,6 +520,9 @@ function Board({
   eventLabel: string | null;
   /** The friend's challenge this run was opened from, if it was. */
   challenge: Challenge | null;
+  deal: Deal | null;
+  /** The run once it is over, when it counts for the leaderboard. */
+  run: FinishedRun | null;
   /** Whether a link can deal this run again: not one over an event field, which the link does not carry. */
   linkable: boolean;
   onAnswer: (answer: Answer) => void;
@@ -528,16 +593,16 @@ function Board({
             </Banner>
           )}
           <ChallengeNote challenge={challenge} done />
-          {/* The link is the seed, category and level: the friend gets the same players in the same order. */}
+          {/* The link is the seed, category, level and day: the friend gets the same players in the same order. */}
           <ShareRound
             game={meta}
             lines={shareLines(game)}
             challenge={
-              linkable
+              linkable && deal
                 ? {
-                    s: game.seed,
+                    s: deal.seed,
                     // In Mixed the seed draws the categories too.
-                    o: { category: game.mixed ? 'mixed' : game.category, level: game.difficulty },
+                    o: { category: deal.category, level: deal.level, day: deal.day, rated: deal.rated },
                     b: `a streak of ${game.score}`,
                   }
                 : null
@@ -546,6 +611,8 @@ function Board({
           <button type="button" className="btn btn--primary btn--lg btn--block" onClick={onRestart}>
             Play again
           </button>
+          {run ? <Leaderboard category={run.deal.category} level={run.deal.level} run={run} /> : null}
+          {challenge ? <p className="tiny faint center">A friend’s run does not count for the leaderboard.</p> : null}
         </div>
       ) : (
         <div className="stack-sm">

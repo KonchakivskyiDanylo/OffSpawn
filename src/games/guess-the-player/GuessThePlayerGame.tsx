@@ -11,15 +11,16 @@ import { PoolSetup } from '@/components/PoolSetup';
 import { ChallengeNote, ShareRound } from '@/components/ShareRound';
 import { Banner, Hearts, OptionCard, OptionGrid, Stat } from '@/components/ui';
 import type { Facts } from '@/data/liquipedia/facts';
+import type { Majors } from '@/data/liquipedia/majors';
 import type { Pools } from '@/data/liquipedia/pools';
 import type { Roster, RosterPlayer } from '@/data/liquipedia/roster';
-import type { Teammates } from '@/data/liquipedia/teammates';
 import { useFacts } from '@/data/liquipedia/useFacts';
+import { useMajors } from '@/data/liquipedia/useMajors';
 import { usePools } from '@/data/liquipedia/usePools';
 import { useRoster } from '@/data/liquipedia/useRoster';
-import { useTeammates } from '@/data/liquipedia/useTeammates';
 import type { Socials } from '@/data/socials';
 import { useSocials } from '@/data/useSocials';
+import { linked, teammateGraph } from '@/games/link-up/engine';
 import { rotationKey } from '@/games/shared/rotation';
 import { activePool, useEventMode } from '@/games/shared/mode';
 import { dealSecret, poolPlayers, poolScope, resolvePool, usePoolChoice } from '@/games/shared/pool';
@@ -35,7 +36,6 @@ import {
   livesLeft,
   MAX_GUESSES,
   submitGuess,
-  TOGETHER_MIN,
   type AttributeResult,
   type Extras,
   type FeedbackMode,
@@ -55,7 +55,7 @@ const COLUMNS: { key: string; label: string }[] = [
   { key: 'earnings', label: 'Earnings' },
   { key: 'fncsWins', label: 'FNCS wins' },
   { key: 'fncsFinals', label: 'FNCS finals' },
-  { key: 'together', label: 'Together' },
+  { key: 'together', label: 'Major together' },
   { key: 'twitch', label: 'Twitch' },
 ];
 
@@ -90,10 +90,11 @@ function shareLines(game: GameState): string[] {
   ];
 }
 
-function extrasFrom(facts: Facts | null, teammates: Teammates | null, socials: Socials | null): Extras {
+function extrasFrom(roster: Roster | null, facts: Facts | null, majors: Majors | null, socials: Socials | null): Extras {
+  const teams = roster && majors ? teammateGraph(majors, roster) : null;
   return {
     fncsFinals: facts ? (id) => facts.of(id).fncsApps : undefined,
-    together: teammates ? (a, b) => teammates.together(a, b) : undefined,
+    together: teams ? (a, b) => linked(teams, a, b) : undefined,
     twitch: socials?.has('twitch') ? (id) => socials.of('twitch', id) : undefined,
   };
 }
@@ -107,10 +108,10 @@ export default function GuessThePlayerGame() {
    * not at all. Start waits for each to either arrive or fail.
    */
   const { facts, error: factsError } = useFacts();
-  const { teammates, error: teammatesError } = useTeammates();
+  const { majors, error: majorsError } = useMajors();
   const socials = useSocials();
-  const settled = Boolean((facts || factsError) && (teammates || teammatesError) && socials);
-  const extras = useMemo(() => extrasFrom(facts, teammates, socials), [facts, teammates, socials]);
+  const settled = Boolean((facts || factsError) && (majors || majorsError) && socials);
+  const extras = useMemo(() => extrasFrom(roster, facts, majors, socials), [roster, facts, majors, socials]);
 
   return (
     <LiquipediaGate error={error} ready={Boolean(roster)}>
@@ -311,7 +312,8 @@ function Game({
           </div>
         ) : null}
 
-        {game.rows.length > 0 ? (
+        {/* The secret player's own row stands in until the first guess, so the columns explain themselves. */}
+        {game.rows.length > 0 || !finished ? (
           <div className="scroll-x">
             <div
               className="gp-table"
@@ -325,17 +327,16 @@ function Game({
                   {column.label}
                 </div>
               ))}
+              {game.rows.length === 0 ? <SecretRow attributes={attributes} /> : null}
               {game.rows.map((row) => (
                 <Row key={row.player.id} player={row.player} attributes={row.attributes} />
               ))}
             </div>
           </div>
-        ) : (
-          <p className="center muted small">
-            Guess any player to compare them with the secret one — where they are from, how old,
-            what they have earned and won, and whether the two have played together.
-          </p>
-        )}
+        ) : null}
+        {game.rows.length === 0 && !finished ? (
+          <p className="center muted small">Start with anyone you know. Every guess is compared with the secret player.</p>
+        ) : null}
 
         {finished ? (
           <div className="stack">
@@ -388,12 +389,31 @@ function Game({
               ? 'Exact mode: age and the FNCS counts show no arrows — they either match or they do not. Career earnings still show direction.'
               : 'Direction mode: ▲ means the secret player is higher, ▼ means lower.'}
             {game.extras.together
-              ? ` Together turns green when your guess and the secret player have entered ${TOGETHER_MIN} or more tournaments as teammates.`
+              ? ' Major together turns green when your guess and the secret player were on the same team at one major or more.'
               : ''}
           </p>
         </section>
       </div>
     </GameShell>
+  );
+}
+
+/** The board before the first guess: the secret player, every column still a question. */
+function SecretRow({ attributes }: { attributes: number }) {
+  return (
+    <>
+      <div className="gp-cell gp-cell--player gp-cell--secret">
+        <span className="gp-secret" aria-hidden="true">
+          ?
+        </span>
+        <span className="bold">Secret player</span>
+      </div>
+      {Array.from({ length: attributes }, (_, index) => (
+        <div key={index} className="gp-cell gp-cell--secret">
+          ?
+        </div>
+      ))}
+    </>
   );
 }
 

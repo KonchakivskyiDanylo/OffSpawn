@@ -21,7 +21,11 @@ export function Account() {
           <Link to={`/game/${getGame('deep-cut')?.slug}`} className="link">
             Deep Cut
           </Link>{' '}
-          leaderboard. Streaks and best scores stay in this browser either way.
+          and{' '}
+          <Link to={`/game/${getGame('higher-lower')?.slug}`} className="link">
+            Higher or Lower
+          </Link>{' '}
+          leaderboards. Streaks and best scores stay in this browser either way.
         </p>
       </div>
       {name === undefined ? (

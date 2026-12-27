@@ -117,10 +117,10 @@ export interface ClueRoundPayload {
 export interface GamePayloads {
   wordle: { secret: Ref; guesses: number };
   'guess-the-player': { secret: Ref; guesses: Ref[] };
-  /** `hints`: the clues, by index, whose teammates a hint showed. Absent from rounds recorded before 31 Oct 2026. */
-  'career-path': { secret: Ref; clues: Ref[]; steps: Step[]; hints?: number[] };
-  /** `hints`: 1 when the country hint was taken (from 19 Dec 2026; absent before). It also shows as a skip in `steps`. */
-  'who-are-ya': { secret: Ref; clues: Ref[]; steps: Step[]; hints?: number };
+  /** `hints`: the clues, by index, whose teammates a hint showed. Absent from rounds recorded before 31 Oct 2026. `country`: the nationality hint was taken (from 27 Dec 2026). */
+  'career-path': { secret: Ref; clues: Ref[]; steps: Step[]; hints?: number[]; country?: true };
+  /** `hints`: how many were taken (from 19 Dec 2026; absent before), `hinted`: which (from 27 Dec 2026; before it was always the country, and also a skip in `steps`). */
+  'who-are-ya': { secret: Ref; clues: Ref[]; steps: Step[]; hints?: number; hinted?: ('country' | 'counts')[] };
   tenaball: {
     board: Ref;
     /** Every answer on the board, found or not — per-answer hit rates need both. */

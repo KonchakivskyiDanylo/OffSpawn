@@ -4,7 +4,8 @@ import { dealSecret, DEFAULT_POOL, RANDOM_MIX, resolvePool, type PoolChoice } fr
 import { pickFresh, type PuzzleStatus } from '@/games/shared/progress';
 import { buildCriteria as buildListCriteria } from '@/games/list/criteria';
 import * as gtp from '@/games/guess-the-player/engine';
-import { check, facts as factsFile, notes, orgs, pools, roster, skipped, teammates as teammatesFile } from './setup';
+import { linked, teammateGraph } from '@/games/link-up/engine';
+import { check, facts as factsFile, majors, notes, orgs, pools, roster, skipped, teammates as teammatesFile } from './setup';
 
 // Named again here: a null check on an import does not reach into a callback.
 const facts = factsFile;
@@ -16,11 +17,12 @@ const teammates = teammatesFile;
   check(pool.length > 0, 'guess-the-player: nobody is answerable');
   notes.push(`guess-the-player: ${pool.length} answerable`);
 
+  const teams = majors ? teammateGraph(majors, roster) : null;
   const extras: gtp.Extras = {
     fncsFinals: facts ? (id) => facts.of(id).fncsApps : undefined,
-    together: teammates ? (a, b) => teammates.together(a, b) : undefined,
+    together: teams ? (a, b) => linked(teams, a, b) : undefined,
   };
-  const columns = 6 + (facts ? 1 : 0) + (teammates ? 1 : 0);
+  const columns = 6 + (facts ? 1 : 0) + (teams ? 1 : 0);
 
   for (const mode of ['exact', 'direction'] as const) {
     const drawn = deal(pool, [], `gtp-${mode}`);
@@ -42,8 +44,8 @@ const teammates = teammatesFile;
     );
   }
 
-  // Played together: a duo that has entered 100+ events is green both ways, a
-  // pair that never has is red — and nothing is ever amber any more.
+  // Major together: a duo that has played majors is green both ways, a pair
+  // that never played at all is red — and nothing is ever amber any more.
   if (teammates) {
     const peterbot = pool.find((p) => p.name === 'Peterbot');
     const pollo = pool.find((p) => p.name === 'Pollo');
@@ -54,6 +56,7 @@ const teammates = teammatesFile;
       check(cell(pollo, peterbot)?.state === 'hit', 'guess-the-player: Pollo is not green on Peterbot');
       check(cell(peterbot, pollo)?.state === 'hit', 'guess-the-player: Peterbot is not green on Pollo');
       const stranger = pool.find((p) => teammates.together(p.id, peterbot.id) === 0 && p.id !== peterbot.id);
+      check(cell(pollo, peterbot)?.display === 'Yes', 'guess-the-player: Pollo on Peterbot is not a plain yes');
       if (stranger) {
         check(cell(stranger, peterbot)?.state === 'miss', `guess-the-player: ${stranger.name} is green on Peterbot`);
       }

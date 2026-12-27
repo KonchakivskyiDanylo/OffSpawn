@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { Link, Navigate, useParams } from 'react-router-dom';
-import type { BoardRow, ClueRow, Count, Dashboard, SecretRow, Traffic } from '@/analytics/aggregate';
+import type { BoardRow, ClueRow, Count, Dashboard, SecretRow, Traffic, WordleMode } from '@/analytics/aggregate';
 import { GAME_IDS, type GameId } from '@/analytics/types';
 import type { Pools } from '@/data/liquipedia/pools';
 import { getGame } from '@/games/registry';
@@ -117,7 +117,12 @@ function Detail({ game, data, text }: { game: GameId; data: Dashboard; text: str
   const has = (...names: string[]) => names.some((name) => matchesText(name, text));
   switch (game) {
     case 'wordle':
-      return <Secrets rows={data.wordle.filter((row) => has(row.name))} />;
+      return (
+        <div className="stack">
+          <WordleModes rows={data.wordleModes} />
+          <Secrets rows={data.wordle.filter((row) => has(row.name))} />
+        </div>
+      );
     case 'guess-the-player':
       return <Secrets rows={data.guessThePlayer.filter((row) => has(row.name))} />;
     case 'career-path':
@@ -175,6 +180,31 @@ const counts = (items: Count[]) => items.map((item) => `${item.label} ${item.cou
 function PlayerLink({ id, name }: { id: string; name: string }) {
   const { search } = useScope();
   return <Link to={{ pathname: `/analytics/players/${encodeURIComponent(id)}`, search: `?${search}` }}>{name}</Link>;
+}
+
+const WORDLE_MODE: Record<string, string> = {
+  random: 'Random',
+  anything: 'Choose: any guess allowed',
+  'names-only': 'Choose: player names only',
+  daily: 'Daily',
+  event: 'Event mode',
+  challenge: 'A friend’s challenge',
+};
+
+/** Fortnitedle's kinds of round side by side, so guessing anything can be told from player names only. */
+function WordleModes({ rows }: { rows: WordleMode[] }) {
+  return (
+    <DataTable
+      columns={[
+        { head: 'Guesses allowed', cell: (row) => WORDLE_MODE[row.mode] ?? words(row.mode) },
+        { head: 'Plays', cell: (row) => row.plays, sort: (row) => row.plays, align: 'right' },
+        { head: 'Solved', cell: (row) => pct(row.solved, row.plays), sort: (row) => row.solved / row.plays, align: 'right' },
+        { head: 'Gave up', cell: (row) => pct(row.gaveUp, row.plays), sort: (row) => row.gaveUp / row.plays, align: 'right' },
+        { head: 'Avg guesses when solved', cell: (row) => row.avgGuesses ?? '—', sort: (row) => row.avgGuesses ?? 99, align: 'right' },
+      ]}
+      rows={rows}
+    />
+  );
 }
 
 function Secrets({ rows }: { rows: SecretRow[] }) {

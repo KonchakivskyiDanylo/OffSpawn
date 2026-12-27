@@ -134,6 +134,17 @@ export interface SecretRow {
   avgGuesses: number | null;
 }
 
+/** Fortnitedle: the rounds of one kind. */
+export interface WordleMode {
+  /** `anything` and `names-only` under Choose; `random`, `daily`, `event` and `challenge` for the rest. */
+  mode: string;
+  plays: number;
+  solved: number;
+  gaveUp: number;
+  /** Over solved rounds only. */
+  avgGuesses: number | null;
+}
+
 /** Career Path and Who Are Ya: the same, plus which clue did it. */
 export interface ClueRow extends SecretRow {
   /** Over solved rounds: how many clues were showing. */
@@ -361,6 +372,7 @@ export interface Dashboard {
   options: { events: string[]; regions: string[]; difficulty: string[]; level: string[] };
   games: GameOverview[];
   wordle: SecretRow[];
+  wordleModes: WordleMode[];
   guessThePlayer: SecretRow[];
   careerPath: ClueRow[];
   whoAreYa: ClueRow[];

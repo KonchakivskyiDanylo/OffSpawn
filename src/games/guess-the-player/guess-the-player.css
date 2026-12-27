@@ -54,6 +54,29 @@
   color: var(--text-faint);
 }
 
+/* Before the first guess: dashed with a ?, like every unrevealed slot on the site. */
+.gp-cell--secret {
+  border-style: dashed;
+  border-color: var(--border-strong);
+  background: transparent;
+  color: var(--text-faint);
+}
+.gp-cell--secret.gp-cell--player {
+  text-align: left;
+  color: var(--text);
+}
+.gp-secret {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--surface-3);
+  color: var(--primary);
+}
+
 .gp-arrow {
   font-size: 0.7rem;
   opacity: 0.9;

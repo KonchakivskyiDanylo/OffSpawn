@@ -29,6 +29,8 @@ import { loadRoster } from '@/data/liquipedia/roster';
 import { answersFor } from '@/games/deep-cut/engine';
 import { SECONDS } from '@/games/deep-cut/play';
 import { questionsFor, ROUNDS } from '@/games/deep-cut/questions';
+import { withFame, writeAnswers, type Deal } from '@/games/higher-lower/deal';
+import * as hl from '@/games/higher-lower/engine';
 import { answerRound, boardFor } from '../server/deep-cut';
 import type { DeepCutRun, Store } from '../server/store';
 import { gamesOn, LIVE_DAILY, type DailySet } from '@/daily/types';
@@ -384,6 +386,60 @@ try {
     check((await request(`/api/admin/deep-cut/${today}`)).status === 401, 'deep cut: the owner\'s board answered without a login');
   }
 
+  // ---- Higher or Lower: a run is dealt again and played through for its score.
+  {
+    type Ranks = { players: number; rows: { rank: number; name: string; score: number; you?: true }[]; run: { score: number; rank: number } | null };
+    const [roster, facts] = await Promise.all([loadRoster(), loadFacts()]);
+    const players = withFame(roster.players, facts, today);
+    const go = (part: string, body: object, cookie = '') => post(`/api/higher-lower/${part}`, body, cookie);
+    const ranks = async (query = 'category=earnings&level=easy', cookie = '') => await request(`/api/higher-lower/board?${query}`, {}, cookie);
+    const run = (n: number, streak: number) => {
+      const deal: Deal = { seed: `00000000-0000-4000-9000-${String(n).padStart(12, '0')}`, category: 'earnings', level: 'easy', day: today, rated: false };
+      let state = hl.createGame(players, 'earnings', 'easy', deal.seed, false, hl.mixedCategories(today))!;
+      const answers: hl.Answer[] = [];
+      for (let i = 0; i < streak; i++) {
+        answers.push(hl.correctAnswer(state));
+        state = hl.nextRound(hl.submitAnswer(state, answers[i]));
+      }
+      answers.push(hl.correctAnswer(state) === 'higher' ? 'lower' : 'higher');
+      return { deal, answers: writeAnswers(answers) };
+    };
+    const rates = await request(`/api/higher-lower/rates/${today}`);
+    check(rates.status === 200 && Array.isArray((rates.body as { pairs?: unknown }).pairs), `higher-lower: the day's rates gave ${rates.status}`);
+    for (const day of [addDays(today, 1), '2020-01-01']) check((await request(`/api/higher-lower/rates/${day}`)).status === 404, `higher-lower: rates for ${day}`);
+
+    const ann = (await account('/signup', { name: 'Ann', password: 'ann password' })).setCookie.split(';')[0];
+    const bob = (await account('/signup', { name: 'Bob', password: 'bob password' })).setCookie.split(';')[0];
+    const [two, one] = [run(1, 2), run(2, 1)];
+    const tokens = await Promise.all([two, one].map(async ({ deal }) => ((await go('start', deal)).body as { token: string }).token));
+    check((await go('finish', { ...two.deal, token: tokens[0], answers: two.answers }, ann)).status === 409, 'higher-lower: a run faster than it can be played was taken');
+    await new Promise((resolve) => setTimeout(resolve, 2_200));
+    const guest = (await go('finish', { ...two.deal, token: tokens[0], answers: two.answers })).body as Ranks;
+    check(guest.players === 0 && guest.run?.score === 2 && guest.run.rank === 1, `higher-lower: a run with no account reads ${JSON.stringify(guest)}`);
+    for (const [what, body] of [
+      ['another seed', { ...two.deal, seed: one.deal.seed }],
+      ['another level', { ...two.deal, level: 'hard' }],
+    ] as const) {
+      check((await go('finish', { ...body, token: tokens[0], answers: two.answers }, ann)).status === 403, `higher-lower: a start was used for ${what}`);
+    }
+    check((await go('finish', { ...two.deal, token: tokens[0], answers: `${two.answers}h` }, ann)).status === 409, 'higher-lower: answers past the end were taken');
+    const kept = (await go('finish', { ...two.deal, token: tokens[0], answers: two.answers }, ann)).body as Ranks;
+    check(kept.rows[0]?.name === 'Ann' && kept.rows[0].score === 2 && kept.rows[0].you === true, `higher-lower: a run did not get on the board: ${JSON.stringify(kept)}`);
+    await go('finish', { ...one.deal, token: tokens[1], answers: one.answers }, ann);
+    await go('finish', { ...one.deal, token: tokens[1], answers: one.answers }, bob);
+    const board = (await ranks()).body as Ranks;
+    check(board.rows.map((r) => `${r.rank}${r.name}${r.score}`).join() === '1Ann2,2Bob1' && !JSON.stringify(board).includes('"you":true'), `higher-lower: the board reads ${JSON.stringify(board)}`);
+    check(((await ranks('category=earnings&level=hard')).body as Ranks).players === 0, 'higher-lower: one level shows on another');
+    check((await ranks('category=nope&level=easy')).status === 400, 'higher-lower: a board that does not exist was read');
+    check((await go('start', { ...two.deal, day: addDays(today, -3) })).status === 400, 'higher-lower: a run started on a closed day');
+    check((await go('leave', { category: 'earnings', level: 'easy' })).status === 401, 'higher-lower: left a board without an account');
+    check(((await go('leave', { category: 'earnings', level: 'easy' }, bob)).body as Ranks).players === 1, 'higher-lower: a score could not be taken off');
+    check((await account('', { password: 'ann password' }, ann, 'DELETE')).status === 204 && ((await ranks()).body as Ranks).players === 0, 'higher-lower: a deleted account is still on the board');
+    await go('finish', { ...one.deal, token: tokens[1], answers: one.answers }, bob);
+    check((await request('/api/admin/higher-lower?category=earnings&level=easy')).status === 401, "higher-lower: the owner's board answered without a login");
+    check((await request('/api/settings/higher-lower-secret')).status === 404, 'higher-lower: the signing key can be read');
+  }
+
   // ---- LiquipediaDB's webhook: the secret is the path, and only the Fortnite
   // wiki's main namespace is kept (a move out of it counts).
   const ping = { page: 'Peterbot', namespace: 0, wiki: 'fortnite', event: 'edit' };
@@ -421,6 +477,14 @@ try {
   const ban = await request(boardRoute, { method: 'DELETE', body: JSON.stringify({ name: 'Kim 1', ban: true }) }, cookie);
   check(ban.status === 200 && (ban.body as { players: number }).players === 0, 'deep cut: a ban left the name up');
   check((await joinAs(kimNow, 5)) === 403, 'deep cut: a banned account joined with another dive');
+  // The same on Higher or Lower's: Bob, banned there, is off it.
+  {
+    const query = '/api/admin/higher-lower?category=earnings&level=easy';
+    const names = async () => ((await request(query, {}, cookie)).body as { rows: { name: string }[] }).rows.map((row) => row.name).join();
+    check((await names()) === 'Bob', `higher-lower: the owner's board reads ${await names()}`);
+    const off = await request('/api/admin/higher-lower', { method: 'DELETE', body: JSON.stringify({ category: 'earnings', level: 'easy', name: 'Bob', ban: true }) }, cookie);
+    check(off.status === 204 && (await names()) === '', 'higher-lower: a ban left the name up');
+  }
   // Somebody has to be left for the restart below.
   const lastOne = await account('/signup', { name: 'Last One', password: 'last password' });
   check((await joinAs(lastOne.setCookie.split(';')[0], 5)) === 200, 'deep cut: a freed dive could not join');

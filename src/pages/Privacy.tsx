@@ -36,7 +36,7 @@ export function Privacy() {
         <div className="card__title">The short version</div>
         <ul className="small stack-sm" style={{ margin: 0, paddingLeft: 18 }}>
           <li>No ads, no tracking cookies, nothing loaded from other sites. You can play everything without an account.</li>
-          <li>Your results and streaks stay in your browser. Deep Cut’s leaderboard shows your nickname only if you create an account.</li>
+          <li>Your results and streaks stay in your browser. The leaderboards show your nickname only if you create an account.</li>
           <li>The site counts which games are opened, started and finished, and how rounds went — without knowing who you are.</li>
         </ul>
       </section>
@@ -80,12 +80,22 @@ export function Privacy() {
       </section>
 
       <section className="card stack-sm">
+        <div className="card__title">Higher or Lower’s leaderboards</div>
+        <p className="small">
+          When a run ends, the site is sent your answers and plays the run through again to check the score. If you are
+          logged in and it is your best in that category and level, your nickname and the score go on its leaderboard,
+          where anyone can see them. If you are not logged in, nothing is kept for it. You can take a score off again
+          under the leaderboard.
+        </p>
+      </section>
+
+      <section className="card stack-sm">
         <div className="card__title">Accounts</div>
         <p className="small">
           An account is a nickname, a password and a recovery code. The site asks for no email and no real name;
           please do not use yours as a nickname. The password and the code are kept only in scrambled form, so
-          nobody can read them, us included. With your account the site keeps the day it was made and which
-          Deep Cut dives are yours. Nothing else you play is tied to it.
+          nobody can read them, us included. With your account the site keeps the day it was made, which
+          Deep Cut dives are yours and your best Higher or Lower scores. Nothing else you play is tied to it.
         </p>
         <p className="small">
           Logging in stores one cookie, which only keeps you logged in, for up to 180 days or until you log out.

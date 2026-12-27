@@ -1,6 +1,7 @@
 import { ref, type GamePayloads, type Outcome } from '@/analytics/types';
 import type { MajorResult } from '@/data/liquipedia/majors';
 import type { FameTier, RosterPlayer } from '@/data/liquipedia/roster';
+import { livesLeft } from '@/games/shared/lives';
 import { ordinal } from '@/lib/format';
 import { makeRng, type Rng } from '@/lib/rng';
 
@@ -9,19 +10,8 @@ import { makeRng, type Rng } from '@/lib/rng';
 /** Order reads the career oldest first; Random builds up, least telling result first. */
 export type Mode = 'order' | 'random';
 
-/** Clues in a round. Ten is enough for an arc and short enough to read. */
-export const MAX_CLUES = 10;
-
-/**
- * Guesses a round always gets, however short the hand — here and in Who Are Ya.
- *
- * A round has one guess per clue, which was all it needed while every answer
- * had five majors or more. An event field asks about anyone in it with a major
- * at all, and a two-major career would have been two guesses. So a hand
- * shorter than this makes the difference up after its last clue: guesses that
- * reveal nothing new, until five have been made.
- */
-export const MIN_GUESSES = 5;
+/** Clues in a round: eight, from ten (the user, 27 Dec 2026: "reduce to 7-8"). */
+export const MAX_CLUES = 8;
 
 export interface Clue {
   result: MajorResult;
@@ -51,13 +41,10 @@ export interface GameState {
   steps: { clue: number; guess: RosterPlayer | null }[];
   /** Clues whose teammates a hint has shown, in the order asked — see `TEAMMATE_HINTS`. */
   hints: number[];
+  /** Whether the nationality hint has been taken (`takeCountryHint`). */
+  countryHint: boolean;
   status: 'playing' | 'won' | 'lost';
-  /**
-   * Ended by Give up rather than by running out. The steps used to tell the two
-   * apart — running out was a wrong guess on the last clue — but with spare
-   * guesses after the last clue that no longer ends the round, so it is said
-   * outright.
-   */
+  /** Ended by Give up rather than by running out of hearts. */
   gaveUp: boolean;
 }
 
@@ -73,7 +60,7 @@ export interface Field {
 }
 
 /*
- * How the ten clues are chosen.
+ * How the clues are chosen.
  *
  * The old picker had one idea — the best result from each stretch of the
  * career — and it produced exactly the rounds nobody enjoys: a champion's path
@@ -110,6 +97,12 @@ export interface Field {
  * cuts, whose biggest stage is the only thing anyone could know them by. The
  * weights lean the same way: famous players get more mix, obscure players
  * more big events.
+ *
+ * The 2019 World Cup stands outside all of this. It is the tournament most
+ * people know, so a top 10 there is always one of the clues, and whatever a
+ * player did there comes last in both modes (the user, 27 Dec 2026: "maybe
+ * even always in the end?"). Order used to drop it altogether for a famous
+ * player, since it comes before the first ordinary results of nearly any career.
  */
 
 /** Clues at the top of a round that may not be a signature result. */
@@ -129,6 +122,11 @@ const NOISE = 0.35;
 export function isSignature(result: MajorResult): boolean {
   return result.placement === 1 || (result.placement <= 3 && (result.tournament.prizePool ?? 0) >= 1_000_000);
 }
+
+/** The 2019 finals, Solo and Duos. */
+export const isWorldCup = (result: MajorResult): boolean => result.tournament.name.startsWith('Fortnite World Cup');
+/** A finish there no hand leaves out. */
+const WORLD_CUP_KEPT = 10;
 
 /** How recognisable the event is, 0 (a $65k regional final) to 1 (the World Cup). */
 function eventWeight(result: MajorResult): number {
@@ -193,16 +191,17 @@ function pickClues(
    * In Order the opening is the start of the career, so the guard is kept by
    * construction: the first clues are the earliest results that are not
    * signatures, and any signature from before them is left out altogether.
-   * That is how Bugha's path now opens on the FNCS finals after the World Cup
-   * instead of on the World Cup itself.
+   * The World Cup is not one of those: it is read last whenever it was.
    */
   let earliest = -Infinity;
   if (mode === 'order' && guard > 0) {
-    const opening = results.filter((result) => !isSignature(result)).slice(0, guard);
+    const opening = results.filter((result) => !isSignature(result) && !isWorldCup(result)).slice(0, guard);
     chosen.push(...opening);
     if (opening.length > 0) earliest = time(opening[opening.length - 1]);
   }
-  const pool = results.filter((result) => !chosen.includes(result) && time(result) > earliest);
+  const kept = results.filter((result) => isWorldCup(result) && result.placement <= WORLD_CUP_KEPT);
+  chosen.push(...kept);
+  const pool = results.filter((result) => !chosen.includes(result) && (time(result) > earliest || isWorldCup(result)));
 
   const score = (result: MajorResult, others: Set<string>) => {
     const band = finishBand(result.placement);
@@ -259,7 +258,7 @@ function pickClues(
       .sort((a, b) => b.ruledOut - a.ruledOut);
     if (fixes.length === 0) break;
     const swappable = chosen
-      .filter((clue) => mode !== 'order' || time(clue) > earliest)
+      .filter((clue) => !kept.includes(clue) && (mode !== 'order' || time(clue) > earliest || isWorldCup(clue)))
       .sort((a, b) => eventWeight(a) - eventWeight(b));
     if (swappable.length === 0) break;
     chosen[chosen.indexOf(swappable[0])] = fixes[0].result;
@@ -278,8 +277,15 @@ function pickClues(
  * clue as often as a win. Then any signature still in the guarded opening —
  * only a hand of nearly all wins has one there — swaps places with the first
  * ordinary clue behind it.
+ *
+ * World Cup results are read last in both, the better one at the very end.
  */
-function revealOrder(clues: MajorResult[], secret: RosterPlayer, mode: Mode, rng: Rng): MajorResult[] {
+function revealOrder(hand: MajorResult[], secret: RosterPlayer, mode: Mode, rng: Rng): MajorResult[] {
+  const world = hand.filter(isWorldCup).sort((a, b) => b.placement - a.placement);
+  return [...career(hand.filter((clue) => !isWorldCup(clue)), secret, mode, rng), ...world];
+}
+
+function career(clues: MajorResult[], secret: RosterPlayer, mode: Mode, rng: Rng): MajorResult[] {
   if (mode === 'order') return [...clues].sort((a, b) => time(a) - time(b));
   const out = clues
     .map((clue) => ({ clue, key: telling(clue) + RAMP_JITTER * rng() }))
@@ -328,6 +334,7 @@ export function roundOf(secret: RosterPlayer, clues: readonly MajorResult[], mod
     guesses: [],
     steps: [],
     hints: [],
+    countryHint: false,
     status: 'playing',
     gaveUp: false,
   };
@@ -337,8 +344,8 @@ export function roundOf(secret: RosterPlayer, clues: readonly MajorResult[], mod
  * Teammate hints a round gets: pick a team result already showing and see who
  * the player finished it with (the user, 31 Oct 2026: "the player chooses hint
  * and he can click on any tournament that he has already revealed and see who
- * was the teammate… Maybe even more than 1, but implement it at least"). A
- * hint costs nothing but itself; the count is the whole of the rule.
+ * was the teammate… Maybe even more than 1, but implement it at least"). It
+ * costs a heart, like the nationality hint.
  */
 export const TEAMMATE_HINTS = 1;
 
@@ -358,6 +365,20 @@ export function teammatesAt(result: MajorResult, secretId: string, field: Field)
   return others.length === size - 1 ? others : null;
 }
 
+export const heartsLeft = (state: GameState): number => livesLeft(state, state.hints.length + Number(state.countryHint));
+
+/** Whether a hint can be paid for: it takes a heart, and never the last one. */
+export const canPay = (state: GameState): boolean => state.status === 'playing' && heartsLeft(state) > 1;
+
+/** The nationality hint: the player's flag and country, once a round. */
+export function canHintCountry(state: GameState): boolean {
+  return canPay(state) && !state.countryHint && state.secret.countryName !== null;
+}
+
+export function takeCountryHint(state: GameState): GameState {
+  return canHintCountry(state) ? { ...state, countryHint: true } : state;
+}
+
 export function hintsLeft(state: GameState): number {
   return Math.max(0, TEAMMATE_HINTS - state.hints.length);
 }
@@ -365,7 +386,7 @@ export function hintsLeft(state: GameState): number {
 /** Whether a hint may show clue `index`'s teammates now: a team result already showing, not shown yet. */
 export function canHint(state: GameState, index: number, field: Field): boolean {
   return (
-    state.status === 'playing' &&
+    canPay(state) &&
     hintsLeft(state) > 0 &&
     index < state.revealed &&
     !state.hints.includes(index) &&
@@ -378,43 +399,6 @@ export function showTeammates(state: GameState, index: number, field: Field): Ga
   return canHint(state, index, field) ? { ...state, hints: [...state.hints, index] } : state;
 }
 
-/**
- * A round of clues revealed one at a time — Career Path's and Who Are Ya's.
- * The guess budget below is written against this so both games share it.
- */
-export interface ClueRound {
-  clues: readonly unknown[];
-  revealed: number;
-  secret: { id: string };
-  steps: readonly { clue: number; guess: { id: string } | null }[];
-}
-
-/** Guesses a short hand gets after its last clue — see `MIN_GUESSES`. */
-function spareGuesses(state: ClueRound): number {
-  return Math.max(0, MIN_GUESSES - state.clues.length);
-}
-
-/** Wrong guesses made with every clue already showing. */
-function wrongAtEnd(state: ClueRound): number {
-  const last = state.clues.length - 1;
-  return state.steps.filter(
-    (step) => step.clue === last && step.guess !== null && step.guess.id !== state.secret.id,
-  ).length;
-}
-
-/**
- * Guesses still to come, the one that would end the round included: a clue's
- * worth for every clue still hidden, one on the last clue, and the spares.
- */
-export function guessesLeft(state: ClueRound): number {
-  return state.clues.length - state.revealed + 1 + spareGuesses(state) - wrongAtEnd(state);
-}
-
-/** Whether a wrong guess now, with every clue showing, ends the round. */
-export function lastGuess(state: ClueRound): boolean {
-  return wrongAtEnd(state) >= spareGuesses(state);
-}
-
 export function submitGuess(state: GameState, guess: RosterPlayer): GameState {
   if (state.status !== 'playing') return state;
   if (state.guesses.some((g) => g.id === guess.id)) return state;
@@ -422,18 +406,17 @@ export function submitGuess(state: GameState, guess: RosterPlayer): GameState {
   const guesses = [...state.guesses, guess];
   const steps = [...state.steps, { clue: state.revealed - 1, guess }];
   // Winning turns the rest of the clue list face up. Getting it in three means
-  // seven results you never saw, and they are the payoff for getting it in
+  // five results you never saw, and they are the payoff for getting it in
   // three — the career you just identified from a quarter of the evidence.
   if (guess.id === state.secret.id) {
     return { ...state, guesses, steps, revealed: state.clues.length, status: 'won' };
   }
 
-  // A wrong guess burns a clue. With none left it spends one of a short
-  // career's spare guesses, and with none of those either the round is over.
-  if (state.revealed >= state.clues.length) {
-    return { ...state, guesses, steps, status: lastGuess(state) ? 'lost' : 'playing' };
+  if (heartsLeft({ ...state, steps }) === 0) {
+    return { ...state, guesses, steps, revealed: state.clues.length, status: 'lost' };
   }
-  const revealed = state.revealed + 1;
+  // A wrong guess also brings the next clue, while there is one.
+  const revealed = Math.min(state.clues.length, state.revealed + 1);
   return { ...state, guesses, steps, revealed, earned: revealed };
 }
 
@@ -478,6 +461,7 @@ export function record(state: GameState): { outcome: Outcome; r: GamePayloads['c
         correct: step.guess?.id === state.secret.id,
       })),
       hints: state.hints,
+      ...(state.countryHint ? { country: true as const } : {}),
     },
   };
 }

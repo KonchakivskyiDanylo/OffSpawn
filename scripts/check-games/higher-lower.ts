@@ -1,4 +1,6 @@
 import { matchPlayer, suggestPlayers } from '@/lib/text';
+import { recordedRound } from './hl-rounds';
+import { readRates, replay, tallyRates, withFame, writeAnswers, type Deal } from '@/games/higher-lower/deal';
 import * as hl from '@/games/higher-lower/engine';
 import { check, facts as factsFile, notes, roster } from './setup';
 
@@ -37,8 +39,9 @@ const facts = factsFile;
 // thirty that started all this. And that the answers cannot be read off the
 // board: not by flipping the last one, not by the nought on the left.
 // FNCS Finals reads `facts.json`, attached to the roster the way the page does it.
+const DAY = '2026-12-27';
 const contenders: hl.Contender[] = facts
-  ? roster.players.map((p) => ({ ...p, fncsFinals: facts.of(p.id).fncsApps }))
+  ? withFame(roster.players, facts, DAY).map((p) => ({ ...p, fncsFinals: facts.of(p.id).fncsApps }))
   : roster.players;
 const hlCategories: hl.Category[] = facts
   ? ['age', 'earnings', 'yearEarnings', 'fncsWins', 'fncsFinals']
@@ -48,7 +51,7 @@ const hlCategories: hl.Category[] = facts
  * the output — the category, or Placement and the event it is about.
  */
 export function checkHigherLower(contenders: readonly hl.Contender[], category: hl.Category, tag: string = category) {
-  // The engine's own fame order: earnings, or the count itself on a follower category.
+  // The engine's own fame order: recognition, or the count itself on a follower category.
   const ranked = hl.rankFor(contenders, category);
   const rank = new Map(ranked.map((player, index) => [player.id, index + 1]));
   for (const difficulty of ['easy', 'medium', 'hard'] as const) {
@@ -67,8 +70,8 @@ export function checkHigherLower(contenders: readonly hl.Contender[], category: 
       check(state !== null, `higher-lower: could not start ${tag}/${difficulty}`);
       if (!state) continue;
       check(
-        (rank.get(state.current.id) ?? Infinity) <= 20 && (rank.get(state.challenger.id) ?? Infinity) <= 20,
-        `higher-lower ${tag}/${difficulty}: round one was not top 20 against top 20`,
+        [state.current, state.challenger].every((player) => (rank.get(player.id) ?? Infinity) <= hl.WINDOW[difficulty].start),
+        `higher-lower ${tag}/${difficulty}: round one was not two of the best known`,
       );
 
       let previous: hl.Answer | null = null;
@@ -261,4 +264,75 @@ for (const category of hlCategories) checkHigherLower(contenders, category);
   const zeroes = pool.filter((p) => p.fncsWins === 0).length;
   check(zeroes > 0, 'higher-lower: FNCS Wins still excludes players with no title');
   notes.push(`higher-lower fncsWins: ${pool.length} eligible, ${zeroes} on nought`);
+}
+
+// The levels' promises (27 Dec 2026): Easy has big gaps to round 12 and is never
+// very close; only Hard has no easier round now and then.
+{
+  const rounds = Array.from({ length: 60 }, (_, i) => i + 1);
+  check(rounds.slice(0, 12).every((r) => hl.closenessFor('easy', r) === 'obvious'), 'higher-lower: Easy closes in before round 13');
+  check(rounds.every((r) => hl.closenessFor('easy', r) !== 'very-close'), 'higher-lower: Easy gets very close');
+  check(hl.closenessFor('easy', 21) === 'moderate' && hl.closenessFor('easy', 32) === 'moderate' && hl.closenessFor('easy', 33) === 'close', 'higher-lower: Easy is off its schedule');
+  check(rounds.slice(12).every((r) => hl.closenessFor('hard', r) === 'very-close'), 'higher-lower: Hard has a breather');
+}
+
+if (facts) {
+  const players = withFame(roster.players, facts, DAY);
+
+  // Nobody opens every run, which Bugha used to (89% of Career Earnings runs).
+  for (const category of ['earnings', 'age', 'fncsWins'] as const) {
+    const opened = new Map<string, number>();
+    for (let i = 0; i < 60; i++) {
+      const name = hl.createGame(players, category, 'easy', `open-${i}`)!.current.name;
+      opened.set(name, (opened.get(name) ?? 0) + 1);
+    }
+    const [name, times] = [...opened].sort((a, b) => b[1] - a[1])[0];
+    check(times <= 9 && opened.size >= 20, `higher-lower ${category}: ${name} opens ${times} of 60 runs, ${opened.size} different openers`);
+  }
+  // Easy stays with names people know.
+  const known = hl.rankFor(players, 'earnings').slice(0, hl.WINDOW.easy.cap) as hl.Contender[];
+  check(known.every((p) => (p.fame ?? 0) > 3), 'higher-lower: Easy reaches players few would know');
+
+  // Of a few seeds, the run with the fewest players seen lately is dealt, and it is exactly that seed's run.
+  {
+    const deal = (seed: string) => hl.createGame(players, 'earnings', 'easy', seed);
+    const seeds = ['a', 'b', 'c', 'd', 'e'];
+    const first = deal('a')!;
+    const next = hl.freshest(seeds, deal, [first.current.id, first.challenger.id])!;
+    check(next.seed !== 'a' && next.current.id === deal(next.seed)!.current.id, 'higher-lower: a run seen a moment ago was dealt again');
+    check(hl.freshest(seeds, deal, [])!.seed === 'a', 'higher-lower: with nothing to avoid the first seed is not taken');
+  }
+
+  // Real answers move a pair: one everybody misses is not an easy round, one play says little.
+  {
+    const find = (closeness: hl.Closeness) => {
+      const ranked = hl.rankFor(players, 'earnings').slice(0, 60);
+      for (const a of ranked) for (const b of ranked) if (a !== b && hl.fitsBand(a, b, 'earnings', closeness)) return [a, b] as const;
+      throw new Error('no pair');
+    };
+    const [a, b] = find('obvious');
+    const after = (seen: number, right: number) =>
+      readRates(tallyRates(DAY, Array.from({ length: seen }, (_, i) => recordedRound(a, b, i < right)), roster.players));
+    check(hl.fitsRound(a, b, 'earnings', 'obvious', after(3, 2)), 'higher-lower: three plays outweighed the gap');
+    check(!hl.fitsRound(a, b, 'earnings', 'obvious', after(20, 6)), 'higher-lower: a pair missed 14 times in 20 still counts as obvious');
+    const [c, d] = find('very-close');
+    const easy = readRates(tallyRates(DAY, Array.from({ length: 30 }, () => recordedRound(c, d, true)), roster.players));
+    check(!hl.fitsRound(c, d, 'earnings', 'very-close', easy) && hl.fitsRound(d, c, 'earnings', 'obvious', easy), 'higher-lower: a pair always called right still counts as very close');
+    check(tallyRates(DAY, [{ id: 1, at: '', body: { r: { pairs: [null, { shown: 1 }, { shown: { id: a.id } }] } } } as never], roster.players).pairs.length === 0, 'higher-lower: a broken round was counted');
+  }
+
+  // The leaderboard's replay: the same deal and answers give the same score, and answers to no run give none.
+  for (const category of ['mixed', 'earnings', 'age'] as const) {
+    const deal: Deal = { seed: `replay-${category}`, category, level: 'medium', day: DAY, rated: false };
+    let state = hl.createGame(players, category, 'medium', deal.seed, false, hl.mixedCategories(DAY))!;
+    const answers: hl.Answer[] = [];
+    for (let i = 0; i < 12; i++) {
+      answers.push(hl.correctAnswer(state));
+      state = hl.nextRound(hl.submitAnswer(state, answers[i]));
+    }
+    answers.push(hl.correctAnswer(state) === 'higher' ? 'lower' : 'higher');
+    const sent = writeAnswers(answers);
+    check(replay(players, deal, null, sent) === 12, `higher-lower ${category}: a run of 12 replayed as ${replay(players, deal, null, sent)}`);
+    check(replay(players, deal, null, `${sent}h`) === null && replay(players, deal, null, 'x') === null, `higher-lower ${category}: answers after the end were taken`);
+  }
 }

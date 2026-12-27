@@ -147,3 +147,29 @@
   font-weight: 800;
   letter-spacing: -0.02em;
 }
+
+/* The leaderboard. */
+.hl-rank {
+  display: grid;
+  grid-template-columns: 2.6em minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 4px;
+  border-bottom: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
+}
+.hl-rank:last-child {
+  border-bottom: none;
+}
+.hl-rank--mine {
+  background: var(--primary-soft);
+  border-radius: var(--radius-sm);
+}
+.hl-rank__place {
+  color: var(--text-muted);
+  font-weight: 700;
+}
+.hl-rank__name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

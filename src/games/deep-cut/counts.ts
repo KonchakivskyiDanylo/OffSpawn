@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { newId } from '@/lib/uuid';
 import type { Counts } from './engine';
 import { ROUNDS } from './questions';
 
@@ -105,12 +106,8 @@ export async function sendJoin(day: string, run: string, join: boolean): Promise
   return { error: typeof error === 'string' ? error : 'Could not reach the leaderboard' };
 }
 
-/** A dive's id: random, and known to this browser only. `randomUUID` is missing on a plain-http address. */
-export function newRun(): string {
-  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
-  const hex = [...crypto.getRandomValues(new Uint8Array(16))].map((n) => n.toString(16).padStart(2, '0')).join('');
-  return hex.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
-}
+/** A dive's id: random, and known to this browser only. */
+export const newRun = newId;
 
 /** A day's counts, read when `enabled` turns on. Undefined while loading, null when unavailable. */
 export function useCounts(day: string, enabled: boolean): Counts[] | null | undefined {

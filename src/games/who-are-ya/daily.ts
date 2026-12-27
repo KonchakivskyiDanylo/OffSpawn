@@ -6,8 +6,8 @@ import type { DailyContext, DailyPuzzles } from '@/daily/types';
 import { levelPlayers } from '@/games/shared/levels';
 import { createGame, MIN_CLUES, MIN_TOURNAMENTS, roundOf, usableClues, type GameState, type Mode } from './engine';
 
-/** Counts shown, weakest teammate first — the game's default order. */
-export const DAILY_MODE: Mode = 'easy';
+/** Shuffled, counts hidden — how every round is dealt. */
+export const DAILY_MODE: Mode = 'random';
 
 type Puzzle = DailyPuzzles['who-are-ya'];
 

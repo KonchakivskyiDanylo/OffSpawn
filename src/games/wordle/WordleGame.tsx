@@ -196,7 +196,7 @@ function Game({ roster, pools }: { roster: Roster; pools: Pools | null }) {
       ? { daily: daily.day }
       : challenged
         ? { event, mode: game!.namesOnly ? 'names-only' : undefined, challenge: true }
-        : poolSetup(event, choice, game!.namesOnly ? 'names-only' : undefined),
+        : poolSetup(event, choice, game!.namesOnly ? 'names-only' : choice.mode === 'custom' ? 'anything' : undefined),
     ...roundRecord(game!),
   }));
   const shell = {

@@ -18,6 +18,7 @@ import {
   tenaball,
   ticTacToe,
   trivia,
+  wordleModes,
 } from './aggregate/games';
 
 export * from './aggregate/shared';
@@ -105,6 +106,7 @@ export function aggregate(
     options: options(inRange),
     games: overview(valid),
     wordle: secrets(of(whole, 'wordle')),
+    wordleModes: wordleModes(of(whole, 'wordle')),
     guessThePlayer: secrets(of(whole, 'guess-the-player')),
     careerPath: clueGames(of(whole, 'career-path')),
     whoAreYa: clueGames(of(whole, 'who-are-ya')),

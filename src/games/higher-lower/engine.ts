@@ -2,6 +2,7 @@ import { ref, type GamePayloads, type Outcome } from '@/analytics/types';
 import type { RosterPlayer } from '@/data/liquipedia/roster';
 import type { Difficulty } from '@/games/shared/difficulty';
 import { makeRng, pick, sample, shuffle, type Rng } from '@/lib/rng';
+import { EARNINGS_YEAR, YEAR_EARNINGS_UNTIL } from './meta';
 
 /** Pure game logic for Higher or Lower — no React, no DOM. */
 
@@ -21,20 +22,7 @@ export type Category =
  */
 export type Choice = Category | 'mixed';
 
-/**
- * The season "Earnings in a year" asks about. One constant, so next season it
- * moves to 2027 in one line (with a new `YEAR_EARNINGS_UNTIL`).
- */
-export const EARNINGS_YEAR = 2026;
-
-/**
- * The last day "Earnings in 2026" is offered, in the setup and in Mixed
- * ("YYYY-MM-DD", inclusive). Seasonal: the owner, 19 Dec 2026, wants it "for
- * a month, until like 10th January, maybe a little later" — while the year
- * just played is the one everyone is talking about. After it the category
- * leaves the setup and Mixed, and a challenge link to it opens the setup.
- */
-export const YEAR_EARNINGS_UNTIL = '2027-01-17';
+export { EARNINGS_YEAR, YEAR_EARNINGS_UNTIL };
 
 /** The follower categories: offered only while the server has fresh counts (`data/socials.ts`). */
 export const SOCIAL_CATEGORIES: readonly Category[] = ['twitch', 'youtube'];
@@ -57,6 +45,8 @@ export type Answer = 'higher' | 'lower' | 'equal';
 export type Contender = RosterPlayer & {
   fncsFinals?: number;
   placement?: { place: number; of: number };
+  /** How well known they are (`deal.ts`); on every player of a pool or on none. Without it, career earnings stand in. */
+  fame?: number;
   /** Followers and subscribers, attached by the page from the server's counts. */
   twitch?: number;
   youtube?: number;
@@ -266,8 +256,8 @@ export function eligible<T extends Contender>(players: readonly T[], category: C
  *
  * Two dials, turned by the round you are on and the level you picked:
  *
- *   who     the challenger comes from the top N earners of the pool, and N
- *           grows every round. Round one is top 20 against top 20 — the
+ *   who     the challenger comes from the N best-known players of the pool,
+ *           and N grows every round. Round one is top 60 against top 60 — the
  *           names everyone knows — and the level decides how fast the window
  *           opens and how far it may go.
  *   how     the gap between the two values has to land in a band — obvious,
@@ -291,25 +281,30 @@ export const CLOSENESS_ICON: Record<Closeness, string> = {
   'very-close': '🔴',
 };
 
-/** Rounds spent on each step of a schedule before moving to the next. */
-export const ROUNDS_PER_STEP = 4;
+/** The easiest first. */
+const STEPS: readonly Closeness[] = ['obvious', 'moderate', 'close', 'very-close'];
 
 /**
- * The closeness each block of rounds asks for; the last step repeats forever.
+ * How long each level stays on a closeness: [closeness, its last round].
  *
- * Easy stays on big gaps for eight rounds and only reaches very close at 21.
- * Medium starts the same but is at close by 13. Hard is at very close by 13
- * and stays there, which is where the Equal button starts to matter.
+ * Easy was impossible past round 20 (the user, 27 Dec 2026: "it becomes hard
+ * instantly"): it went to close at 17 and very close at 21. Now it is on big
+ * gaps to 12, moderate ones to 28 and then close, and never very close.
+ * Medium is a shorter version that does get there. Hard is as it was.
  */
-export const SCHEDULE: Record<Difficulty, Closeness[]> = {
-  easy: ['obvious', 'obvious', 'moderate', 'moderate', 'close', 'very-close'],
-  medium: ['obvious', 'moderate', 'moderate', 'close', 'very-close', 'very-close'],
-  hard: ['obvious', 'moderate', 'close', 'very-close', 'very-close', 'very-close'],
+const SCHEDULE: Record<Difficulty, [Closeness, number][]> = {
+  easy: [['obvious', 12], ['moderate', 28], ['close', Infinity]],
+  medium: [['obvious', 6], ['moderate', 14], ['close', 26], ['very-close', Infinity]],
+  hard: [['obvious', 4], ['moderate', 8], ['close', 12], ['very-close', Infinity]],
 };
 
+/** Every so many rounds one is a step easier: a breather. Never on Hard. */
+const BREATHER: Record<Difficulty, number> = { easy: 4, medium: 5, hard: 0 };
+
 export function closenessFor(difficulty: Difficulty, round: number): Closeness {
-  const steps = SCHEDULE[difficulty];
-  return steps[Math.min(Math.floor((round - 1) / ROUNDS_PER_STEP), steps.length - 1)];
+  const step = STEPS.indexOf(SCHEDULE[difficulty].find(([, last]) => round <= last)![0]);
+  const breather = BREATHER[difficulty] > 0 && round % BREATHER[difficulty] === 0;
+  return STEPS[Math.max(0, breather ? step - 1 : step)];
 }
 
 /**
@@ -341,8 +336,8 @@ const BANDS: Record<Category, Record<Closeness, [number, number]>> = {
     'very-close': [0, 0.1],
   },
   age: {
-    obvious: [6, Infinity],
-    moderate: [3, 6],
+    obvious: [4.5, Infinity],
+    moderate: [3, 4.5],
     close: [2, 3],
     'very-close': [0, 2],
   },
@@ -419,21 +414,71 @@ export function fitsBand(
   return gap >= low && gap < high;
 }
 
+/** How often a gap in each band is called right, before anyone has played it: what real answers are blended with. */
+const PRIOR: Record<Closeness, number> = { obvious: 0.9, moderate: 0.78, close: 0.66, 'very-close': 0.55 };
+/** From this chance up a pair feels like that closeness: halfway between the priors. */
+const FEELS: [Closeness, number][] = [['obvious', 0.84], ['moderate', 0.72], ['close', 0.605], ['very-close', 0]];
+/** Answers' worth of trust in the gap: at ten plays a pair's own percentage counts for half, at thirty for three quarters. */
+const TRUST = 10;
+
 /**
- * The fame window: how many of the pool's top earners the challenger may come
+ * How past rounds went, one side of the difficulty of a pair (`deal.ts` makes
+ * it, from the rounds the site has stored). Few pairs have been played ten
+ * times, so there are two readings: the pair's own, and how much more or less
+ * often than expected each player is called right in that category, which
+ * fills up far sooner.
+ */
+export interface Rates {
+  /** `playerKey` → how far their rounds are from expected, already shrunk toward 0. */
+  players: ReadonlyMap<string, number>;
+  /** `pairKey` → [times asked, times right]. */
+  pairs: ReadonlyMap<string, readonly [number, number]>;
+}
+
+export const playerKey = (category: Category, id: string) => `${category}|${id}`;
+/** One key whichever of the two was shown. */
+export const pairKey = (category: Category, a: string, b: string) =>
+  a < b ? `${category}|${a}|${b}` : `${category}|${b}|${a}`;
+
+/** The chance of calling a pair right by its gap alone. */
+export function priorFor(a: Contender, b: Contender, category: Category): number {
+  return PRIOR[STEPS.find((step) => fitsBand(a, b, category, step)) ?? 'very-close'];
+}
+
+const feels = (chance: number) => FEELS.find(([, from]) => chance >= from)![0];
+
+/**
+ * Whether a pair is as hard as `closeness` asks: by its gap, unless real
+ * answers say it is easier or harder than its gap looks.
+ */
+export function fitsRound(a: Contender, b: Contender, category: Category, closeness: Closeness, rates: Rates | null): boolean {
+  if (rates) {
+    const prior = priorFor(a, b, category);
+    const lean = (rates.players.get(playerKey(category, a.id)) ?? 0) + (rates.players.get(playerKey(category, b.id)) ?? 0);
+    const [seen, right] = rates.pairs.get(pairKey(category, a.id, b.id)) ?? [0, 0];
+    const expected = Math.min(0.97, Math.max(0.5, prior + lean));
+    const felt = feels((right + TRUST * expected) / (seen + TRUST));
+    if (felt !== feels(prior)) return felt === closeness;
+  }
+  return fitsBand(a, b, category, closeness);
+}
+
+/**
+ * The fame window: how many of the pool's best-known players the challenger may come
  * from, by round.
  *
- * Sorted by career earnings, the roster falls into four rough profiles —
- * very high-profile (top 50), established (to 250), general (to 1,000) and
- * everyone else. `cap` is where each level stops: Easy never leaves the first
- * two, Medium reaches the general scene, Hard eventually draws from anyone.
- * Earnings is the measure for every category, Age included, because what
- * makes a pair obvious is knowing who the two people are.
+ * By recognition — titles, LANs, names everyone knows — rather than by money
+ * (the user, 27 Dec 2026: "there should be much popular people in easy"). The
+ * 150th is still someone a follower of the scene knows, the 500th a regular
+ * with some $77K, the 1,500th a deep cut who has still earned about $20K.
+ * `cap` is where each level stops, so Easy never leaves the known names,
+ * Medium may get obscure but not extremely, and Hard starts on known names
+ * and ends anywhere above the players with next to nothing on record.
  */
 export const WINDOW: Record<Difficulty, { start: number; grow: number; cap: number }> = {
-  easy: { start: 20, grow: 10, cap: 250 },
-  medium: { start: 20, grow: 30, cap: 1000 },
-  hard: { start: 20, grow: 60, cap: Infinity },
+  easy: { start: 60, grow: 5, cap: 150 },
+  medium: { start: 60, grow: 12, cap: 500 },
+  hard: { start: 60, grow: 20, cap: 1500 },
 };
 
 export function windowFor(difficulty: Difficulty, round: number): number {
@@ -479,6 +524,7 @@ function offers(
   category: Category,
   difficulty: Difficulty,
   round: number,
+  rates: Rates | null,
 ): { by: Map<Answer, RosterPlayer[]>; inBand: boolean } | null {
   const answers = answersDealt(category);
   const allowed = (player: RosterPlayer) =>
@@ -493,7 +539,7 @@ function offers(
   if (from.length === 0) return null;
 
   const closeness = closenessFor(difficulty, round);
-  let dealt = from.filter((player) => fitsBand(player, current, category, closeness));
+  let dealt = from.filter((player) => fitsRound(player, current, category, closeness, rates));
   const inBand = dealt.length > 0;
   if (!inBand) {
     const [low, high] = BANDS[category][closeness];
@@ -534,8 +580,9 @@ function isOpen(
   category: Category,
   difficulty: Difficulty,
   round: number,
+  rates: Rates | null,
 ): boolean {
-  const next = offers(ranked, shown, player, category, difficulty, round);
+  const next = offers(ranked, shown, player, category, difficulty, round, rates);
   return next !== null && next.inBand && next.by.size > 1;
 }
 
@@ -613,7 +660,7 @@ const LOOKAHEAD = 24;
  * than held, already allow. A gentle lean everywhere was tried first and was
  * worse on both counts: on FNCS Wins it walked straight back into the noughts.
  */
-const THIN = 5;
+const THIN = 12;
 
 /**
  * Equal's weight beside the two directions together, when both are on offer:
@@ -672,6 +719,7 @@ function chooseChallenger(
   difficulty: Difficulty,
   round: number,
   rng: Rng,
+  rates: Rates | null,
   spread = false,
   /**
    * What the next round may ask, for the `isOpen` preference: this category
@@ -680,7 +728,7 @@ function chooseChallenger(
    */
   ahead: readonly Ranking[] = [{ category, ranked }],
 ): RosterPlayer | null {
-  const offered = offers(ranked, shown, current, category, difficulty, round);
+  const offered = offers(ranked, shown, current, category, difficulty, round, rates);
   if (!offered) return null;
   const { by, inBand } = offered;
   // Nobody in the band: one of the nearest misses, as it always was. Choosing
@@ -722,7 +770,7 @@ function chooseChallenger(
     ahead.some(
       (next) =>
         eligible([player], next.category).length > 0 &&
-        isOpen(next.ranked, new Set(shown).add(player.id), player, next.category, difficulty, round + 1),
+        isOpen(next.ranked, new Set(shown).add(player.id), player, next.category, difficulty, round + 1, rates),
     ),
   );
   // Every player the answer offers is a dead end: the round would be on
@@ -774,6 +822,8 @@ export interface GameState {
    * too, so a seed is the same players in the same categories.
    */
   seed: string;
+  /** How past rounds went, when the run was dealt with it. A seed deals the same run only with the same rates. */
+  rates: Rates | null;
   /** Prefer the region this run has shown least — on in event mode. See `leastShown`. */
   spread: boolean;
 }
@@ -784,14 +834,14 @@ export function roundOf(state: GameState): number {
 }
 
 /**
- * How well known a player is, for the fame window: career earnings — except
- * on followers, where the famous names are the big channels, and on one
- * year's earnings, where the names that year are the ones who won money in it.
- * A run opening on the career's top earners would open on pros with a few
- * thousand followers, or on champions who had a quiet year.
+ * How well known a player is, for the fame window: their recognition
+ * (`deal.ts`) — except on followers, where the famous names are the big
+ * channels. A pool without it (the daily's) goes by earnings, and by that
+ * year's on one year's earnings.
  */
 export function fameOf(player: Contender, category: Category): number {
-  return social(category) || category === 'yearEarnings' ? valueOf(player, category) : player.earnings;
+  if (social(category)) return valueOf(player, category);
+  return player.fame ?? (category === 'yearEarnings' ? valueOf(player, category) : player.earnings);
 }
 
 /** `players` who have a value in `category`, biggest name first. */
@@ -816,6 +866,7 @@ function dealMixed(
   difficulty: Difficulty,
   round: number,
   rng: Rng,
+  rates: Rates | null,
   spread: boolean,
 ): { ranking: Ranking; challenger: RosterPlayer } | null {
   const options = mixed.filter(
@@ -831,6 +882,7 @@ function dealMixed(
       difficulty,
       round,
       rng,
+      rates,
       spread,
       ahead,
     );
@@ -856,20 +908,15 @@ export function createGame(
   seed: string = String(Date.now()),
   spread = false,
   mix: readonly Category[] = mixedCategories(new Date(NOW).toISOString().slice(0, 10)),
+  rates: Rates | null = null,
 ): GameState | null {
-  if (choice === 'mixed') return createMixed(players, mix, difficulty, seed, spread);
+  if (choice === 'mixed') return createMixed(players, mix, difficulty, seed, spread, rates);
   const category = choice;
   const ranked = rankFor(players, category);
   if (ranked.length < 2) return null;
 
   const rng = makeRng(`${seed}:0`);
-  // Round one's known side comes from the same window as its challenger: top
-  // 20 against top 20. It is shown, so it is held to `isOpen` like the rest.
-  const opening = ranked.slice(0, windowFor(difficulty, 1));
-  const open = opening.filter((player) =>
-    isOpen(ranked, new Set([player.id]), player, category, difficulty, 1),
-  );
-  const current = pick(rng, open.length > 0 ? open : opening);
+  const current = pickOpening(ranked, category, difficulty, rng, rates);
   const challenger = chooseChallenger(
     ranked,
     new Set([current.id]),
@@ -878,6 +925,7 @@ export function createGame(
     difficulty,
     1,
     rng,
+    rates,
     spread,
   );
   if (!challenger) return null;
@@ -895,8 +943,27 @@ export function createGame(
     lastAnswer: null,
     history: [],
     seed,
+    rates,
     spread,
   };
+}
+
+/**
+ * Round one's known side: anyone in the opening window with a pair on
+ * schedule there. It used to be held to `isOpen`, and only a player with an
+ * obvious partner both above and below passes that: on Earnings that was
+ * Bugha, on 89% of runs.
+ */
+function pickOpening(
+  ranked: readonly RosterPlayer[],
+  category: Category,
+  difficulty: Difficulty,
+  rng: Rng,
+  rates: Rates | null,
+): RosterPlayer {
+  const opening = ranked.slice(0, windowFor(difficulty, 1));
+  const fair = opening.filter((player) => offers(ranked, new Set([player.id]), player, category, difficulty, 1, rates)?.inBand);
+  return pick(rng, fair.length > 0 ? fair : opening);
 }
 
 /** Mixed's first round: a category drawn first, then its opening pair as a one-category run would deal it. */
@@ -906,6 +973,7 @@ function createMixed(
   difficulty: Difficulty,
   seed: string,
   spread: boolean,
+  rates: Rates | null,
 ): GameState | null {
   const mixed = [...new Set(mix)]
     .map((category) => ({ category, ranked: rankFor(players, category) }))
@@ -915,13 +983,9 @@ function createMixed(
   const rng = makeRng(`${seed}:0`);
   for (const ranking of shuffle(rng, mixed)) {
     const { category, ranked } = ranking;
-    const opening = ranked.slice(0, windowFor(difficulty, 1));
-    const open = opening.filter((player) =>
-      isOpen(ranked, new Set([player.id]), player, category, difficulty, 1),
-    );
-    const current = pick(rng, open.length > 0 ? open : opening);
+    const current = pickOpening(ranked, category, difficulty, rng, rates);
     const ahead = mixed.filter((next) => next.category !== category);
-    const challenger = chooseChallenger(ranked, new Set([current.id]), current, category, difficulty, 1, rng, spread, ahead);
+    const challenger = chooseChallenger(ranked, new Set([current.id]), current, category, difficulty, 1, rng, rates, spread, ahead);
     if (!challenger) continue;
     return {
       category,
@@ -936,6 +1000,7 @@ function createMixed(
       lastAnswer: null,
       history: [],
       seed,
+      rates,
       spread,
     };
   }
@@ -998,7 +1063,7 @@ export function nextRound(state: GameState): GameState {
   const round = roundOf(state);
   const rng = makeRng(`${state.seed}:${state.score}`);
   if (state.mixed) {
-    const dealt = dealMixed(state.mixed, state.shown, current, state.category, state.difficulty, round, rng, state.spread);
+    const dealt = dealMixed(state.mixed, state.shown, current, state.category, state.difficulty, round, rng, state.rates, state.spread);
     if (!dealt) return { ...state, status: 'cleared' };
     return {
       ...state,
@@ -1019,6 +1084,7 @@ export function nextRound(state: GameState): GameState {
     state.difficulty,
     round,
     rng,
+    state.rates,
     state.spread,
   );
   // No pair left worth asking about — the run is cleared, not stuck.
@@ -1033,6 +1099,42 @@ export function nextRound(state: GameState): GameState {
     status: 'playing',
   };
 }
+
+/** The players a perfect run would show in its first `rounds` rounds. */
+function opensWith(state: GameState, rounds: number): string[] {
+  const ids = [state.current.id, state.challenger.id];
+  for (let at = state; ids.length <= rounds; ids.push(at.challenger.id)) {
+    at = nextRound(submitAnswer(at, correctAnswer(at)));
+    if (at.status !== 'playing') break;
+  }
+  return ids;
+}
+
+/**
+ * Of the runs these seeds deal, the one whose first rounds show the fewest
+ * players seen lately (`recent`, latest first). Choosing between seeds rather
+ * than steering the deal keeps a seed one run for everybody, which challenge
+ * links and the leaderboard's replay rely on.
+ */
+export function freshest(
+  seeds: readonly string[],
+  deal: (seed: string) => GameState | null,
+  recent: readonly string[],
+): GameState | null {
+  if (recent.length === 0) return deal(seeds[0]);
+  const weight = new Map(recent.map((id, i) => [id, 1 - i / (recent.length * 2)]));
+  let best: { run: GameState; seen: number } | null = null;
+  for (const seed of seeds) {
+    const run = deal(seed);
+    if (!run) continue;
+    const seen = opensWith(run, FRESH_ROUNDS).reduce((sum, id) => sum + (weight.get(id) ?? 0), 0);
+    if (!best || seen < best.seen) best = { run, seen };
+    if (seen === 0) break;
+  }
+  return best?.run ?? null;
+}
+
+const FRESH_ROUNDS = 8;
 
 /**
  * A run played out perfectly for `rounds` rounds: the players in the order

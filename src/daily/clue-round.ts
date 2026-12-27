@@ -15,8 +15,10 @@ interface ClueState {
   steps: { clue: number; guess: RosterPlayer | null }[];
   /** Career Path's teammate hints; Who Are Ya has none. */
   hints?: number[];
-  /** Ready Up's country hint, once taken (20 Dec 2026). */
+  /** The country hint, once taken. */
   countryHint?: boolean;
+  /** Ready Up's tournament counts, once shown by a hint (27 Dec 2026). */
+  countsHint?: boolean;
   status: 'playing' | 'won' | 'lost';
   gaveUp: boolean;
 }
@@ -31,6 +33,7 @@ export interface ClueSnapshot {
   hints?: number[];
   /** Ready Up's country hint was taken. Absent when it was not, and from days saved before it existed. */
   countryHint?: boolean;
+  countsHint?: boolean;
   status: ClueState['status'];
   gaveUp: boolean;
 }
@@ -43,6 +46,7 @@ export function snapClues(state: ClueState): ClueSnapshot {
     steps: state.steps.map((step) => ({ clue: step.clue, guess: step.guess?.id ?? null })),
     ...(state.hints ? { hints: state.hints } : {}),
     ...(state.countryHint ? { countryHint: true } : {}),
+    ...(state.countsHint ? { countsHint: true } : {}),
     status: state.status,
     gaveUp: state.gaveUp,
   };
@@ -65,8 +69,9 @@ export function reviveClues<S extends ClueState>(fresh: S, saved: ClueSnapshot, 
     guesses: guesses as RosterPlayer[],
     steps,
     ...(fresh.hints && saved.hints ? { hints: saved.hints.filter((index) => index < fresh.clues.length) } : {}),
-    // A reload must not hand back a hint already paid for with a clue.
+    // A reload must not hand back the heart a hint cost.
     ...(fresh.countryHint !== undefined ? { countryHint: saved.countryHint === true } : {}),
+    ...(fresh.countsHint !== undefined ? { countsHint: saved.countsHint === true } : {}),
     status: saved.status,
     gaveUp: saved.gaveUp,
   };
@@ -82,8 +87,8 @@ export function clueResult(state: ClueState): DailyResult {
 
 /**
  * One square per clue: 🟥 guessed wrong on it, ⬛ skipped it, 🟩 named the
- * player on it, ⬜ never needed. A short hand's spare guesses after the last
- * clue add a 🟥 each.
+ * player on it, ⬜ never needed. Further wrong guesses on the last clue add a
+ * 🟥 each.
  */
 export function clueGrid(state: ClueState): string[] {
   const last = state.clues.length - 1;
@@ -96,8 +101,5 @@ export function clueGrid(state: ClueState): string[] {
   });
   const spare = state.steps.filter((step) => step.clue === last && step.guess && step.guess.id !== state.secret.id).length - 1;
   for (let i = 0; i < spare; i++) squares.push('🟥');
-  // Five to a row reads at a glance on a phone; ten in one line wraps anyway.
-  const rows: string[] = [];
-  for (let i = 0; i < squares.length; i += 5) rows.push(squares.slice(i, i + 5).join(''));
-  return rows;
+  return [squares.join('')];
 }

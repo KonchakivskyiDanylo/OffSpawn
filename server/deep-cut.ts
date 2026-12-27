@@ -226,6 +226,7 @@ export async function removeName(store: Store, day: string, name: unknown, ban: 
   if (account) {
     await store.saveAccount({ ...account, banned: true });
     await store.clearDeepCutName(account.id);
+    await store.dropHigherLower(account.id);
   }
   return true;
 }

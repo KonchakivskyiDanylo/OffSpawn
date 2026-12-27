@@ -2,6 +2,8 @@ import { lazy, type ComponentType, type LazyExoticComponent } from 'react';
 import { CASH_OUT_RULES } from './cash-out/meta';
 import { DEEP_CUT_RULES } from './deep-cut/meta';
 import { DUO_MATCH_RULES } from './duo-match/meta';
+import { dayKey } from '@/daily/day';
+import { EARNINGS_YEAR, YEAR_EARNINGS_UNTIL } from './higher-lower/meta';
 import { LINK_UP_RULES } from './link-up/meta';
 import { STANDINGS_RULES } from './standings/meta';
 import { TRIVIA_RULES } from './trivia/meta';
@@ -125,7 +127,8 @@ export const GAMES: GameMeta[] = [
           'Age — older or younger, by birthday.',
           'Career Earnings — all tournament prize money on record.',
           'FNCS Wins — regional FNCS grand finals won. Players with none come up too.',
-          'Earnings in 2026 (until mid-January) — prize money won in 2026 alone. Players who won nothing that year are left out.',
+          // Seasonal: gone from here the day it leaves the setup.
+          ...(dayKey() <= YEAR_EARNINGS_UNTIL ? [`Earnings in ${EARNINGS_YEAR} — prize money won in ${EARNINGS_YEAR} alone.`] : []),
           '🔀 Mixed — every round asks a different category. The question is shown above the pair.',
         ],
       },
@@ -133,7 +136,19 @@ export const GAMES: GameMeta[] = [
         title: 'Difficulty',
         practiceOnly: true,
         items: [
-          'A run starts with famous players far apart, then gets less known and closer. Easy ramps up slowly, Medium faster, Hard fastest.',
+          'Every run starts with famous players far apart, then gets closer.',
+          'Easy stays with players most fans know and gets closer slowly, with an easier pair now and then.',
+          'Medium moves on to regulars of the scene and gets closer sooner.',
+          'Hard gets close fast and ends up at deep cuts.',
+          'Pairs people often get wrong count as harder than they look.',
+        ],
+      },
+      {
+        title: 'Leaderboard',
+        practiceOnly: true,
+        items: [
+          'Each category and level has its own. Log in, and your best streak goes on it by itself.',
+          'Friends’ challenge links and event modes do not count.',
         ],
       },
       {
@@ -166,7 +181,6 @@ export const GAMES: GameMeta[] = [
       'Any letters and digits are allowed — a guess need not be a real player.',
       'Player names only (under Choose): every guess must be a real player’s name. Anything else is refused at no cost.',
       'From your third guess you are told if the name has a digit, not which or where.',
-      'Every player in the pool comes up once before any comes round again.',
     ],
     daily: {
       rules: [
@@ -192,29 +206,29 @@ export const GAMES: GameMeta[] = [
     },
     icon: '🗺️',
     intro: [
-      'Up to ten of a player’s major results are revealed one at a time. Name the player.',
-      'A wrong guess reveals the next clue; run out and you lose. Fewer clues is better.',
+      'Up to eight of a player’s major results are revealed one at a time. Name the player.',
+      'You have 3 hearts. A wrong guess costs one and reveals the next clue. Skipping is free.',
     ],
     rules: [
       'Majors only: Epic’s grand finals since the 2019 World Cup — regional FNCS finals, the Globals, the World Cup.',
       'Each clue is a tournament and the player’s finish.',
       'Only players with five or more majors can be the answer.',
-      'One teammate hint a round: pick a duo, trio or squad result already showing to see who the player finished it with.',
-      'When the round ends, the clues you did not need are shown, dimmed.',
+      'Two hints, one heart each: 💡 who the player finished a duo, trio or squad result with, and 🌍 their country. Your last heart cannot buy one.',
     ],
     sections: [
       {
         title: 'Game modes',
         practiceOnly: true,
         items: [
-          'Random — ten results from any year, best results last.',
-          'Order — ten results from across the career, oldest first.',
+          'Order — results from across the career, oldest first.',
+          'Random — results from any year, best results last.',
         ],
       },
       {
         title: 'Which results',
         items: [
           'A mix of finishes, favouring big stages.',
+          'The 2019 World Cup always comes last, and a top 10 there is always one of the clues.',
           'Famous players never open on a win or a $1M podium: none in the first three clues, or the first two for regulars.',
           'The clues fit one player only, except a few duos who played every major together.',
         ],
@@ -240,33 +254,21 @@ export const GAMES: GameMeta[] = [
     icon: '🤝',
     intro: [
       'A secret player’s teammates are revealed one at a time. Name the player.',
-      'Guess after any clue. The round ends on a right guess or when the clues run out.',
+      'You have 3 hearts. A wrong guess costs one and reveals the next teammate. Skipping is free.',
     ],
     rules: [
-      'Teammates are ranked by tournaments entered together.',
+      'Up to seven teammates, in random order.',
       'A clue is a teammate with three or more tournaments together. The answer has at least three such teammates and five majors.',
-      'Stuck? 🌍 shows the player’s country, once a round. It costs a clue: the next teammate is revealed with it (free once every teammate is showing).',
-      'When the round ends, the full list is shown with the counts.',
+      'Two hints, one heart each: 🌍 the player’s country, and 🔢 how many tournaments each teammate played with them. Your last heart cannot buy one.',
     ],
     daily: {
       rules: [
-        'Teammates come fewest shared tournaments first, each with its count. Equal counts can come in either order.',
+        'Up to seven teammates, in random order.',
         'A clue is a teammate with three or more tournaments together. The answer has at least three such teammates and five majors.',
-        'Stuck? 🌍 shows the player’s country, once a round, and reveals the next teammate with it.',
-        'When the round ends, the full list is shown.',
+        'Two hints, one heart each: 🌍 the player’s country, and 🔢 how many tournaments each teammate played with them. Your last heart cannot buy one.',
       ],
     },
     sections: [
-      {
-        title: 'Clue order',
-        practiceOnly: true,
-        items: [
-          'Counts shown — fewest to most shared tournaments, with each count.',
-          'Counts hidden — the same order, no numbers.',
-          'Random order — no ramp and no counts. The top teammate is never in the first four.',
-          'Teammates on the same count can come in either order.',
-        ],
-      },
       POOL_SECTION,
     ],
     terms: ['teammates', 'tournament'],
@@ -551,8 +553,8 @@ export const GAMES: GameMeta[] = [
     ],
     rules: [
       'Green is a match, red is not; arrows show which way.',
-      'Columns: region, country, status, age, career earnings, FNCS wins, FNCS finals, played together, Twitch followers.',
-      'Together is green at 10+ tournaments as teammates; a red cell shows how many.',
+      'Columns: region, country, status, age, career earnings, FNCS wins, FNCS finals, major together, Twitch followers.',
+      'Major together is green when the two were on the same team at one major or more.',
       'Career earnings always show a direction.',
       'You can guess anyone. A player with no published birthday shows — for age.',
       'The secret always has a birthday and earnings on record.',

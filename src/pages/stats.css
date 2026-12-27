@@ -201,7 +201,7 @@
 .stats-outcome--cleared { color: var(--primary); border-color: color-mix(in srgb, var(--primary) 50%, transparent); }
 
 /* A phone: the calendar's cells shrink so twenty weeks fit, and the table drops
-   what it can live without (the last-played column, the bar beside the %). */
+   what it can live without (the last-played column, the word after an average, the bar beside the %). */
 @media (max-width: 560px) {
   .stats-calendar__days,
   .stats-calendar__week {
@@ -219,11 +219,16 @@
     border-radius: 2px;
   }
   .stats-when,
+  .stats-unit,
   .stats-win__bar {
     display: none;
   }
   .stats-table th,
   .stats-table td {
     padding: 8px 4px;
+  }
+  /* A long game name takes two lines rather than pushing Best off the edge. */
+  .stats-table tbody th {
+    white-space: normal;
   }
 }

@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { effective, type PoolChoice } from '@/games/shared/pool';
 import { celebrate } from '@/lib/celebrate';
 import { logRound } from '@/lib/play-log';
+import { isReloading, reloadIfStale } from '@/lib/stale-build';
 import { markPlayed } from '@/lib/streak';
 import {
   RECORD_VERSION,
@@ -72,6 +73,8 @@ export function sendRound(record: RoundRecord, title: string): void {
  */
 let opened: { page: string; at: number; started: boolean } | null = null;
 let entered = false;
+/** When each game's round on this page began, for its time in the play log. */
+const startedAt = new Map<GameId, number>();
 
 /** A page opened: the home page or a game's. */
 export function sendOpen(page: FunnelHit['page'], daily?: boolean): void {
@@ -91,6 +94,7 @@ export function sendOpen(page: FunnelHit['page'], daily?: boolean): void {
 export function sendStart(game: GameId, daily: boolean): void {
   // Every game reports its rounds here, so the site-wide streak is kept here too.
   markPlayed();
+  startedAt.set(game, Date.now());
   const first = opened?.page === game && !opened.started;
   if (opened?.page === game) opened.started = true;
   if (SEND_ROUNDS) void post('funnel', { step: 'start', page: game, daily, first } satisfies FunnelHit);
@@ -152,6 +156,8 @@ export function useRoundRecorder<G extends GameId>(
     // The player's own copy, for "Your stats" (`lib/play-log`): kept whether or not rounds are sent.
     const fields = r as { score?: unknown; points?: unknown; hints?: unknown };
     const score = typeof fields.score === 'number' ? fields.score : fields.points; // Deep Cut scores `points`
+    const began = startedAt.get(game);
+    startedAt.delete(game);
     logRound({
       g: game,
       t: Date.now(),
@@ -160,10 +166,24 @@ export function useRoundRecorder<G extends GameId>(
       ...(setup.challenge ? { c: true as const } : {}),
       ...(typeof score === 'number' ? { s: score } : {}),
       ...(typeof fields.hints === 'number' && fields.hints > 0 ? { h: fields.hints } : {}),
+      ...detailsOf(r),
+      ...(began ? { ms: Date.now() - began } : {}),
     });
     const record: RoundRecord<G> = { v: RECORD_VERSION, game, app: APP_BUILD, data, setup, outcome, r };
     sendRound(record as RoundRecord, title);
   }, [finished, game]);
+}
+
+/** What "Your stats" shows of a round besides its end: whom or what it was about, and the guesses it took. */
+function detailsOf(r: object): { p?: string; n?: number } {
+  const { secret, board, list, guesses, steps } = r as Record<string, unknown>;
+  const about = [secret, board, list].find((item): item is { name: string } => typeof (item as { name?: unknown } | undefined)?.name === 'string');
+  const made = Array.isArray(steps)
+    ? (steps as { guess?: unknown }[]).filter((step) => step.guess).length
+    : Array.isArray(guesses)
+      ? guesses.length
+      : guesses;
+  return { ...(about ? { p: about.name } : {}), ...(typeof made === 'number' && made > 0 ? { n: made } : {}) };
 }
 
 /**
@@ -180,6 +200,7 @@ export function installErrorReporting(): void {
 const reported = new Set<string>();
 function report(message: string, stack?: string): void {
   if (!import.meta.env.PROD || reported.size >= 5 || reported.has(message)) return;
+  if (isReloading() || reloadIfStale(message)) return;
   reported.add(message);
   const body: ClientError = {
     message: message.slice(0, 500),

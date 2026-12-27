@@ -12,8 +12,8 @@ The site is React, Vite and TypeScript. Every game splits in two: a pure `engine
 | --- | --- | --- |
 | Higher or Lower | Say whether the next player's number is higher or lower. Endless; one mistake ends the run | `higher-lower` |
 | Fortnitedle | Guess a player's handle in six tries, Wordle-style | `wordle` |
-| Career Path | Name the player from ten of their major results | `career-path` |
-| Ready Up | Name the player from the teammates they played with | `who-are-ya` |
+| Career Path | Name the player from eight of their major results, with three hearts | `career-path` |
+| Ready Up | Name the player from seven teammates they played with, with three hearts | `who-are-ya` |
 | Tenite | Name all ten entries on a top-10 board | `tenaball` |
 | List | Name as many answers to a list as you can in 90 seconds | `list` |
 | Griefer | Pick the four to six of ten players who fit a rule | `impostor` |
@@ -159,7 +159,7 @@ No two rules on one board may be nearly the same: if 90% of one fits inside the 
 
 ## Higher or Lower
 
-Two dials run every round of this endless game. **Who** can appear widens round by round from the top earners down. **How close** the two values are tightens on a schedule. The answer is drawn before the player, so it cannot be read off the last one.
+Two dials run every round of this endless game. **Who** can appear widens round by round from the best-known players down. **How close** the two values are tightens on a schedule, corrected by how past rounds went. The answer is drawn before the player, so it cannot be read off the last one.
 
 **The known player never changes places.** The revealed player slides across to become the known one, nobody is shown twice in a run, and one mistake ends it. Running out of players ends the run as a win ("cleared").
 
@@ -177,30 +177,40 @@ Two dials run every round of this endless game. **Who** can appear widens round 
 
 ### Who can appear: the fame window
 
-The pool is ranked by career earnings for every category, because what makes a pair obvious is knowing who the two players are. Round one is two of the top 20, and the window then grows each round:
+The pool is ranked by recognition (`withFame` in `deal.ts`: titles, LANs and the like, from `facts.json`) for every category since 27 Dec 2026, by career earnings before that. The user: "there should be much popular people in easy", with nobody extra later on; Medium may get obscure "but not extremely"; Hard starts on known names too. The window grows each round (`WINDOW` in `engine.ts`):
 
-| Level | Grows per round | Stops at |
-| --- | --- | --- |
-| Easy | +10 | top 250 |
-| Medium | +30 | top 1,000 |
-| Hard | +60 | everyone |
+| Level | Round one from | Grows per round | Stops at |
+| --- | --- | --- | --- |
+| Easy | top 60 | +5 | top 150 |
+| Medium | top 60 | +12 | top 500, a regular with some $77K |
+| Hard | top 60 | +20 | top 1,500, still about $20K |
+
+**The same people came up too often:** the opener was drawn from the top 20, and Bugha opened 89% of Career Earnings runs. The opening is now drawn across the window (`pickOpening`; no one is above about 8%), and of five candidate runs the one with the fewest of this browser's last 40 players is dealt (`freshest`, `higher-lower:recent`). Age still leans on the few well-known players who are much older than the rest.
 
 ### How close: the schedule
 
-Four rounds per step; the last step repeats forever.
+By the last round of each step; the last step repeats forever (`SCHEDULE`). Every fourth round on Easy and every fifth on Medium is one step easier.
 
-| Level | Steps |
-| --- | --- |
-| Easy | obvious, obvious, moderate, moderate, close, very close |
-| Medium | obvious, moderate, moderate, close, very close, very close |
-| Hard | obvious, moderate, close, very close, very close, very close |
+| Level | Obvious to | Moderate to | Close to | Then |
+| --- | --- | --- | --- | --- |
+| Easy | 12 | 28 | forever | never very close |
+| Medium | 6 | 14 | 26 | very close |
+| Hard | 4 | 8 | 12 | very close |
+
+**Real answers correct the gap** (`Rates`, `fitsRound`). Few pairs have ten plays, so there are two readings: the pair's own percentage, from five plays on, blended with the gap's expected one as if that were ten plays; and how much more or less often than expected each player is called right in the category. A pair that then feels like another step is dealt as that step. The server counts them once a day from stored rounds (`GET /api/higher-lower/rates/<day>`), so everyone on a day has the same ones. No rates, no change: the gap alone decides.
+
+### The leaderboard
+
+Since 27 Dec 2026 (the user: "here it's actually interesting to see what is the most"). One board per category and level: each account's best run. It needs an account; a run without one is told where it would stand. Challenge links and event mode do not count.
+
+A run is a `Deal` (seed, category, level, day, whether it used the rates), and the same deal is always the same run. The page asks for a signed start, then sends the answers; the server deals it again, plays the answers through (`replay`), and refuses one that was too quick or does not end where it says. So a score cannot be typed in, though someone reading the page's code could still look answers up. You can take your own score off, and the owner removes or bans names under `/analytics/daily`. Code: `server/higher-lower.ts`, `Leaderboard.tsx`, `online.ts`.
 
 | Closeness | Earnings | Age | FNCS Wins | FNCS Finals | Placement |
 | --- | --- | --- | --- | --- | --- |
-| Obvious | 50%+ apart | 6+ years | 3+ titles | 8+ finals | 40%+ of the field |
-| Moderate | 25–50% | 3–5 | 2 | 4–7 | 20–40% |
-| Close | 10–25% | 2 | 1 | 2–3 | 10–20% |
-| Very close | under 10% | 0–1 | 0–1 | 0–1 | under 10% |
+| Obvious | 50%+ apart | 4.5+ years | 3+ titles | 8+ finals | 40%+ of the field |
+| Moderate | 25–50% | 3–4.5 | 2 | 4–7 | 20–40% |
+| Close | 10–25% | 2–3 | 1 | 2–3 | 10–20% |
+| Very close | under 10% | under 2 | 0–1 | 0–1 | under 10% |
 
 ### How the next player is picked
 
@@ -251,7 +261,7 @@ Wordle on a player's handle: six guesses, and every tile turns green (right plac
 - **Stripped.** Spaces and punctuation go, and case does not matter.
 - **Digits count.** They are characters and have keys of their own.
 - **Any string goes.** A guess must be the answer's length but need not be a real player.
-- **Or player names only** (13 Oct 2026, the user: harder, so "it shouldn't be in random"). A **Guesses** row under Choose, below Region and Difficulty: *Anything* or *Player names only*. With the second, every guess must be a player's handle or one of their Liquipedia aliases (`playerNames` in `wordle/engine.ts`: 6,315 names, 1,389 of six characters, 56 of twelve). A guess that is not one is refused, like Wordle's "not in word list", and costs nothing. Random, an event field and the daily always take anything. The pick is remembered (`wordle:names-only`), and a round played this way is recorded with setup mode `names-only`.
+- **Or player names only** (13 Oct 2026, the user: harder, so "it shouldn't be in random"). A **Guesses** row under Choose, below Region and Difficulty: *Anything* or *Player names only*. With the second, every guess must be a player's handle or one of their Liquipedia aliases (`playerNames` in `wordle/engine.ts`: 6,315 names, 1,389 of six characters, 56 of twelve). A guess that is not one is refused, like Wordle's "not in word list", and costs nothing. Random, an event field and the daily always take anything. The pick is remembered (`wordle:names-only`), and a round played this way is recorded with setup mode `names-only`; one with anything allowed as `anything` since 27 Dec 2026, and Fortnitedle's analytics page sets the two side by side.
 - **Repeated letters score like Wordle.** Greens are taken first, then yellows from what is left, so a second copy of a letter the name has once is grey.
 
 **Who can be the answer:** 5,585 handles. After normalising, a handle must be 3–12 characters and use at least two different characters. Anything with a parenthesis is out, because "Nate (NA player)" would become the twelve-tile NATENAPLAYER.
@@ -266,14 +276,14 @@ Until 8 Oct 2026 it went by difficulty: Easy showed the digit and greened its ke
 
 ## Career Path
 
-You name a secret player from their results at majors, revealed one at a time: up to ten clues, each a tournament and where they finished.
+You name a secret player from their results at majors, revealed one at a time: up to eight clues (ten until 27 Dec 2026), each a tournament and where they finished.
 
-- **Clues and guesses.** A wrong guess reveals the next clue, and running out of clues loses. The score is how many clues you needed.
+- **Three hearts** (27 Dec 2026, `games/shared/lives.ts`). A wrong guess costs one and brings the next clue; a skip brings it for free; a hint costs one and is refused on the last. The round is lost when the hearts are gone, not the clues.
 - **Who can be the answer:** 1,175 players with at least five majors on record. In event mode it is anyone in the field with a major at all: all 101 at the 2026 Globals once cell 7 has run, against 79 before.
-- **Five guesses at least.** A career shorter than five majors still gets five guesses (`MIN_GUESSES`). The ones after its last clue reveal nothing new.
-- **Modes.** Random (the default since 14 Oct 2026) builds up: the ten in any year order, from the least telling result to the most (`telling` in the engine: the finish on a log scale, plus up to half for the stage), give or take `RAMP_JITTER` so close results can swap but a 43rd never follows a top 10. The user: "later places give you much more information… no top 43 in last guess, but like top 5". The last clue is now a top 3 in 39% of hands and a top 10 in 72% (median 5th); a plain shuffle gave 10%, 29% and 18th. Order reads the ten oldest first, as a career arc. The daily, when it comes back, uses Random.
+- **The World Cup comes last** in both modes, whatever its year, and a top 10 there is always one of the eight: it is the result most people know.
+- **Modes.** Order (the default since 27 Dec 2026, the user: "Order better"; also the daily's) reads the clues oldest first, as a career arc. Random builds up: from the least telling result to the most (`telling` in the engine: the finish on a log scale, plus up to half for the stage), give or take `RAMP_JITTER` so close results can swap but a 43rd never follows a top 10.
 
-### How the ten are chosen
+### How the eight are chosen
 
 The clues are picked one at a time. Each unused result is scored on what it would add to the list so far:
 
@@ -292,29 +302,31 @@ The clues are picked one at a time. Each unused result is scored on what it woul
 - **One player only.** If the chosen clues still fit someone else, the weakest is swapped for a result that player did not share. Thirteen careers cannot be split, because every major was played beside the same partner. There, naming the partner costs one clue.
 - **The opening does not give it away.** A signature result (any major win, or a podium at a $1M+ event) never appears in the first three clues for household names, or the first two for regulars. The deep cuts get theirs early.
 
-**Short careers are shown whole.** A career of ten majors or fewer has nothing to choose from, so all of it is shown. In Order that reads oldest first whatever it opens on.
+**Short careers are shown whole.** A career of eight majors or fewer has nothing to choose from, so all of it is shown. In Order that reads oldest first, the World Cup aside, whatever it opens on.
 
-**After the round** the rest of the ten turn face up, dimmed, so you can see what was coming next.
+**After the round** the rest of the eight turn face up, dimmed, so you can see what was coming next.
 
-**Teammate hint** (31 Oct 2026, the user: "the player chooses hint and he can click on any tournament that he has already revealed and see who was the teammate at this tournament? Maybe even more than 1, but implement it at least"). One a round (`TEAMMATE_HINTS`): **💡 Show a teammate** lights up the duo, trio and squad results already showing, and the one you pick reads "with Elitxe". It costs nothing but itself. A solo result cannot be picked, nor a team the file cannot name in full — a partner with no page, or two teams sharing a place (`teammatesAt`): 95% of team results on the 29 Oct export can. The hints are kept in the daily's saved progress and recorded with the round (`hints`, clue indices).
+**Teammate hint** (31 Oct 2026, the user: "the player chooses hint and he can click on any tournament that he has already revealed and see who was the teammate at this tournament? Maybe even more than 1, but implement it at least"). One a round (`TEAMMATE_HINTS`): **💡 Show a teammate** lights up the duo, trio and squad results already showing, and the one you pick reads "with Elitxe". It costs a heart since 27 Dec 2026. A solo result cannot be picked, nor a team the file cannot name in full — a partner with no page, or two teams sharing a place (`teammatesAt`): 95% of team results on the 29 Oct export can. The hints are kept in the daily's saved progress and recorded with the round (`hints`, clue indices). **Nationality hint** (27 Dec 2026): the player's country, once, for a heart.
 
 ## Ready Up (was Who Are Ya?)
 
-You name a secret player from the people they have played tournaments with, revealed one at a time. You may guess after every clue, and the round ends on a correct guess or when the clues run out.
+You name a secret player from the people they have played tournaments with, revealed one at a time. Three hearts, as in Career Path: a wrong guess costs one and brings the next teammate, a skip is free.
 
 **Teammates are counted from every tournament on record.** Two players are teammates at a tournament when they share one result, such as a duo or trio. A pair's count is the number of tournaments entered together; two solo players at the same event are not teammates. `teammates.json` keeps each player's 50 most frequent.
 
 **A clue is a teammate with 3+ shared tournaments** (`MIN_SHARED`). Before that, 44–48% of clues were pickup partners from one or two cash cups.
 
-**Who can be the answer:** 1,165 players with at least three such teammates and five majors on record (`facts.json`'s `apps`, which the code calls `MIN_TOURNAMENTS`). In event mode, anyone in the field with a teammate; a hand shorter than five gets five guesses.
+**Who can be the answer:** 1,165 players with at least three such teammates and five majors on record (`facts.json`'s `apps`, which the code calls `MIN_TOURNAMENTS`). In event mode, anyone in the field with a teammate.
 
-### How the ten clues are drawn
+### How the seven clues are drawn
 
-The hand always holds the number one teammate, usually the duo partner and the fact that makes the chain solvable. The other nine are drawn one from each slice of the rest of the list (teammates with 3+ shared tournaments only). For a long list a hand looks like teammates 1, 3, 9, 14, 19, 25, 30, 36, 41 and 47.
+The hand always holds the number one teammate, usually the duo partner and the fact that makes the chain solvable. The other six are drawn one from each slice of the next closest, down to the 18th (`CLUE_REACH`; the whole list until 27 Dec 2026, with ten clues). For a long list a hand looks like teammates 1, 3, 6, 8, 11, 14 and 17.
 
-That spread means you are never dealt the ten weakest, and meeting the same player twice gives a different hand. The old version always showed the top ten in the same order.
+That spread means you are never dealt the seven weakest, and meeting the same player twice gives a different hand. The old version always showed the top ten in the same order.
 
 ### Clue order
+
+**Only Random order is played since 27 Dec 2026** (the user: "maybe only random with hidden numbers"), and there is no mode to pick. The other two stay in the engine.
 
 | Mode | Order | Counts shown |
 | --- | --- | --- |
@@ -326,7 +338,7 @@ A plain shuffle dealt the duo partner first one round in ten, which ended a know
 
 A clue card shows the teammate's name and country, spelled out: no organisation and no country code (13 Oct 2026).
 
-**The country hint** (19 Dec 2026): first the country appeared by itself halfway through the hand; the same day the user asked for it as a hint you choose ("maybe just add a hint?"). 🌍 shows the secret player's country once a round and is paid for like Curveball's, as a skip: the next teammate comes with it, so the round counts one more clue. With every teammate showing it is free. Not offered for a player with no country. The record carries `hints`. A saved daily does not keep it yet (the dailies are off); add it to the clue snapshot before they return.
+**Two hints, a heart each** (27 Dec 2026): 🌍 the secret player's country (there since 19 Dec, when it cost a skip) and 🔢 how many tournaments each teammate shared with them. Neither is sold for the last heart. The country is not offered for a player without one. A saved daily keeps both.
 
 ## Tenite
 
@@ -555,7 +567,7 @@ A 3×3 grid has a rule on each row and each column; every cell needs one player 
 
 At every level any player who fits is accepted. The level decides what the board is built around, not who you may type. A name that fits no open cell costs a life, and the last life ends the board. Hard used to say "nine guesses, one per cell", which was one life said the long way round.
 
-**Lives are hearts in every game that has them:** Tic Tac Toe, Tenite Hard, Connections and Guess the Player (`Hearts` in `components/ui.tsx`). Career Path and Who Are Ya count clues instead, Fortnitedle's rows are its tries, and Higher or Lower and Griefer end on the first mistake.
+**Lives are hearts in every game that has them:** Tic Tac Toe, Tenite Hard, Connections and Guess the Player (`Hearts` in `components/ui.tsx`). Career Path and Ready Up do too since 27 Dec 2026, Fortnitedle's rows are its tries, and Higher or Lower and Griefer end on the first mistake.
 
 ### How a board is built
 
@@ -699,7 +711,7 @@ Three modes (the user, 14 Oct 2026: "2 modes. One is which is now with amount of
 Seven games added on 2 October 2026 from the user's roadmaps, hidden in the registry until 24 Nov 2026. They share three pieces:
 
 - **One Easy / Medium / Hard** (`LevelSetup`), with pools that widen rather than slice (`games/shared/levels.ts`): Easy the Easy tier, Medium Easy + Medium, Hard everyone. The secret comes from a no-repeat bag per game and level (`dealFresh`).
-- **The clue loop** (`games/shared/clue-round.ts`) for the five that reveal clues: a wrong guess or a skip reveals the next, a wrong guess with everything showing ends the round, and a hand shorter than its `minGuesses` makes the difference up with guesses that reveal nothing. Career Path and Who Are Ya keep their own copies of the same loop.
+- **The clue loop** (`games/shared/clue-round.ts`) for the five that reveal clues: a wrong guess or a skip reveals the next, a wrong guess with everything showing ends the round, and a hand shorter than its `minGuesses` makes the difference up with guesses that reveal nothing. Career Path and Who Are Ya have loops of their own, on hearts (`games/shared/lives.ts`).
 - **`bios.json`** (`build_bios` in `scripts/pipeline/enrich.py`): real names and dated organisation stints from `transfers.json`. Until it is built, `loadBios()` falls back to `players.json`'s names and `orgs.json`'s undated lists, and the modes that need dates are greyed out.
 
 | Game | What you do | Folder |
@@ -848,7 +860,7 @@ You guess any player and get a row of comparisons against the secret one, then u
 | Career earnings | always a direction: exact-matching a six-figure number would never land |
 | FNCS wins | exact, or a direction |
 | FNCS finals played | exact, or a direction |
-| Together | green when the two have entered 10+ tournaments as teammates; a red cell still shows how many |
+| Major together | yes or no: on the same team at one major or more (`teammateGraph` from Link Up). Until 27 Dec 2026 it was 10+ tournaments of any kind, with the count |
 
 **Two feedback styles:**
 
@@ -877,7 +889,9 @@ Watch for React running effects twice in development: an effect that clears the 
 
 **The site-wide streak** (the user: "Add streak as an overall website play… if there is no dailies"): days in a row with at least one round started, any game, kept in the browser (`lib/streak.ts`, key `play-days`, the player's own calendar day rather than Berlin's). `sendStart` marks the day, so every game counts without its own code. 🔥 and the count sit in the header once there is a streak, dimmed while today is still to play, and the home page says where it stands. Like the daily streaks it counts up to yesterday until today is played.
 
-**Your stats** (`/stats`, `pages/Stats.tsx`, 20 Dec 2026; the user: "I like 'your stats page'. It's gonna be for every person right? Do it great"). Per browser, no account and nothing from the server: everyone sees their own play. It shows the streak and best, days played, rounds finished, win rate and most played game; a 20-week calendar (rounds a day, one hue light to dark); a table per game (rounds, won %, best score, last played); Tenite boards and List lists cleared and the best Higher or Lower streaks (read from what those games already kept); games not tried yet; and the latest rounds. Finished rounds are logged by `useRoundRecorder` into `play-log` (`lib/play-log.ts`: game, time, outcome, daily/challenge flags, score and hints where the payload has them; the last 3,000), whether or not sending to the server is on. That log starts on 20 Dec 2026, so older rounds only show through the streak days and the Tenite/List progress. Linked from the 🔥 chip, the home page's streak line and the footer.
+**Your stats** (`/stats`, `pages/Stats.tsx`, 20 Dec 2026; the user: "I like 'your stats page'. It's gonna be for every person right? Do it great"). Per browser, no account and nothing from the server: everyone sees their own play. It shows the streak and best, days played, rounds finished, win rate and most played game; a 20-week calendar (rounds a day, one hue light to dark); a table per game (rounds, won %, best score, last played); Tenite boards and List lists cleared and the best Higher or Lower streaks (read from what those games already kept); games not tried yet; and the latest rounds. Finished rounds are logged by `useRoundRecorder` into `play-log` (`lib/play-log.ts`: game, time, outcome, daily/challenge flags, score and hints where the payload has them; the last 3,000), whether or not sending to the server is on. That log starts on 20 Dec 2026, so older rounds only show through the streak days and the Tenite/List progress. **Reworked on 27 Dec 2026:** the calendar grows from 20 weeks to a year as your play goes back further; averages (score, or guesses per solved round) and the fastest solve; no win rate for Higher or Lower, whose bests are a table of category by level; fourteen latest rounds with whom each was about. The log gained `p`, `n` and `ms` for that, so averages and times start that day. Linked from the 🔥 chip, the home page's streak line and the footer.
+
+**A tab left open over a deploy reloads itself** (27 Dec 2026, `lib/stale-build.ts`): it asks for files the new build no longer has ("Failed to fetch dynamically imported module", "Unable to preload CSS"), which filled the error list. Once per five minutes, so a file really missing still shows the error page and is reported.
 
 **Ready Up's daily keeps the country hint over a reload** (20 Dec 2026): the saved clue round (`daily/clue-round.ts`) now stores `countryHint`, so reopening a day does not offer the hint again for free.
 
@@ -1020,7 +1034,7 @@ Its sections are in `scripts/check-games/`; `setup.ts` there loads the data. The
 
 It plays every game with a perfect player, generating the random games many times over to catch a board that is rare but impossible:
 
-- **Higher or Lower:** 5 runs of 40 rounds per category and level.
+- **Higher or Lower:** 5 runs of 40 rounds per category and level; nobody opens too many runs; real answers move a pair only once there are enough; a leaderboard run replays to its own score.
   - Round one is top 20 against top 20, and the cap is never left.
   - No tie without an Equal button, and no obvious pair once the schedule reaches close.
   - Under 75% of answers flip direction, and on Hard a shown 0 must not always go up.
@@ -1034,8 +1048,8 @@ It plays every game with a perfect player, generating the random games many time
   - Higher or Lower's region lean shows more regions than without it.
 - **Definitions:** the matcher explains the right terms for tricky titles, and the LAN list names every LAN.
 - **Fortnitedle:** three guesses into a digit answer, every difficulty, Random and the daily say there is a digit, with no digit or # shown and no key coloured; two guesses in, nothing.
-- **Career Path:** a two-clue round lasts exactly five wrong guesses, a ten-clue round ten, and giving up is never recorded as running out. Random builds up for every answerable player: no clue comes before one less telling by more than `RAMP_JITTER`.
-- **Who Are Ya:** the number one teammate is last in the ramped orders and never in Random's first four; a two-clue hand lasts five wrong guesses.
+- **Career Path:** three wrong guesses end a round however many clues it has, a skip costs nothing, a hint costs a heart and is refused on the last, the World Cup is last and a top 10 there always in, and giving up is never recorded as running out. Random builds up for every answerable player: no clue comes before one less telling by more than `RAMP_JITTER`.
+- **Who Are Ya:** the number one teammate is last in the ramped orders and never in Random's first four; three hearts on any hand, and each of the two hints costs one.
 - **Whole field:** every secret-player game deals all of an event field that its data allows, and Griefer, Connections and Tic Tac Toe build boards from the whole field.
 - **Analytics:** one real round per game, recorded and aggregated the way the dashboard reads it; the filters narrow every table, and the player view finds its player.
 - **Daily puzzles:** midnight in Berlin on both sides of a clock change; each game numbered from its own first day; 30 days in a row each with all seven built dailies (served or not), nobody in two games on one day, Higher or Lower's ten pairs of well-known players that play through a wrong answer, come back from a save and pin their numbers, a different category every day and nobody in its pairs twice in a week; a day kept with Tenite alone filled in without changing Tenite or putting a player in two games; no secret player, board or list twice, no kind of board or list on days 2 apart or board family 7 apart, no board on active status, three different secrets a day, all well known; every puzzle rebuilds, a saved round comes back, and the answer wins; a Tenite day pins once, plays from its pinned board, carries "as of" unless it is about one event, and keeps its saved rounds. Analytics: a round finished before the first funnel count is not in the finish rate. The archive: a day's round survives the next day starting, a late day is saved beside it, and a late day counts as played but not towards the streak. `check:server` asks the endpoint for today twice and gets the same set.
@@ -1070,8 +1084,8 @@ From **5 October 2026** (`DAILY_START`) the live site is **daily puzzles only** 
 | Game | The daily is | Score and grid |
 | --- | --- | --- |
 | Fortnitedle | a well-known name; from guess 3, told the name has a digit, as in every round | `4/6`, Wordle's rows |
-| Career Path | a well-known player, clues building up (Random) | `3/10`, one square per clue: 🟥 guessed wrong, ⬛ skipped, 🟩 named, ⬜ not needed |
-| Who Are Ya | a well-known player, counts shown, weakest teammate first | the same as Career Path |
+| Career Path | a well-known player, clues in order | `3/8`, one square per clue: 🟥 guessed wrong, ⬛ skipped, 🟩 named, ⬜ not needed |
+| Who Are Ya | a well-known player, in random order, counts hidden | the same as Career Path |
 | Tenite | a board of a known kind (players, seasons, FNCS, places, teammates, events, orgs and countries, Div Cups all time, the Globals), six of its ten rows well known; 5 lives | `7/10`, the ten slots and the hearts left |
 | List | a list of 10–60 with four famous names and 40% well known; wrong answers cost 3 seconds | `14/37`, ten blocks for the share found |
 | Tic Tac Toe | a Medium grid; the last week's rules left out | `9/9`, the grid and the hearts left |

@@ -26,6 +26,12 @@ export interface LoggedRound {
   s?: number;
   /** Hints taken, where the game counts them. */
   h?: number;
+  /** Whom or what it was about: the secret player, the board, the list. From 27 Dec 2026, like the two below. */
+  p?: string;
+  /** Guesses made, in the games that count them. */
+  n?: number;
+  /** Start to finish, ms. Absent when the round was picked up again after a reload. */
+  ms?: number;
 }
 
 const KEY = 'play-log';

@@ -24,6 +24,7 @@ import {
   type StandingsRow,
   tally,
   top,
+  type WordleMode,
 } from './shared';
 
 // -------------------------------------------------------------- per game --
@@ -57,6 +58,30 @@ export function secrets(
       row.guessTotal += guesses;
     }
     rows.set(row.id, row);
+  });
+  return [...rows.values()]
+    .map(({ guessTotal, ...row }) => ({ ...row, avgGuesses: mean(guessTotal, row.solved) }))
+    .sort((a, b) => b.plays - a.plays);
+}
+
+/**
+ * Fortnitedle by what a guess could be: anything, or player names only (the
+ * switch under Choose). "Anything" is only recorded since 27 Dec 2026; a
+ * Chosen round from before it with no mode was that.
+ */
+export function wordleModes(rounds: Stored<RoundRecord<'wordle'>>[]): WordleMode[] {
+  const rows = new Map<string, WordleMode & { guessTotal: number }>();
+  each(rounds, ({ body }) => {
+    const { daily, event, pick, mode, challenge } = body.setup ?? {};
+    const key = mode === 'names-only' ? mode : daily ? 'daily' : challenge ? 'challenge' : event ? 'event' : pick === 'custom' ? 'anything' : 'random';
+    const row = rows.get(key) ?? { mode: key, plays: 0, solved: 0, gaveUp: 0, avgGuesses: null, guessTotal: 0 };
+    row.plays++;
+    if (body.outcome === 'gave-up') row.gaveUp++;
+    if (body.outcome === 'won') {
+      row.solved++;
+      row.guessTotal += body.r.guesses;
+    }
+    rows.set(key, row);
   });
   return [...rows.values()]
     .map(({ guessTotal, ...row }) => ({ ...row, avgGuesses: mean(guessTotal, row.solved) }))
@@ -352,13 +377,15 @@ export function higherLower(rounds: Stored<RoundRecord<'higher-lower'>>[]): Dash
     run.best = Math.max(run.best, body.r.score);
     runs.set(key, run);
     for (const pair of body.r.pairs) {
-      const pairKey = `${category}|${pair.shown.id}|${pair.hidden.id}`;
-      const row = pairs.get(pairKey) ?? { category, shown: pair.shown.name, hidden: pair.hidden.name, seen: 0, correct: 0 };
+      // Mixed asks a different one each pair, and says which since 19 Dec 2026.
+      const asked = pair.category ?? category;
+      const pairKey = `${asked}|${pair.shown.id}|${pair.hidden.id}`;
+      const row = pairs.get(pairKey) ?? { category: asked, shown: pair.shown.name, hidden: pair.hidden.name, seen: 0, correct: 0 };
       row.seen++;
       if (pair.correct) row.correct++;
       pairs.set(pairKey, row);
-      const playerKey = `${category}|${pair.hidden.id}`;
-      const player = players.get(playerKey) ?? { id: pair.hidden.id, name: `${pair.hidden.name} (${category})`, plays: 0, solved: 0, avgGuesses: null };
+      const playerKey = `${asked}|${pair.hidden.id}`;
+      const player = players.get(playerKey) ?? { id: pair.hidden.id, name: `${pair.hidden.name} (${asked})`, plays: 0, solved: 0, avgGuesses: null };
       player.plays++;
       if (pair.correct) player.solved++;
       players.set(playerKey, player);

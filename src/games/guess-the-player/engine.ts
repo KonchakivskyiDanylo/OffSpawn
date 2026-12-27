@@ -14,14 +14,6 @@ export type FeedbackMode = 'exact' | 'direction';
 
 export const MAX_GUESSES = 8;
 
-/**
- * Shared tournaments before two players count as having played together.
- *
- * One or two is a pickup duo for a cash cup, and it would turn the column
- * green for pairs nobody would ever call teammates. Ten is a partnership.
- */
-export const TOGETHER_MIN = 10;
-
 export type AttributeKey =
   | 'region'
   | 'country'
@@ -56,8 +48,8 @@ export type CellState = 'hit' | 'miss' | 'unknown';
 export interface Extras {
   /** FNCS grand finals a player has appeared in, from `facts.json`. */
   fncsFinals?: (playerId: string) => number;
-  /** Tournaments two players entered together, from `teammates.json`. */
-  together?: (a: string, b: string) => number;
+  /** Whether two players were ever on one team at a major, from `career_path.json`. */
+  together?: (a: string, b: string) => boolean;
   /** Twitch followers, while the server has fresh counts; null is no channel. */
   twitch?: (playerId: string) => number | null;
 }
@@ -132,17 +124,18 @@ function numericResult(
 }
 
 /**
- * Whether the guess is one of the secret player's regular teammates.
+ * Whether the guess and the secret player have been teammates at a major.
  *
- * Green on ten shared tournaments or more — see `TOGETHER_MIN`. A red cell
- * still prints the count when there is one, because "Only 4" says you are
- * circling the right duo even when it is not the answer.
+ * Yes or no since 27 Dec 2026 (the user: "no need to show how many
+ * tournaments together… even better 1 major tournament together"). Before
+ * that it was green on ten shared tournaments, and a red cell gave the count.
+ * One major is as common for the known players (about nine such teammates
+ * each) and is something people remember.
  */
-function togetherResult(guess: RosterPlayer, secret: RosterPlayer, count: number): AttributeResult {
-  const base = { key: 'together' as const, label: 'Played together' };
+function togetherResult(guess: RosterPlayer, secret: RosterPlayer, together: boolean): AttributeResult {
+  const base = { key: 'together' as const, label: 'Teammates at a major' };
   if (guess.id === secret.id) return { ...base, display: '—', state: 'hit' };
-  if (count >= TOGETHER_MIN) return { ...base, display: `${count} events`, state: 'hit' };
-  return { ...base, display: count > 0 ? `Only ${count}` : 'Never', state: 'miss' };
+  return { ...base, display: together ? 'Yes' : 'No', state: together ? 'hit' : 'miss' };
 }
 
 export function compare(

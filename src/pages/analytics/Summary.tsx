@@ -195,7 +195,8 @@ export function Summary({ data, game }: { data: Dashboard; game?: GameId }) {
 
     // Hardest and easiest, on enough rounds.
     const rated = data.games
-      .filter((g) => g.rounds >= 10)
+      // An endless run is never won, however easy.
+      .filter((g) => g.rounds >= 10 && g.game !== 'higher-lower')
       .map((g) => ({ game: g.game, rate: (g.outcomes.won + g.outcomes.cleared) / g.rounds }))
       .sort((a, b) => a.rate - b.rate);
     if (rated.length >= 2) {

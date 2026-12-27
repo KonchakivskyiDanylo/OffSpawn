@@ -1,7 +1,9 @@
-import { useMemo } from 'react';
+import { useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import type { GameId, Outcome } from '@/analytics/types';
-import { addDays } from '@/daily/day';
+import { addDays, daysBetween } from '@/daily/day';
+import { EARNINGS_YEAR } from '@/games/higher-lower/meta';
+import { DIFFICULTIES, DIFFICULTY_META } from '@/games/shared/difficulty';
 import { getGame, VISIBLE_GAMES, type GameMeta } from '@/games/registry';
 import { usePlayLog, type LoggedRound } from '@/lib/play-log';
 import { STATS_META, usePageMeta } from '@/lib/seo';
@@ -24,12 +26,19 @@ import './stats.css';
  * bests.
  */
 
-
-/** Weeks of history the calendar shows. */
+/**
+ * Weeks the calendar shows: twenty to begin with, one more each week once your
+ * play goes back further, up to a year (the user, 27 Dec 2026).
+ */
 const WEEKS = 20;
+const YEAR_WEEKS = 53;
+/** Latest rounds listed: fourteen, "because Fortnite". */
+const LATEST = 14;
 
 const WINS: readonly Outcome[] = ['won'];
 const ENDED: readonly Outcome[] = ['won', 'lost', 'gave-up'];
+/** Endless runs: every one ends in a mistake, so there is nothing to win. */
+const ENDLESS: readonly GameId[] = ['higher-lower'];
 
 interface GameLine {
   game: GameMeta;
@@ -38,6 +47,12 @@ interface GameLine {
   /** Rounds that can be won or lost; scored runs (`cleared`) are not. */
   decided: number;
   best: number | null;
+  /** Added up over the rounds with a score, and how many there were. */
+  score: { total: number; rounds: number };
+  /** The same for guesses, over the rounds won. */
+  guesses: { total: number; rounds: number };
+  /** The quickest round won, ms. */
+  fastest: number | null;
   hints: number;
   last: number;
 }
@@ -57,6 +72,7 @@ export function Stats() {
   const favourite = lines[0];
   const untried = VISIBLE_GAMES.filter((game) => !lines.some((line) => line.game.id === game.id));
   const daysPlayed = allDays.length;
+  const weeks = weeksOf(allDays);
 
   return (
     <div className="page stack-lg">
@@ -92,11 +108,11 @@ export function Stats() {
       <section className="card stack">
         <div className="row-between">
           <div className="card__title" style={{ marginBottom: 0 }}>
-            The last {WEEKS} weeks
+            {weeks >= YEAR_WEEKS ? 'The last year' : `The last ${weeks} weeks`}
           </div>
           <Legend />
         </div>
-        <Calendar days={days} played={streak.days} />
+        <Calendar days={days} played={streak.days} weeks={weeks} />
       </section>
 
       <section className="card stack">
@@ -113,6 +129,9 @@ export function Stats() {
                     Rounds
                   </th>
                   <th scope="col">Won</th>
+                  <th scope="col" className="num">
+                    Average
+                  </th>
                   <th scope="col" className="num">
                     Best
                   </th>
@@ -133,7 +152,8 @@ export function Stats() {
                     <td>
                       <WinBar won={line.won} decided={line.decided} />
                     </td>
-                    <td className="num">{line.best === null ? '—' : line.best}</td>
+                    <td className="num">{averageOf(line)}</td>
+                    <td className="num">{line.best ?? (line.guesses.rounds && line.fastest !== null ? duration(line.fastest) : '—')}</td>
                     <td className="num muted stats-when">{ago(line.last)}</td>
                   </tr>
                 ))}
@@ -146,8 +166,9 @@ export function Stats() {
           </p>
         )}
         <p className="tiny faint" style={{ margin: 0 }}>
-          Best is the game’s own score: a Higher or Lower streak, Standings or Cash Out points, Trivia out of 10. Won counts
-          puzzles you can win or lose; scored runs are rounds, not wins.
+          Average and best are the game’s own score, like a Higher or Lower streak or Cash Out points. In guessing games the
+          average is guesses per solved round and the best your fastest solve, counted from 27 December 2026. Won counts only
+          puzzles you can win.
         </p>
       </section>
 
@@ -207,16 +228,49 @@ function perGame(log: readonly LoggedRound[]): GameLine[] {
     if (!game) continue;
     const line =
       out.get(round.g) ??
-      ({ game, rounds: 0, won: 0, decided: 0, best: null, hints: 0, last: 0 } satisfies GameLine);
+      ({ game, rounds: 0, won: 0, decided: 0, best: null, score: { total: 0, rounds: 0 }, guesses: { total: 0, rounds: 0 }, fastest: null, hints: 0, last: 0 } satisfies GameLine);
     line.rounds++;
     if (WINS.includes(round.o)) line.won++;
-    if (ENDED.includes(round.o)) line.decided++;
-    if (typeof round.s === 'number') line.best = Math.max(line.best ?? round.s, round.s);
+    if (ENDED.includes(round.o) && !ENDLESS.includes(round.g)) line.decided++;
+    if (typeof round.s === 'number') {
+      line.best = Math.max(line.best ?? round.s, round.s);
+      line.score.total += round.s;
+      line.score.rounds++;
+    }
+    if (round.o === 'won' && round.n) {
+      line.guesses.total += round.n;
+      line.guesses.rounds++;
+    }
+    if (round.o === 'won' && round.ms) line.fastest = Math.min(line.fastest ?? round.ms, round.ms);
     line.hints += round.h ?? 0;
     line.last = Math.max(line.last, round.t);
     out.set(round.g, line);
   }
   return [...out.values()].sort((a, b) => b.rounds - a.rounds || b.last - a.last);
+}
+
+function averageOf({ score, guesses }: GameLine): ReactNode {
+  const mean = ({ total, rounds }: { total: number; rounds: number }) => String(Math.round((total / rounds) * 10) / 10);
+  if (score.rounds) return mean(score);
+  if (!guesses.rounds) return '—';
+  return (
+    <>
+      {mean(guesses)}
+      <span className="stats-unit"> guesses</span>
+    </>
+  );
+}
+
+/** "48s", "3:07". */
+function duration(ms: number): string {
+  const seconds = Math.max(1, Math.round(ms / 1000));
+  return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
+function weeksOf(days: readonly string[]): number {
+  if (!days.length) return WEEKS;
+  const first = days.reduce((a, b) => (a < b ? a : b));
+  return Math.min(YEAR_WEEKS, Math.max(WEEKS, Math.ceil(daysBetween(first, localDay()) / 7) + 1));
 }
 
 /** Four steps of one hue, by rounds that day (a day with only a started round is the first). */
@@ -246,19 +300,24 @@ const WEEKDAYS = ['Mon', '', 'Wed', '', 'Fri', '', 'Sun'];
  * says its day and rounds on hover and to screen readers; the totals above
  * and the table below carry the same numbers as text.
  */
-function Calendar({ days, played }: { days: ReadonlyMap<string, number>; played: readonly string[] }) {
+function Calendar({ days, played, weeks }: { days: ReadonlyMap<string, number>; played: readonly string[]; weeks: number }) {
+  // Wider than the card once it covers more weeks: it opens on the latest.
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (box.current) box.current.scrollLeft = box.current.scrollWidth;
+  }, [weeks]);
   const today = localDay();
   const playedSet = new Set(played);
   const weekday = (new Date().getDay() + 6) % 7; // Monday 0
-  const start = addDays(today, -(WEEKS - 1) * 7 - weekday);
+  const start = addDays(today, -(weeks - 1) * 7 - weekday);
   const columns: string[][] = [];
-  for (let week = 0; week < WEEKS; week++) {
+  for (let week = 0; week < weeks; week++) {
     columns.push(Array.from({ length: 7 }, (_, d) => addDays(start, week * 7 + d)));
   }
   const total = [...days.entries()].filter(([day]) => day >= start).reduce((n, [, count]) => n + count, 0);
 
   return (
-    <div className="stats-calendar" role="img" aria-label={`${plural(total, 'round')} finished in the last ${WEEKS} weeks`}>
+    <div className="stats-calendar" role="img" aria-label={`${plural(total, 'round')} finished in the last ${weeks} weeks`} ref={box}>
       <div className="stats-calendar__days" aria-hidden="true">
         {WEEKDAYS.map((name, index) => (
           <span key={index}>{name}</span>
@@ -336,12 +395,31 @@ function Collections() {
       {bests.length ? (
         <div className="stack-sm">
           <strong className="small">Best Higher or Lower streaks</strong>
-          <div className="stats-chips">
-            {bests.map((best) => (
-              <span key={best.label} className="chip">
-                {best.label}: <strong>{best.score}</strong>
-              </span>
-            ))}
+          <div className="stats-table-wrap">
+            <table className="stats-table">
+              <thead>
+                <tr>
+                  <th scope="col">Category</th>
+                  {DIFFICULTIES.map((level) => (
+                    <th key={level} scope="col" className="num">
+                      {DIFFICULTY_META[level].label}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {bests.map((row) => (
+                  <tr key={row.label}>
+                    <th scope="row">{row.label}</th>
+                    {row.scores.map((score, i) => (
+                      <td key={DIFFICULTIES[i]} className="num">
+                        {score || <span className="faint">—</span>}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </div>
       ) : null}
@@ -357,35 +435,26 @@ function counts(progress: Record<string, string>): { won: number; total: number 
 const HL_CATEGORIES: Record<string, string> = {
   age: 'Age',
   earnings: 'Career Earnings',
+  yearEarnings: `Earnings in ${EARNINGS_YEAR}`,
   fncsWins: 'FNCS Wins',
   fncsFinals: 'FNCS Finals',
   placement: 'Placement',
   mixed: 'Mixed',
 };
-const LEVELS: Record<string, string> = { easy: 'Easy', medium: 'Medium', hard: 'Hard' };
-
-/** Higher or Lower keeps a best per category and level (`best:higher-lower:<category>:roster:<level>`). */
-function higherLowerBests(): { label: string; score: number }[] {
-  const out: { label: string; score: number }[] = [];
-  try {
-    for (let i = 0; i < window.localStorage.length; i++) {
-      const key = window.localStorage.key(i) ?? '';
-      const match = /^chillfn:best:higher-lower:([^:]+):roster:([^:]+)$/.exec(key);
-      if (!match) continue;
-      const score = readLocal<number>(key.slice('chillfn:'.length), 0);
-      const category = HL_CATEGORIES[match[1]] ?? match[1].replace(/^year-?earnings.*$/i, 'Earnings by year');
-      if (score > 0) out.push({ label: `${category} · ${LEVELS[match[2]] ?? match[2]}`, score });
-    }
-  } catch {
-    /* storage unavailable */
-  }
-  return out.sort((a, b) => b.score - a.score).slice(0, 8);
+/** Higher or Lower keeps a best per category and level (`best:higher-lower:<category>:roster:<level>`): a row per category played. */
+function higherLowerBests(): { label: string; scores: number[] }[] {
+  return Object.entries(HL_CATEGORIES)
+    .map(([id, label]) => ({
+      label,
+      scores: DIFFICULTIES.map((level) => Number(readLocal<number>(`best:higher-lower:${id}:roster:${level}`, 0)) || 0),
+    }))
+    .filter((row) => row.scores.some((score) => score > 0));
 }
 
 const OUTCOME: Record<Outcome, string> = { won: 'Won', lost: 'Lost', 'gave-up': 'Gave up', cleared: 'Played' };
 
 function Recent({ log }: { log: readonly LoggedRound[] }) {
-  const recent = log.slice(-12).reverse();
+  const recent = log.slice(-LATEST).reverse();
   if (!recent.length) return null;
   return (
     <section className="card stack-sm">
@@ -399,8 +468,20 @@ function Recent({ log }: { log: readonly LoggedRound[] }) {
             <li key={`${round.t}-${round.g}`}>
               <span aria-hidden="true">{game?.icon}</span>
               <span className="stats-recent__game">{game?.title ?? round.g}</span>
-              <span className={`stats-outcome stats-outcome--${round.o}`}>{OUTCOME[round.o]}</span>
-              {typeof round.s === 'number' ? <span className="small muted">score {round.s}</span> : null}
+              {round.p ? <span className="small">{round.p}</span> : null}
+              {ENDLESS.includes(round.g) ? null : (
+                <span className={`stats-outcome stats-outcome--${round.o}`}>{OUTCOME[round.o]}</span>
+              )}
+              {typeof round.s === 'number' ? (
+                <span className="small muted">
+                  {ENDLESS.includes(round.g) && !round.d ? 'streak' : 'score'} {round.s}
+                </span>
+              ) : round.n && round.o === 'won' ? (
+                <span className="small muted">
+                  {round.n === 1 ? '1 guess' : `${round.n} guesses`}
+                  {round.ms ? ` · ${duration(round.ms)}` : ''}
+                </span>
+              ) : null}
               {round.c ? <span className="small muted">· a friend’s challenge</span> : null}
               {round.d ? <span className="small muted">· daily</span> : null}
               <span className="small faint stats-recent__when">{ago(round.t)}</span>
