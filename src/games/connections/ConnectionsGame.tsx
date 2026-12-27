@@ -82,7 +82,7 @@ function readChallenge(challenge: Challenge): Deal {
 
 /** The result in words, for the share text and the friend's note. */
 function resultOf(game: GameState): string {
-  const revealed = game.hints ? ', a connection revealed' : '';
+  const revealed = game.revealed.length ? `, ${plural(game.revealed.length, 'hint')}` : '';
   return game.status === 'won'
     ? `4/4 groups, ${plural(game.mistakes, 'mistake')}${revealed}`
     : `${game.solved.length}/4 groups${revealed}`;
@@ -241,8 +241,8 @@ function Game({
     GROUP_TONES[game.puzzle.groups.findIndex((candidate) => candidate.id === group.id)] ?? 'a';
 
   const onTile = (player: RosterPlayer) => setGame((prev) => (prev ? toggle(prev, player) : prev));
-  /** The connection the hint revealed, while its group is still to find. */
-  const revealed = finished ? undefined : unsolvedGroups(game).find((group) => group.id === game.revealed);
+  /** The connections hints named, while their groups are still to find. */
+  const revealed = finished ? [] : unsolvedGroups(game).filter((group) => game.revealed.includes(group.id));
 
   return (
     <GameShell
@@ -266,7 +266,7 @@ function Game({
         {challenged ? <ChallengeNote challenge={challenge} done={finished} /> : null}
         <div className="stats">
           <Stat label="Groups" value={`${game.solved.length}/4`} />
-          <Stat label="Lives" value={<Hearts left={livesLeft(game)} total={MAX_MISTAKES} />} />
+          <Stat label="Hearts" value={<Hearts left={livesLeft(game)} total={MAX_MISTAKES} />} />
         </div>
 
         {/* Solved rows and the tiles left are one board: a solved group takes a row's place. */}
@@ -314,17 +314,21 @@ function Game({
         ) : null}
 
         {/* The title only: who is in the group is still the puzzle. */}
-        {revealed ? (
-          <Banner tone="info">
-            💡 One connection: <strong>{revealed.label.charAt(0).toUpperCase() + revealed.label.slice(1)}</strong>
-          </Banner>
+        {revealed.length ? (
+          <ul className="cx-named list-reset" aria-label="Connections still to find" aria-live="polite">
+            {revealed.map((group) => (
+              <li key={group.id} className={`cx-named__item cx-group--${toneOf(group)}`}>
+                💡 {group.label.charAt(0).toUpperCase() + group.label.slice(1)}
+              </li>
+            ))}
+          </ul>
         ) : null}
 
         {finished ? (
           <div className="stack">
             <Banner
               tone={game.status === 'won' ? 'success' : 'danger'}
-              title={game.status === 'won' ? 'Board solved!' : 'Out of lives'}
+              title={game.status === 'won' ? 'Board solved!' : livesLeft(game) === 0 ? 'Out of hearts' : 'Round over'}
             >
               {game.status === 'won'
                 ? `Four groups with ${game.mistakes} ${game.mistakes === 1 ? 'mistake' : 'mistakes'}.`
@@ -362,15 +366,14 @@ function Game({
               </button>
             </div>
             <div className="row" style={{ justifyContent: 'center' }}>
-              {game.hints === 0 ? (
+              {canReveal(game) ? (
                 <button
                   type="button"
-                  className="icon-btn cx-hint"
-                  disabled={!canReveal(game)}
-                  title={canReveal(game) ? 'Shows one group’s connection, not who is in it' : 'Not on your last life'}
+                  className="icon-btn"
+                  title="Names what one group has in common, not who is in it"
                   onClick={() => setGame((prev) => (prev ? revealConnection(prev) : prev))}
                 >
-                  💡 Reveal a connection (−1 life)
+                  💡 Reveal a connection (−1 ♥)
                 </button>
               ) : null}
               <GiveUpButton onGiveUp={() => setGame(giveUp(game))} />

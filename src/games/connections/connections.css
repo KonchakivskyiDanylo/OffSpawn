@@ -163,8 +163,16 @@
   }
 }
 
-/* "Reveal a connection": a quiet control beside Give up, greyed out once it would spend the last life. */
-.cx-hint:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
+/* The connections hints named, in the colour their group's row will have. */
+.cx-named {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.cx-named__item {
+  padding: 7px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 0.86rem;
+  font-weight: 700;
 }

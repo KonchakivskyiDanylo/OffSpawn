@@ -1,6 +1,6 @@
 /*
- * Org Chart: the organisation at the top as a crest, its facts redacted until
- * their clue, and the players hanging off a spine below it — two to a level,
+ * Org Chart: the organisation at the top as a crest with the facts a hint
+ * showed, and the players hanging off a spine below it — two to a level,
  * one branch each side. On a phone the spine moves to the left edge.
  */
 
@@ -63,7 +63,6 @@
   border-radius: 10px;
   border: 1px solid var(--border);
   background: var(--surface-2);
-  transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
 .oc-fact dt {
   font-size: 0.66rem;
@@ -77,16 +76,6 @@
   font-weight: 800;
   font-variant-numeric: tabular-nums;
 }
-.oc-redacted {
-  color: var(--text-faint);
-  letter-spacing: -1px;
-  opacity: 0.6;
-}
-.oc-fact--new {
-  border-color: var(--primary);
-  box-shadow: 0 0 0 3px var(--primary-soft);
-}
-
 /* ---------------------------------------------------------------- the tree -- */
 
 .oc-tree {

@@ -2,7 +2,7 @@
  * Hearts, for the games that reveal clues one at a time: Career Path and Ready
  * Up (the user, 27 Dec 2026: "3 hearts for 5–7 players; skip or guess"; five
  * later the same day, so the hints that can be asked for again and again have
- * something to spend), and Transfer Window.
+ * something to spend), Transfer Window and Org Chart (`heart-round.ts`).
  *
  * A wrong guess costs a heart and brings the next clue. Skipping brings the
  * next clue for free. A hint costs a heart and is refused on the last one, so

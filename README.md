@@ -49,7 +49,7 @@ To bring it up to date: [UPDATE_DATA.md](UPDATE_DATA.md).**
 | List | Easy / Hard | ~180 categories. 90s, +5s per correct answer, −3s per miss on Hard. Naming everyone ends the round as a win |
 | Griefer | All at once / One by one | Ten cards, four to six of which **fit** the rule, and the board never says how many. Cards show the handle only |
 | Tic Tac Toe | Easy / Medium / Hard | Type any player; the grid only offers cells that keep the board solvable, and places them itself when there is one. Easy boards have 3+ household names per cell, Medium 2+ regulars; Hard may have one answer. Lives shown as hearts: 3, 3 and 1 |
-| Connections | — | 16 players, 4 groups that each land on exactly their own four, 4 lives shown as hearts. No birth-year groups |
+| Connections | — | 16 players, 4 groups that each land on exactly their own four, 5 hearts. A hint names a group's connection for a heart. No birth-year groups |
 | Guess the Player | Exact / Direction | 8 attributes — including FNCS finals played and "played together" (10+ events as teammates) — green or red, 8 guesses |
 
 Six of the ten share a **setup step** (`components/PoolSetup`), and it opens

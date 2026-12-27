@@ -2,7 +2,8 @@ import { ref, type ClueRoundPayload, type Outcome, type Ref } from '@/analytics/
 
 /**
  * A round of clues revealed one at a time, with a guess allowed after each:
- * the loop Curveball, Org Chart, IRL, Transfer Window and Which Lobby? share.
+ * the loop Curveball, IRL and Which Lobby? share. Transfer Window and Org Chart
+ * use its rounds with a guess that costs a heart (`heart-round.ts`).
  *
  * A wrong guess reveals the next clue, and so does skipping. With every clue
  * showing, a wrong guess ends the round — unless the hand is shorter than

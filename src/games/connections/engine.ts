@@ -14,7 +14,8 @@ import {
 
 export const GROUP_SIZE = 4;
 export const GROUP_COUNT = 4;
-export const MAX_MISTAKES = 4;
+/** Hearts: a wrong four or a hint spends one. Four until 27 Dec 2026. */
+export const MAX_MISTAKES = 5;
 /*
  * Attempts before giving up.
  *
@@ -56,21 +57,9 @@ export interface GameState {
    * of Griefer's "misunderstood" list.
    */
   attempts: { ids: string[]; correct: boolean }[];
-  /** Connections revealed by the hint, each one a life spent. */
-  hints: number;
-  /** The group whose connection the hint revealed, if it did. */
-  revealed: string | null;
+  /** The groups whose connection a hint revealed, each one a heart spent. */
+  revealed: string[];
 }
-
-/**
- * One "Reveal a connection" a round, for a life.
- *
- * The user, 19 Dec 2026: "some games are actually difficult". A board where
- * no four names click has no way in but guessing, and guessing burns lives
- * without teaching anything; a connection's title (and only the title — who is
- * in it stays the puzzle) gives a starting point at the price of one guess.
- */
-export const MAX_HINTS = 1;
 
 /**
  * The kinds of connection a group may be built from.
@@ -449,28 +438,30 @@ export function createGame(puzzle: Puzzle): GameState {
     status: 'playing',
     near: null,
     attempts: [],
-    hints: 0,
-    revealed: null,
+    revealed: [],
   };
 }
 
-/** Whether the hint is still on offer: one a round, and never with the last life, which it would spend. */
+/** The next group a hint would name: not solved, not named yet. */
+const nextToReveal = (state: GameState) => unsolvedGroups(state).find((group) => !state.revealed.includes(group.id));
+
+/** Whether a hint is on offer: a connection still to name, and a heart to pay with that is not the last. */
 export function canReveal(state: GameState): boolean {
-  return state.status === 'playing' && state.hints < MAX_HINTS && livesLeft(state) > 1;
+  return state.status === 'playing' && livesLeft(state) > 1 && nextToReveal(state) !== undefined;
 }
 
 /**
- * Reveals the connection of one unsolved group, for a life.
+ * Names the connection of one unsolved group, for a heart — only the
+ * connection; who is in it stays the puzzle.
  *
- * The first unsolved one in the puzzle's own order, which is the scarcest
- * connection first (`deal`) — the narrowest, the one a player is least likely
- * to spot on their own, and so the one worth paying for.
+ * As often as there is a heart to spare, so all four can be named (the user,
+ * 27 Dec 2026: "you can use even 4 hints to show you the groups"); it was once
+ * a round before. They come in the puzzle's own order, which is the scarcest
+ * connection first (`deal`) — the one a player is least likely to spot.
  */
 export function revealConnection(state: GameState): GameState {
-  if (!canReveal(state)) return state;
-  const group = unsolvedGroups(state)[0];
-  if (!group) return state;
-  return { ...state, hints: state.hints + 1, revealed: group.id };
+  const group = nextToReveal(state);
+  return group && canReveal(state) ? { ...state, revealed: [...state.revealed, group.id] } : state;
 }
 
 export function toggle(state: GameState, player: RosterPlayer): GameState {
@@ -527,7 +518,7 @@ export function submit(state: GameState): GameState {
     mistakes,
     selected: [],
     // A revealed connection spent a life too.
-    status: mistakes + state.hints >= MAX_MISTAKES ? 'lost' : 'playing',
+    status: mistakes + state.revealed.length >= MAX_MISTAKES ? 'lost' : 'playing',
     near: best >= GROUP_SIZE - 1 ? best : null,
     attempts,
   };
@@ -544,7 +535,7 @@ export function unsolvedGroups(state: GameState): Group[] {
 
 /** Lives remaining, for the hearts row: a wrong four or a revealed connection spends one. */
 export function livesLeft(state: GameState): number {
-  return Math.max(0, MAX_MISTAKES - state.mistakes - state.hints);
+  return Math.max(0, MAX_MISTAKES - state.mistakes - state.revealed.length);
 }
 
 /** The board's group colours as emoji, in the puzzle's order — the tones the solved rows wear. */
@@ -571,7 +562,7 @@ export function record(state: GameState): { outcome: Outcome; r: GamePayloads['c
         players: group.players.map(ref),
       })),
       attempts: state.attempts.map((attempt) => ({ players: attempt.ids, correct: attempt.correct })),
-      hints: state.hints,
+      hints: state.revealed.length,
     },
   };
 }

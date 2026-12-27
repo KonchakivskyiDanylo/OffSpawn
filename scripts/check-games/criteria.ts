@@ -71,7 +71,7 @@ if (facts && orgs) {
     // it must never decide who you are allowed to answer with.
     let outsiders = 0;
     let nearNested = 0;
-    // Boards where one player fits more cells than the level allows.
+    // Boards where a crowd of players fits most of the cells.
     let overReach = 0;
     // Boards carrying one of the rules added 27 Sep 2026, by kind.
     const added = new Map<string, number>();
@@ -79,7 +79,7 @@ if (facts && orgs) {
       const board = ttt.generateBoard({ facts, orgs }, pools, difficulty, `t-${difficulty}-${seed}`);
       if (!board) continue;
       boards++;
-      if (ttt.maxReach(board) > ttt.LEVELS[difficulty].reach) overReach++;
+      if (ttt.overReach(board, ttt.LEVELS[difficulty].reach) > ttt.MAX_OVER) overReach++;
       for (const kind of new Set([...board.rows, ...board.cols].map((axis) => axis.kind))) {
         if (['fncs-count', 'fncs-back-to-back', 'fncs-with', 'lan-podium'].includes(kind)) {
           added.set(kind, (added.get(kind) ?? 0) + 1);
@@ -156,8 +156,7 @@ if (facts && orgs) {
       check(outsiders > 0, `tic-tac-toe ${difficulty}: nobody from outside the band was ever placed`);
     }
     check(nearNested === 0, `tic-tac-toe ${difficulty}: ${nearNested} pairs of near-identical axes`);
-    // EpikWhale used to fit all nine cells on one Easy board in five.
-    check(overReach <= 1, `tic-tac-toe ${difficulty}: ${overReach} boards let one player fit over ${ttt.LEVELS[difficulty].reach} cells`);
+    check(overReach <= 1, `tic-tac-toe ${difficulty}: ${overReach} boards have more than ${ttt.MAX_OVER} players fitting over ${ttt.LEVELS[difficulty].reach} cells`);
 
     // Ten boards in a row, the way the game deals them: the last three boards' rules kept out.
     let recent: string[] = [];
@@ -292,7 +291,7 @@ if (facts && orgs) {
       const board = ttt.generateBoard({ facts, orgs }, pools, difficulty, `inspect-${difficulty}-${seed}`);
       if (!board) continue;
       const report = ttt.inspectBoard(board, pools, difficulty);
-      if (report.problems.length && report.problems.some((p) => !/^.+ fits \d+ cells/.test(p))) flagged++;
+      if (report.problems.length && report.problems.some((p) => !/players fit more than/.test(p))) flagged++;
       if (seed === 0) {
         const twice = ttt.inspectBoard({ rows: board.rows, cols: [board.rows[0], ...board.cols.slice(1)] }, pools, difficulty);
         check(twice.problems.some((p) => p.includes('used twice')), `grid builder ${difficulty}: a rule used twice went unflagged`);
@@ -377,6 +376,30 @@ if (facts && orgs) {
         `${Math.round((tiers.easy / dealt) * 100)}% easy, ${Math.round((tiers.medium / dealt) * 100)}% medium, ` +
         `${Math.round((tiers.hard / dealt) * 100)}% hard`,
     );
+  }
+
+  // Five hearts, a hint for each group and one heart left after all four; a wrong four then ends it.
+  {
+    const puzzle = connections.generatePuzzle(source, 'hints');
+    if (puzzle) {
+      let game = connections.createGame(puzzle);
+      for (let i = 0; i < 6; i++) game = connections.revealConnection(game);
+      check(new Set(game.revealed).size === 4 && game.revealed.length === 4, `connections: ${game.revealed.length} hints, not one per group`);
+      check(connections.livesLeft(game) === 1 && game.status === 'playing', 'connections: the four hints did not leave one heart');
+      let solved = game;
+      for (const group of puzzle.groups) {
+        for (const player of group.players) solved = connections.toggle(solved, player);
+        solved = connections.submit(solved);
+      }
+      check(solved.status === 'won', 'connections: a board with every hint cannot be won');
+      for (const group of puzzle.groups) game = connections.toggle(game, group.players[0]);
+      check(connections.submit(game).status === 'lost', 'connections: the last heart was not spent');
+      // A solved group is never the one a hint names.
+      let first = connections.createGame(puzzle);
+      for (const player of puzzle.groups[0].players) first = connections.toggle(first, player);
+      first = connections.revealConnection(connections.submit(first));
+      check(first.revealed.join() === puzzle.groups[1].id, 'connections: a hint named a solved group');
+    }
   }
 
   // A near miss must report how many belonged to one group.

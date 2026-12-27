@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { sendStart, useRoundRecorder } from '@/analytics/client';
-import { ClueActions, GuessChips } from '@/components/ClueControls';
+import { GuessChips } from '@/components/ClueControls';
 import { GameShell } from '@/components/GameShell';
+import { GiveUpButton } from '@/components/GiveUpButton';
 import { LiquipediaGate, RosterNote } from '@/components/LiquipediaGate';
 import { PlayerSearch } from '@/components/PlayerSearch';
 import { LevelSetup, type LevelOption } from '@/components/PoolSetup';
 import { ChallengeNote, ShareRound } from '@/components/ShareRound';
-import { Banner, OptionCard, OptionGrid, Stat } from '@/components/ui';
+import { Banner, Hearts, OptionCard, OptionGrid, Stat } from '@/components/ui';
 import { clueGrid } from '@/daily/clue-round';
 import type { Bios } from '@/data/liquipedia/bios';
 import type { Org, Orgs } from '@/data/liquipedia/orgs';
@@ -16,19 +17,25 @@ import { useOrgs } from '@/data/liquipedia/useOrgs';
 import { usePools } from '@/data/liquipedia/usePools';
 import { useRoster } from '@/data/liquipedia/useRoster';
 import { getGame } from '@/games/registry';
-import { giveUp, guess, skip } from '@/games/shared/clue-round';
+import { cluesLeft, giveUp, skip } from '@/games/shared/clue-round';
+import { heartsLeft, submitGuess } from '@/games/shared/heart-round';
 import { dealFresh, LEVEL_IDS, LEVEL_LABEL, type Level } from '@/games/shared/levels';
+import { LIVES } from '@/games/shared/lives';
 import { option, useChallenge, type Challenge } from '@/lib/challenge';
 import { avatarColors, initials } from '@/lib/text';
 import { moneyShort, plural } from '@/lib/format';
 import {
+  canHint,
   createGame,
+  FACT_IDS,
+  factOf,
   LEVELS,
   orgPool,
   record as roundRecord,
+  takeHint,
   tenure,
-  type Clue,
   type ClueStyle,
+  type FactId,
   type GameState,
 } from './engine';
 import './org-chart.css';
@@ -169,8 +176,8 @@ function Game({ roster, orgs, bios }: { roster: Roster; orgs: Orgs; bios: Bios }
   }
 
   const finished = game.status !== 'playing';
-  const shown = game.clues.slice(0, game.revealed);
   const newest = finished ? -1 : game.revealed - 1;
+  const hintable = FACT_IDS.filter((id) => canHint(game, id));
 
   return (
     <GameShell
@@ -197,16 +204,15 @@ function Game({ roster, orgs, bios }: { roster: Roster; orgs: Orgs; bios: Bios }
       <div className="stack">
         <ChallengeNote challenge={finished ? null : friend} />
         <div className="stats">
-          <Stat label="Clues" value={`${finished ? game.earned : game.revealed}/${game.clues.length}`} />
-          <Stat label="Guesses" value={game.guesses.length} />
+          <Stat label="Clues used" value={`${finished ? game.earned : game.revealed}/${game.clues.length}`} />
+          <Stat label="Hearts" value={<Hearts left={heartsLeft(game)} total={LIVES} />} />
           <Stat label="Clues show" value={STYLE_LABEL[game.style]} />
         </div>
 
         <section className="card oc-board">
-          <Crest org={finished ? game.secret : null} clues={game.clues} shown={game.revealed} newest={newest} />
+          <Crest org={game.secret} open={finished} facts={game.hints} />
           <ol className="oc-tree list-reset" aria-label="Players">
             {game.clues.map((clue, index) => {
-              if (clue.kind !== 'player') return null;
               const hidden = index >= game.revealed;
               const late = finished && index >= game.earned;
               return (
@@ -232,10 +238,15 @@ function Game({ roster, orgs, bios }: { roster: Roster; orgs: Orgs; bios: Bios }
               );
             })}
           </ol>
-          <p className="tiny faint center" style={{ margin: 0 }}>
-            {plural(shown.filter((clue) => clue.kind === 'player').length, 'player')} of{' '}
-            {game.clues.filter((clue) => clue.kind === 'player').length} shown
-          </p>
+          {hintable.length ? (
+            <div className="board-hints">
+              {hintable.map((id) => (
+                <button key={id} type="button" className="btn btn--ghost" onClick={() => setGame(takeHint(game, id))}>
+                  {FACTS[id].button} (−1 ♥)
+                </button>
+              ))}
+            </div>
+          ) : null}
         </section>
 
         {finished ? (
@@ -247,7 +258,7 @@ function Game({ roster, orgs, bios }: { roster: Roster; orgs: Orgs; bios: Bios }
                   ? `Got it in ${plural(game.earned, 'clue')}!`
                   : game.gaveUp
                     ? 'Round over'
-                    : 'Out of clues'
+                    : 'Out of hearts'
               }
             >
               The organisation was <strong>{game.secret.name}</strong>
@@ -268,12 +279,17 @@ function Game({ roster, orgs, bios }: { roster: Roster; orgs: Orgs; bios: Bios }
           <div className="stack-sm">
             <PlayerSearch
               players={guessable}
-              onPick={(org) => setGame(guess(game, org))}
+              onPick={(org) => setGame(submitGuess(game, org))}
               exclude={new Set(game.guesses.map((g) => g.id))}
               placeholder="Guess an organisation…"
               autoFocus
             />
-            <ClueActions round={game} noun="clue" onReveal={() => setGame(skip(game))} onGiveUp={() => setGame(giveUp(game))} />
+            <div className="action-pair">
+              <button type="button" className="btn" onClick={() => setGame(skip(game))} disabled={cluesLeft(game) === 0}>
+                {cluesLeft(game) > 0 ? `Skip to the next player (${cluesLeft(game)} left)` : 'All players revealed'}
+              </button>
+              <GiveUpButton onGiveUp={() => setGame(giveUp(game))} variant="danger" />
+            </div>
           </div>
         )}
 
@@ -294,54 +310,36 @@ function shareLines(game: GameState, level: Level): string[] {
   // `clueGrid` reads only ids off the steps, which an org has as well as a player.
   return [
     `${LEVEL_LABEL[level]} · ${STYLE_LABEL[game.style]} · ${result}`,
+    ...(game.hints.length ? [`with ${plural(game.hints.length, 'hint')}`] : []),
     ...clueGrid(game as unknown as Parameters<typeof clueGrid>[0]),
   ];
 }
 
-const FACTS: { id: 'region' | 'founded' | 'earnings'; label: string }[] = [
-  { id: 'region', label: 'Region' },
-  { id: 'founded', label: 'Founded' },
-  { id: 'earnings', label: 'Prize money' },
-];
+const FACTS: Record<FactId, { button: string; label: string }> = {
+  region: { button: '🌍 Its region', label: 'Region' },
+  founded: { button: '📅 Year founded', label: 'Founded' },
+  earnings: { button: '💰 Prize money', label: 'Prize money' },
+};
 
-/**
- * The org at the top of the chart: a crest with a question mark until the
- * round is over, and its three facts redacted until their clue comes up.
- */
-function Crest({
-  org,
-  clues,
-  shown,
-  newest,
-}: {
-  org: Org | null;
-  clues: readonly Clue[];
-  shown: number;
-  newest: number;
-}) {
-  const [from, to] = org ? avatarColors(org.id) : ['var(--surface-3)', 'var(--surface-2)'];
+/** The org at the top of the chart: a crest with a question mark until the round is over, and the facts asked for. */
+function Crest({ org, open, facts }: { org: Org; open: boolean; facts: readonly FactId[] }) {
+  const [from, to] = open ? avatarColors(org.id) : ['var(--surface-3)', 'var(--surface-2)'];
   return (
     <div className="oc-crest">
       <div className="oc-crest__badge" style={{ background: `linear-gradient(135deg, ${from}, ${to})` }} aria-hidden="true">
-        {org ? initials(org.name) : '?'}
+        {open ? initials(org.name) : '?'}
       </div>
-      <div className="oc-crest__name">{org ? org.name : 'Unknown organisation'}</div>
-      <dl className="oc-facts">
-        {FACTS.map((fact) => {
-          const index = clues.findIndex((clue) => clue.kind === 'fact' && clue.id === fact.id);
-          if (index < 0) return null;
-          const clue = clues[index] as Extract<Clue, { kind: 'fact' }>;
-          const open = index < shown;
-          return (
-            <div key={fact.id} className={`oc-fact${index === newest ? ' oc-fact--new' : ''}`}>
-              <dt>{fact.label}</dt>
-              <dd className={open ? undefined : 'oc-redacted'} aria-label={open ? undefined : 'Not revealed yet'}>
-                {open ? clue.value : '██████'}
-              </dd>
+      <div className="oc-crest__name">{open ? org.name : 'Unknown organisation'}</div>
+      {facts.length ? (
+        <dl className="oc-facts" aria-live="polite">
+          {facts.map((id) => (
+            <div key={id} className="oc-fact">
+              <dt>{FACTS[id].label}</dt>
+              <dd>{factOf(org, id)}</dd>
             </div>
-          );
-        })}
-      </dl>
+          ))}
+        </dl>
+      ) : null}
     </div>
   );
 }

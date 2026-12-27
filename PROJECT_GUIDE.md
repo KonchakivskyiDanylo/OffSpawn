@@ -559,15 +559,15 @@ The confirm step exists because a mis-tap on a phone used to end the round outri
 
 A 3×3 grid has a rule on each row and each column; every cell needs one player who fits both. You don't pick the cell: you type a player and the grid works out where they go. Each player can be used once.
 
-| Level | The board is built so every cell has | Most cells one player fits | Lives |
+| Level | The board is built so every cell has | At most three players fit more than | Lives |
 | --- | --- | --- | --- |
-| Easy | 3+ household names (Easy tier) | 4 | 3 |
-| Medium | 2+ regulars | 3 | 3 |
-| Hard | at least one player from anywhere on record | 2 | 1 |
+| Easy | 3+ household names (Easy tier) | 4 cells | 3 |
+| Medium | 2+ regulars | 3 cells | 3 |
+| Hard | at least one player from anywhere on record | 2 cells | 1 |
 
 At every level any player who fits is accepted. The level decides what the board is built around, not who you may type. A name that fits no open cell costs a life, and the last life ends the board. Hard used to say "nine guesses, one per cell", which was one life said the long way round.
 
-**Lives are hearts in every game that has them:** Tic Tac Toe, Tenite Hard, Connections and Guess the Player (`Hearts` in `components/ui.tsx`). Career Path and Ready Up do too since 27 Dec 2026, Fortnitedle's rows are its tries, and Higher or Lower and Griefer end on the first mistake.
+**Lives are hearts in every game that has them:** Tic Tac Toe, Tenite Hard, Connections and Guess the Player (`Hearts` in `components/ui.tsx`). Career Path, Ready Up, Transfer Window and Org Chart do too since 27 Dec 2026, Fortnitedle's rows are its tries, and Higher or Lower and Griefer end on the first mistake.
 
 ### How a board is built
 
@@ -575,14 +575,14 @@ At every level any player who fits is accepted. The level decides what the board
 2. **Columns second.** Choose the three columns only from rules that already share a player with all three rows. Picking six rules at random failed 36 times in 40, because 138 of the 276 rules are organisations and two organisations almost never share a player.
 3. **Enough answers.** Check each cell has the answers its level promises, from that level's fame band.
 4. **Varied rules.** No more than two rules of the same kind, and no two rules nearly the same (the 90% rule).
-5. **No one answer for the whole board.** A player fits rows × columns cells; that may not pass the level's cap. Before it (30 Sep 2026), EpikWhale, Bugha or Peterbot fitted all nine cells on one Easy board in five, and someone fitted six on most of the rest. Easy's pool is only ~100 famous players who share most achievements, so 4 is as tight as it goes there, and Easy draws on only ~37 rules.
+5. **No crowd that fits everything.** At most three players (`MAX_OVER`) may fit more than the level's number of cells (`reach`: 4, 3, 2). One star who fits most of the board is fine; twenty means the six rules ask for the same people (the user, 27 Dec 2026: "if there is 1 player that goes into a lot of categories it's fine, but not if there is like 20"). From 30 Sep until then nobody could pass it. Measured on 40 boards a level with no rule at all, up to 7 players passed it on Easy, 13 on Medium and 29 on Hard. The rule is not in how to play: a player cannot act on it.
 6. **Nine different players.** Prove, by a quick backtracking search, that the nine cells can be filled with nine different players. Otherwise the "each player once" rule could make a board unwinnable.
 
-If no board passes, the promises give way one at a time: recent rules, then redundant-looking axes, then the cap, and last the answers per cell.
+If no board passes, the promises give way one at a time: recent rules, then redundant-looking axes, then the crowd rule, and last the answers per cell.
 
 ### Building a grid by hand
 
-`/analytics/grid` on a dev server (the user, 14 Oct 2026: "a real tic tac toe board creation in analytics… for now maybe just in dev mode, in the future when I add daily I would add it in there"). Pick a level and three rows and three columns from the rules that level's boards draw on (`boardRules`); each cell shows its answers from the level's players, everyone who fits, and the best-known three. `inspectBoard` in the engine holds the grid to every promise `generateBoard` makes at that level — answers per cell, the reach cap, no near-nested pair, two of a kind at most, nine different players — and lists what it breaks. **Random grid** starts from a generated one. **Play it** opens the game on that grid (`?grid=`, dev only, read by `readGridSpec`). **Save** keeps it in this browser (`dev:grids`), and **Copy** gives the six rule ids, which is exactly a Tic Tac Toe daily's descriptor, for when the game is a daily again.
+`/analytics/grid` on a dev server (the user, 14 Oct 2026: "a real tic tac toe board creation in analytics… for now maybe just in dev mode, in the future when I add daily I would add it in there"). Pick a level and three rows and three columns from the rules that level's boards draw on (`boardRules`); each cell shows its answers from the level's players, everyone who fits, and the best-known three. `inspectBoard` in the engine holds the grid to every promise `generateBoard` makes at that level — answers per cell, the crowd rule, no near-nested pair, two of a kind at most, nine different players — and lists what it breaks. **Random grid** starts from a generated one. **Play it** opens the game on that grid (`?grid=`, dev only, read by `readGridSpec`). **Save** keeps it in this browser (`dev:grids`), and **Copy** gives the six rule ids, which is exactly a Tic Tac Toe daily's descriptor, for when the game is a daily again.
 
 ### Where a typed player lands
 
@@ -598,7 +598,9 @@ A player who fits always has at least one safe cell, by construction. If you los
 
 ## Squads (was Connections)
 
-Sixteen players, four hidden groups of four: select four and submit. You have four lives, shown as hearts. A wrong guess with three of the four right says so; anything less says nothing, because two-of-four happens by chance on most guesses.
+Sixteen players, four hidden groups of four: select four and submit. You have five hearts (four until 27 Dec 2026). A wrong guess with three of the four right says so; anything less says nothing, because two-of-four happens by chance on most guesses.
+
+**Hints.** 💡 names what one unsolved group has in common, not who is in it, for a heart: up to all four groups, never with the last heart (the user, 27 Dec 2026: "you can use even 4 hints to show you the groups"; once a round before). The scarcest connection comes first, and each stays under the board in its group's colour until that group is found.
 
 **Each group's rule fits exactly its own four players.** Five Poles may sit on a board where Poland is not a group; they may not when it is. The old design let players fit two groups on purpose, and every board it made had a rule covering five or more of the sixteen.
 
@@ -711,7 +713,7 @@ Three modes (the user, 14 Oct 2026: "2 modes. One is which is now with amount of
 Seven games added on 2 October 2026 from the user's roadmaps, hidden in the registry until 24 Nov 2026. They share three pieces:
 
 - **One Easy / Medium / Hard** (`LevelSetup`), with pools that widen rather than slice (`games/shared/levels.ts`): Easy the Easy tier, Medium Easy + Medium, Hard everyone. The secret comes from a no-repeat bag per game and level (`dealFresh`).
-- **The clue loop** (`games/shared/clue-round.ts`) for the four that reveal clues: a wrong guess or a skip reveals the next, a wrong guess with everything showing ends the round, and a hand shorter than its `minGuesses` makes the difference up with guesses that reveal nothing. Career Path, Who Are Ya and Transfer Window have loops of their own, on hearts (`games/shared/lives.ts`).
+- **The clue loop** (`games/shared/clue-round.ts`) for the three that reveal clues (Curveball, IRL, Which Lobby?): a wrong guess or a skip reveals the next, a wrong guess with everything showing ends the round, and a hand shorter than its `minGuesses` makes the difference up with guesses that reveal nothing. Career Path and Who Are Ya have loops of their own, on hearts (`games/shared/lives.ts`); Transfer Window and Org Chart share one (`games/shared/heart-round.ts`): a wrong guess costs a heart, a skip is free, and the facts are hints for a heart each.
 - **`bios.json`** (`build_bios` in `scripts/pipeline/enrich.py`): real names and dated organisation stints from `transfers.json`. Until it is built, `loadBios()` falls back to `players.json`'s names and `orgs.json`'s undated lists, and the modes that need dates are greyed out.
 
 | Game | What you do | Folder |
@@ -733,7 +735,7 @@ The curve runs from the first year with prize money to the last, empty years in 
 
 ### Org Chart
 
-The pool is the organisations with a team page and five roster players, richest first: the top 25 on Easy, 75 on Medium, all 392 on Hard. Up to eight players are clues (seven until the user's "increase it to eight if there is enough", 14 Oct 2026): the two best-known by career earnings (never in the first three clues), three of the next ten, and three from anyone. Eight is a full hand for 23 of Easy's 25 orgs, 65 of Medium's 75 and 306 of Hard's 392. The org's region comes after the third player, the year it was founded after the sixth or the last (`founded`, new in orgs.json), its prize money last.
+The pool is the organisations with a team page and five roster players, richest first: the top 25 on Easy, 75 on Medium, all 392 on Hard. Up to eight players are clues (seven until the user's "increase it to eight if there is enough", 14 Oct 2026): the two best-known by career earnings (never in the first three clues), three of the next ten, and three from anyone. Eight is a full hand for 23 of Easy's 25 orgs, 65 of Medium's 75 and 306 of Hard's 392. Five hearts, as in Transfer Window: a wrong guess costs one and brings the next player, a skip is free. The org's region, the year it was founded (`founded` in orgs.json) and its prize money are hints, a heart each and never the last (the user, 27 Dec 2026: "same as transfer window. Hints separately"); until then they were clues dealt in between the players.
 
 - **Clues**: Full dates (joined – left, "now" for a current player), Joined, Names only. Dates need `bios.json`.
 - The guess box offers every org with a team page, not just the level's.
@@ -888,7 +890,7 @@ Watch for React running effects twice in development: an effect that clears the 
 
 **The home page** opens on six games under "Start here" (`START_HERE` in the registry: Higher or Lower, Fortnitedle, Tenite, Ready Up, Career Path, Guess the Player), then "More games". Change the list as the dashboard's "Which games get played" says.
 
-**Hints added the same day** in the games the user called difficult: Tenite's flag, Ready Up's country (both above), Curveball's country (a guess), Squads' "Reveal a connection" (a life, once), Box Fight's first letter and length of a player for a cell (two a board), Pyramid's "Place one for me" (two a round). Their hint is free on Easy and costs a life on Medium. Box Fight and Pyramid have one life on Hard, so there the hint is free and there is one (20 Dec 2026, the user: "Box Fight and Pyramid have no hint on Hard… Add it"; `maxHints` in each engine). Records carry `hints` from 19 Dec 2026.
+**Hints added the same day** in the games the user called difficult: Tenite's flag, Ready Up's country (both above), Curveball's country (a guess), Squads' "Reveal a connection" (up to four since 27 Dec 2026), Box Fight's first letter and length of a player for a cell (removed 27 Dec 2026, the user: "no hints for box fight"), Pyramid's "Place one for me" (two a round). Pyramid's is free on Easy and costs a life on Medium; Hard has one life, so there the hint is free and there is one (20 Dec 2026, the user: "Box Fight and Pyramid have no hint on Hard… Add it"; `maxHints` in its engine). Records carry `hints` from 19 Dec 2026.
 
 **The site-wide streak** (the user: "Add streak as an overall website play… if there is no dailies"): days in a row with at least one round started, any game, kept in the browser (`lib/streak.ts`, key `play-days`, the player's own calendar day rather than Berlin's). `sendStart` marks the day, so every game counts without its own code. 🔥 and the count sit in the header once there is a streak, dimmed while today is still to play, and the home page says where it stands. Like the daily streaks it counts up to yesterday until today is played.
 

@@ -28,22 +28,17 @@ import { getGame } from '@/games/registry';
 import {
   BANDS,
   boardFrom,
-  canHint,
   cellKey,
   createGame,
   generateBoard,
   giveUp,
-  hintAt,
-  hintCost,
   LEVELS,
   livesLeft,
-  maxHints,
   place,
   readGridSpec,
   SIZE,
   solutionFor,
   submit,
-  takeHint,
   type Cell,
   type Difficulty,
   type GameState,
@@ -85,17 +80,11 @@ const RECENT_RULES = 3 * 2 * SIZE;
 
 const LEVEL_NAME: Record<Difficulty, string> = { easy: 'Easy', medium: 'Medium', hard: 'Hard' };
 
-/** A hint as the cell shows it: the first letter and the length, never more. */
-function hintText(player: RosterPlayer): string {
-  return `${player.name.charAt(0).toUpperCase()}… · ${player.name.length}`;
-}
-
 /** The result in words, for the share text and the friend's note. */
 function resultOf(game: GameState): string {
-  const hints = game.hints.length ? `, ${plural(game.hints.length, 'hint')}` : '';
   return game.status === 'won'
-    ? `9/9 in ${plural(game.guesses, 'guess', 'guesses')}${hints}`
-    : `${game.filled.size}/9${hints}`;
+    ? `9/9 in ${plural(game.guesses, 'guess', 'guesses')}`
+    : `${game.filled.size}/9`;
 }
 
 
@@ -166,8 +155,6 @@ function Game({
   const [feedback, setFeedback] = useState<{ tone: string; message: string } | null>(null);
   /** Set when more than one cell would take this player and keep the board winnable. */
   const [choosing, setChoosing] = useState<{ player: RosterPlayer; cells: Cell[] } | null>(null);
-  /** Waiting for the cell a hint is wanted for. */
-  const [hinting, setHinting] = useState(false);
 
   /*
    * Two pools, deliberately different.
@@ -193,7 +180,6 @@ function Game({
     // A board of the player's own: the friend's link no longer applies.
     clear();
     setChallenged(false);
-    setHinting(false);
     const board = generateBoard({ facts, orgs, socials }, { answers, accepted }, difficulty, undefined, recent);
     if (!board) {
       setError('Not enough players in this field to build a solvable grid.');
@@ -304,36 +290,6 @@ function Game({
 
   const { board } = game;
   const finished = game.status !== 'playing';
-  /**
-   * Hints are practice only: the daily's saved state does not keep them, and a
-   * daily score should mean one thing. Hard's one life is never spare, so it has none.
-   */
-  const hintsOn = !dailyOn && LEVELS[game.difficulty].lives > hintCost(game.difficulty);
-  /** Empty cells a hint can be asked for: no hint standing on them already. */
-  const hintable: Cell[] = [];
-  if (hinting && !finished) {
-    for (let row = 0; row < SIZE; row++) {
-      for (let col = 0; col < SIZE; col++) {
-        if (!game.filled.has(cellKey(row, col)) && !hintAt(game, { row, col })) hintable.push({ row, col });
-      }
-    }
-  }
-
-  const onHint = (cell: Cell) => {
-    const next = takeHint(game, cell);
-    setHinting(false);
-    const player = hintAt(next, cell);
-    if (next === game || !player) {
-      setFeedback({ tone: 'var(--warning)', message: 'No hint for that cell.' });
-      return;
-    }
-    setGame(next);
-    setFeedback({
-      tone: 'var(--text-muted)',
-      message: `Hint: a player starting with “${player.name.charAt(0).toUpperCase()}”, ${player.name.length} characters long.`,
-    });
-  };
-
   /** Applies whatever `submit`/`place` came back with, and narrates it. */
   const resolve = (result: ReturnType<typeof submit>, player: RosterPlayer) => {
     setGame(result.state);
@@ -380,7 +336,6 @@ function Game({
             onClick={() => {
               clear();
               setChallenged(false);
-              setHinting(false);
               setPractice(null);
             }}
           >
@@ -420,10 +375,9 @@ function Game({
                 icon={kindIcon(row.kind)}
                 game={game}
                 finished={finished}
-                offered={choosing ? choosing.cells : hinting ? hintable : null}
+                offered={choosing ? choosing.cells : null}
                 onChoose={(col) => {
-                  if (hinting) onHint({ row: rowIndex, col });
-                  else if (choosing) resolve(place(game, { row: rowIndex, col }, choosing.player), choosing.player);
+                  if (choosing) resolve(place(game, { row: rowIndex, col }, choosing.player), choosing.player);
                 }}
               />
             ))}
@@ -485,14 +439,6 @@ function Game({
                 </button>
                 .
               </p>
-            ) : hinting ? (
-              <p className="small center muted">
-                Tap the empty cell you want a hint for, or{' '}
-                <button type="button" className="link-btn" onClick={() => setHinting(false)}>
-                  cancel
-                </button>
-                .
-              </p>
             ) : (
               <PlayerSearch
                 players={accepted}
@@ -504,20 +450,6 @@ function Game({
               />
             )}
             <div className="row" style={{ justifyContent: 'center' }}>
-              {hintsOn && !choosing && !hinting && game.hints.length < maxHints(game.difficulty) ? (
-                <button
-                  type="button"
-                  className="icon-btn ttt-hint"
-                  disabled={!canHint(game)}
-                  title={canHint(game) ? 'The first letter and length of a player for a cell you pick' : 'Not on your last life'}
-                  onClick={() => {
-                    setHinting(true);
-                    setFeedback(null);
-                  }}
-                >
-                  💡 Hint{hintCost(game.difficulty) ? ' (−1 life)' : ''} · {maxHints(game.difficulty) - game.hints.length} left
-                </button>
-              ) : null}
               <GiveUpButton onGiveUp={() => setGame(giveUp(game))} />
             </div>
           </div>
@@ -603,7 +535,7 @@ function BoardRow({
   icon: string;
   game: GameState;
   finished: boolean;
-  /** Cells that take a tap: where a player could go, or where a hint can be asked for. */
+  /** Cells that take a tap: where a player could go. */
   offered: Cell[] | null;
   onChoose: (col: number) => void;
 }) {
@@ -618,7 +550,6 @@ function BoardRow({
       {Array.from({ length: SIZE }, (_, col) => {
         const player = game.filled.get(cellKey(rowIndex, col));
         const offered = offeredCells?.some((cell) => cell.row === rowIndex && cell.col === col);
-        const hint = finished ? null : hintAt(game, { row: rowIndex, col });
         const classes = ['ttt-cell'];
         if (player) classes.push('ttt-cell--filled');
         if (offered) classes.push('ttt-cell--offered');
@@ -635,10 +566,6 @@ function BoardRow({
                 <PlayerAvatar player={player} size={34} />
                 <span className="ttt-cell__name">{player.name}</span>
               </>
-            ) : hint && !offered ? (
-              <span className="ttt-cell__hint" title="Hint: first letter · length">
-                {hintText(hint)}
-              </span>
             ) : (
               <span className="ttt-cell__plus" aria-hidden="true">
                 {offered ? '↓' : finished ? '?' : ''}

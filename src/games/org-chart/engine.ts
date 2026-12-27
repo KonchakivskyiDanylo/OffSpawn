@@ -1,21 +1,21 @@
-import type { ClueRoundPayload, Outcome } from '@/analytics/types';
+import type { GamePayloads, Outcome } from '@/analytics/types';
 import type { Bios, Stint } from '@/data/liquipedia/bios';
 import type { Org, Orgs } from '@/data/liquipedia/orgs';
 import type { Roster, RosterPlayer } from '@/data/liquipedia/roster';
 import { moneyShort, monthYear } from '@/lib/format';
 import { makeRng, sample, shuffle, type Rng } from '@/lib/rng';
-import { recordRound, startRound, type ClueRound } from '@/games/shared/clue-round';
+import { recordRound, startRound } from '@/games/shared/clue-round';
+import { canAsk, type HeartRound } from '@/games/shared/heart-round';
 import type { Level } from '@/games/shared/levels';
 
 /**
  * Pure logic for Org Chart: name an organisation from the players who played
  * for it, revealed one at a time.
  *
- * Built to the user's roadmap (2 Oct 2026). V1 is the levels and the three
- * clue styles; for V2 ("more clue types, revealed progressively — think about
- * something") the org's own facts are dealt in between the players: its region
- * after the third, the year it was founded after the sixth, its prize money
- * last. The facts only ever narrow a field the players have already pointed at.
+ * Built to the user's roadmap (2 Oct 2026): the levels and three clue styles.
+ * Every clue is a player. The org's own facts — region, year founded, prize
+ * money — used to be dealt in between them; since 27 Dec 2026 they are hints
+ * you ask for, a heart each, as in Transfer Window (`shared/heart-round.ts`).
  */
 
 /** How much each player clue says. */
@@ -43,27 +43,20 @@ export const HELD_BACK = 2;
 /** Clues at the top of a round they cannot be in. */
 export const OPENING = 3;
 
-/**
- * The org's region comes after this many players, the year it was founded
- * after this many (or after the last, on a smaller org), its prize money last:
- * three, three and two players between them on a full hand of eight.
- */
-export const REGION_AFTER = 3;
-export const FOUNDED_AFTER = 6;
+export interface Clue {
+  player: RosterPlayer;
+  /** First joined and last left, over every spell at this org; null where unknown. */
+  from: string | null;
+  to: string | null;
+  /** Still there today. */
+  current: boolean;
+}
 
-export type Clue =
-  | {
-      kind: 'player';
-      player: RosterPlayer;
-      /** First joined and last left, over every spell at this org; null where unknown. */
-      from: string | null;
-      to: string | null;
-      /** Still there today. */
-      current: boolean;
-    }
-  | { kind: 'fact'; id: 'region' | 'founded' | 'earnings'; label: string; value: string };
+/** The facts a hint can show, a heart each. */
+export type FactId = 'region' | 'founded' | 'earnings';
+export const FACT_IDS: readonly FactId[] = ['region', 'founded', 'earnings'];
 
-export type GameState = ClueRound<Org, Clue> & {
+export type GameState = HeartRound<Org, Clue, FactId> & {
   style: ClueStyle;
   /** What picked and ordered the players, kept so a challenge link can deal the same round. */
   seed: string;
@@ -130,13 +123,12 @@ export function createGame(
   const { famous, rest } = pickPlayers([...members.keys()], rng);
   const current = new Set(org.current);
 
-  const players: Clue[] = order(famous, rest, rng).map((player) => {
+  const clues: Clue[] = order(famous, rest, rng).map((player) => {
     const spells = members.get(player) ?? [];
     const froms = spells.map((stint) => stint.from).filter((day): day is string => Boolean(day)).sort();
     const open = spells.some((stint) => stint.to === null);
     const tos = spells.map((stint) => stint.to).filter((day): day is string => Boolean(day)).sort();
     return {
-      kind: 'player',
       player,
       from: froms[0] ?? null,
       to: open ? null : (tos[tos.length - 1] ?? null),
@@ -144,25 +136,26 @@ export function createGame(
     };
   });
 
-  const facts: (Clue | null)[] = [
-    org.region ? { kind: 'fact', id: 'region', label: 'Region', value: org.region } : null,
-    org.founded ? { kind: 'fact', id: 'founded', label: 'Founded', value: org.founded.slice(0, 4) } : null,
-    org.earnings > 0 ? { kind: 'fact', id: 'earnings', label: 'Prize money', value: moneyShort(org.earnings) } : null,
-  ];
-  // Region after the third player, founded after the sixth (or the last), prize money last.
-  const clues: Clue[] = [];
-  players.forEach((clue, index) => {
-    clues.push(clue);
-    if (index === REGION_AFTER - 1 && facts[0]) clues.push(facts[0]);
-    if (index === Math.min(FOUNDED_AFTER, players.length) - 1 && facts[1]) clues.push(facts[1]);
-  });
-  if (facts[2]) clues.push(facts[2]);
+  return { ...startRound(org, clues), hints: [], style: bios?.dated ? style : 'names', seed };
+}
 
-  return { ...startRound(org, clues), style: bios?.dated ? style : 'names', seed };
+/** What a hint says about the org, or null where the data does not know. */
+export function factOf(org: Org, id: FactId): string | null {
+  if (id === 'region') return org.region || null;
+  if (id === 'founded') return org.founded ? org.founded.slice(0, 4) : null;
+  return org.earnings > 0 ? moneyShort(org.earnings) : null;
+}
+
+export function canHint(state: GameState, id: FactId): boolean {
+  return canAsk(state, id) && factOf(state.secret, id) !== null;
+}
+
+export function takeHint(state: GameState, id: FactId): GameState {
+  return canHint(state, id) ? { ...state, hints: [...state.hints, id] } : state;
 }
 
 /** What a player clue says beside the name, in a style. */
-export function tenure(clue: Extract<Clue, { kind: 'player' }>, style: ClueStyle): string | null {
+export function tenure(clue: Clue, style: ClueStyle): string | null {
   if (style === 'names') return null;
   const joined = clue.from ? monthYear(clue.from) : '?';
   if (style === 'joined') return `joined ${joined}`;
@@ -170,10 +163,7 @@ export function tenure(clue: Extract<Clue, { kind: 'player' }>, style: ClueStyle
   return `${joined} – ${left}`;
 }
 
-export function record(state: GameState): { outcome: Outcome; r: ClueRoundPayload } {
-  return recordRound(state, (clue) =>
-    clue.kind === 'player'
-      ? { id: clue.player.id, name: clue.player.name }
-      : { id: `fact:${clue.id}`, name: `${clue.label}: ${clue.value}` },
-  );
+export function record(state: GameState): { outcome: Outcome; r: GamePayloads['org-chart'] } {
+  const { outcome, r } = recordRound(state, ({ player }) => ({ id: player.id, name: player.name }));
+  return { outcome, r: { ...r, hints: state.hints } };
 }
