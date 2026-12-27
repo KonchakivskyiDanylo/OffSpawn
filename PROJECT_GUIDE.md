@@ -4,7 +4,7 @@ As of 26 September 2026: every game and how it chooses its players, the data, th
 
 ## What OffSpawn is
 
-OffSpawn is twenty-five browser puzzle games about competitive Fortnite players, all of them on the live site. All are unlimited but Deep Cut, which is one dive a day. They are built on a Liquipedia export of 5,678 players, 14,645 tournaments and 442,736 placements.
+OffSpawn is twenty-five browser puzzle games about competitive Fortnite players, twenty-four of them on the live site: Curveball is hidden since 27 Dec 2026 (the user: "I don't think it's a great game for now. Maybe in the future, when more people have careers"). All are unlimited but Deep Cut, which is one dive a day. They are built on a Liquipedia export of 5,678 players, 14,645 tournaments and 442,736 placements.
 
 The site is React, Vite and TypeScript. Every game splits in two: a pure `engine.ts` with the rules and no React, and a component that draws it. That split is what lets a script play every game to the end in Node.
 
@@ -135,6 +135,7 @@ On the home page you can swap the whole scene for one tournament's field; today 
 - **Regions in turn for the secret-player games.** Taking regions in turn (`dealInTurn`) puts every region on screen every six rounds. Europe sent 46 players and the Middle East 4, so an even draw almost never reached the small regions.
 - **Region lean in Higher or Lower.** The next player leans towards the region the run has shown least: 4.8 regions in the first 12 rounds instead of 3.2.
 - **The whole field, not the roster's minimums.** A qualifier is never left out for falling short of a bar the roster uses. Career Path takes anyone in the field with a major and Who Are Ya anyone with a teammate; either gives a short hand five guesses. Guess the Player takes the players with no birthday, and their Age column goes grey. Griefer, Connections and Tic Tac Toe drop their three-major minimum. At the 2026 Globals every secret-player game deals all 101 (Career Path once cell 7 has run). Only Higher or Lower's Age leaves out the 11 with no birthday, because there is nothing to compare.
+- **How to play is written for a player** (27 Dec 2026, the user: "Don't tell how the algorithm works. Think like you are a player"): what you do, what a mistake costs, what a hint costs, and a short example. How rounds are dealt, and anything that helps to guess the answer, stays in this guide.
 - **Not in How to play.** Event mode is not described in any game's rules. Limited mode will get rules of its own.
 
 ### Criteria: the rules Griefer, Tic Tac Toe and Connections use
@@ -349,7 +350,7 @@ You get one top-10 board and ten empty slots, and name the ten. A correct answer
 
 **Typing is forgiving.** Names resolve regardless of case, spaces and accents, and one typo is accepted when the match is unambiguous. The guess box always searches the whole population, never just the ten answers, because a dropdown of the answers would solve the board for you.
 
-**The flag hint** (19 Dec 2026, the user: "a reveal a flag for a life hint in Tenite"): every empty slot has a 🏳️ button that shows the flag of whoever holds it (on a team row, of the members not named yet). A country or organisation board shows the first letter instead (🔤); a tournament board has no hint, because "F…" is every FNCS. On Hard and the daily a hint costs a life and is refused on the last one; on Easy it is free and counted. The record carries `hints`.
+**No hints** (27 Dec 2026, the user: "I don't want hint maybe for tenite"). From 19 Dec until then a button on each slot showed its flag, or a country's or organisation's first letter, for a life on Hard. Rounds from those days carry `hints`.
 
 **Popular categories first** (19 Dec 2026, the user: "people open it and they see a 1000 games, it's too much"): the setup screen opens on twelve boards anyone who follows the scene can answer and a Random button that draws from them. "All categories" opens the full search and its own Random. An event mode's own boards skip this and show everything, as before.
 
@@ -490,6 +491,7 @@ You get one list and 90 seconds to name as many of it as you can. Every correct 
 - **Levels.** On Easy a wrong name costs nothing; on Hard it takes 3 seconds off.
 - **Finishing.** Naming everyone ends the round as a win on the spot. A repeated name does not count again.
 - **Missed names.** When time runs out you see everyone you missed.
+- **Picking a list** works as in Tenite (27 Dec 2026, the user: "for list pretty much the same as for tenite"): twelve popular lists (`POPULAR_LISTS`), then every list in the same category browser. `list/list-facets.ts` says what each kind of list is about; `check:category-search` fails on a kind it does not know.
 - **The suggestion box** helps you spell a name you already thought of, and never says whether it is on the list.
 
 **The lists are hand-picked, not generated.** A recall game only works when you can picture the answer set, so there are 356 all-time lists with at least 8 answers each:
@@ -552,6 +554,8 @@ You get a rule, such as "has played for NRG" or "has won a LAN", and ten cards i
 | One by one | tap a card, then confirm it | a correct pick continues; a griefer ends the round |
 
 The confirm step exists because a mis-tap on a phone used to end the round outright.
+
+**After the round** (27 Dec 2026, the user: "Show better what was wrong and what I choose wrong. So if I didn't choose one, but it should have been there then show it accordingly") every card says which of four it was (`verdictOf`): got it (green), wrong pick (red), missed (amber, dashed), or a griefer left alone (dimmed). The banner lists the wrong picks and the missed ones by name.
 
 **The dashboard counts misreadings.** Analytics record every card and whether it was picked, so the dashboard shows which rules and which players get misread.
 
@@ -644,6 +648,8 @@ Ten players and one category; sort them into a pyramid of 1, 2, 3 and 4, best at
 | Medium | Easy + Medium tiers | top third; 6% apart, 90 days | 2 lives |
 | Hard | everyone | top half; 3% apart, 30 days | 1 life |
 
+**Hints** (27 Dec 2026): three a round on every level, free. Each shows one player's number — wins, money, age, or the place at a tournament — on their tile, and you choose whose. It replaced "Place one for me", which moved a player into place (the user: "not what I like. Maybe show for a player the stat").
+
 **Categories.** A kind first, each equally likely, then a category inside it (`playerCategories` in the engine):
 
 | Kind | Category | At the top |
@@ -673,21 +679,21 @@ Ten players and one category; sort them into a pyramid of 1, 2, 3 and 4, best at
 
 ## Bingo
 
-A 4×4 card of categories and players dealt one at a time: tap a square the player on show fits, or skip them. The aim is the full card (the user, 30 Sep 2026: "the aim is to solve full bingo"); lines are only progress. A player on a square they do not fit costs a life and that player; skipping is free.
+A 4×4 card of categories and players dealt one at a time: tap a square the player on show fits, or skip them. The aim is the full card (the user, 30 Sep 2026: "the aim is to solve full bingo"); lines are only progress. A player on a square they do not fit is gone, and costs what the mode runs on (below); skipping is free.
 
-Three modes (the user, 14 Oct 2026: "2 modes. One is which is now with amount of players, second is with time … And maybe even no timer"), on the same cards, levels and lives:
+Three modes (the user, 14 Oct 2026: "2 modes. One is which is now with amount of players, second is with time … And maybe even no timer"), on the same cards and levels:
 
-| Mode | The players | The round is lost when | Best (lower wins) |
-| --- | --- | --- | --- |
-| Deck | a fixed deck, each player once | the deck is done or the lives are gone | fewest players to a full card |
-| Timed | drawn from the level's band, until the clock runs out | the clock runs out or the lives are gone | fewest seconds |
-| Endless | the same stream, no clock | the lives are gone | fewest players |
+| Mode | The players | A wrong square costs | The round is lost when | Best (lower wins) |
+| --- | --- | --- | --- | --- |
+| Deck | a fixed deck, each player once | the next player too | the deck is done | fewest players to a full card |
+| Timed | drawn from the level's band, until the clock runs out | 3 seconds | the clock runs out | fewest seconds, the lost ones included |
+| Endless | the same stream, no clock | a heart | the hearts are gone | fewest players |
 
-| Level | Dealt from | Deck | Clock | Every square has in the deck | Lives |
+| Level | Dealt from | Deck | Clock | Every square has in the deck | Hearts (Endless) |
 | --- | --- | --- | --- | --- | --- |
-| Easy | the Easy tier | 40 | 2:00 | 3 players | 3 |
-| Medium | Easy + Medium | 35 | 1:45 | 2 | 3 |
-| Hard | everyone | 30 | 1:30 | 2 | 2 |
+| Easy | the Easy tier | 40 | 2:00 | 3 players | 10 |
+| Medium | Easy + Medium | 35 | 1:45 | 2 | 7 |
+| Hard | everyone | 30 | 1:30 | 2 | 5 |
 
 - **Sizes and clocks:** the user, 14 Oct 2026: "Decrease players, so have like 40-35-30" (they were 50, 45, 40) and "60-90-120" seconds, read as the easier level getting the longer clock. Raised the same day to 2:00 / 1:45 / 1:30: a perfect player needs about 21, 34 and 39 players, so 1:00 left Hard 1.5 seconds a player; now the pace is about 5.7, 3.1 and 2.3 seconds.
 - **The deck:** players until every square is covered that many times, then anyone from the band — some fit nothing and are there to be skipped (about 1.4 per Easy deck, 5 on Medium, 4 on Hard). It is kept only if a full card is possible and stays possible with any one player removed, so no single player is the only way to a square. The covering alone takes 19–28 players, so even Hard's 30 has room: 25 of 25 seeds build on every level, guarantees unchanged.
@@ -698,7 +704,7 @@ Three modes (the user, 14 Oct 2026: "2 modes. One is which is now with amount of
   | Fit an open square, at least | 75% | 60% | 47% | 38% | 30% |
 
   Never all, so a skip is still a decision. Measured by `check:games`: 74–75% with one open on every level. A good player (each fit on its scarcest square, the rest skipped, nothing wrong) fills the card in a median 21 players on Easy (18–25), 34 on Medium (27–59) and 39 on Hard (26–50) — six seconds a player on Easy's clock, two and a half on Medium's, a second and a half on Hard's.
-- **Lives** are the same in every mode: in a stream that never runs dry they are what stops tapping squares at random from being free.
+- **What a wrong square costs** (27 Dec 2026, the user: "For deck don't have hearts, only amount of players, and if you are wrong skip next player. For timed also remove hearts, but decrease time slightly"). Every mode had lives before. Endless keeps them, as hearts: with no deck and no clock, nothing else would stop tapping squares at random. 10 / 7 / 5 of them, since Endless is the easy way to play (the user, the same day).
 - **The clock** is the component's: a start time read ten times a second and before every move. The engine is told the time (`tick`) and ends a Timed round when it is up, so it stays pure and a tap after the clock ran out is refused.
 - **Best:** per mode and level on the device (`best:bingo:<mode>:<level>`), set only by a full card.
 - **Analytics:** `setup.mode` is `deck`, `timed` or `endless`; the payload keeps its shape, with `deck: 0` for a stream.
@@ -727,6 +733,8 @@ Seven games added on 2 October 2026 from the user's roadmaps, hidden in the regi
 | Which Lobby? | Name the tournament from its leaderboard, filled from the bottom up | `which-lobby` |
 
 ### Curveball
+
+**Hidden since 27 Dec 2026** (`hidden: true` in the registry; its address goes to the home page on the live site and still opens on a dev server). Take the flag out to bring it back.
 
 The curve runs from the first year with prize money to the last, empty years in between included (they sit on the floor). It needs three years with money: 108 Easy players, 965 up to Medium, 3,873 in all. A curve under five years still gets five guesses.
 
@@ -804,7 +812,8 @@ Measured over all 109 Easy secrets:
 | Kind | Example | Moments | Dated by |
 | --- | --- | --- | --- |
 | LAN win | "Cooper & Mero win the Global Championship" | 9 | the event |
-| FNCS round | "The FNCS C2S1 grand finals", for seasons whose names carry no year | 16 | the round's first final |
+| FNCS round | "The Chapter 3 Season 2 FNCS finals are played", Majors included (their season comes from `games/shared/seasons.ts`) | every round | the round's first final |
+| Chapter | "Fortnite Chapter 3 begins" | 6 | the day it began (`seasons.ts`) |
 | First / later FNCS title | "Peterbot’s first FNCS title", "Pollo’s 2nd FNCS title" | 247 / 175 | the final won |
 | First FNCS final | "Bugha’s first FNCS final" — the finals the glossary's "FNCS grand finals played" counts | 3,318 | that final |
 | Duo | "Bugha & Mero’s first FNCS final together", pairs with 3+ finals side by side (needs `career_path.json`) | 746 | that final |
@@ -816,12 +825,14 @@ Measured over all 109 Easy secrets:
 
 Prize money is recorded per calendar year, so those two kinds are dated by the year (`wholeYear`): the card shows "2019" once locked, and the gap is kept from the whole year, so nothing else in the deal falls inside it and the order stays exact. The game waits for `orgs.json` and `career_path.json` to load or fail before it deals.
 
+`seasons.ts` is kept by hand: **when a Fortnite season starts, add its line.** At most three chapter and FNCS-round moments a deal, as their numbers give each other away.
+
 Not added, because the data cannot date them well: a first Global Championship (49 of the 57 Easy players' first was 2023 — one date), a biggest single payday (only 20 players have paydays boards, and those name the event without a date), a first Div Cup win (the Div Cup lists are undated), a first LAN (the export holds only Epic's headline LANs, so a DreamHack would be missed).
 
 | Level | Moments | At least apart | From | Checks |
 | --- | --- | --- | --- | --- |
-| Easy | 7 | 180 days | Easy-tier players, LAN wins, top-20 orgs; no later titles or FNCS rounds | unlimited |
-| Medium | 8 | 75 days | + Medium, FNCS rounds, later titles | 2 lives |
+| Easy | 7 | 180 days | Easy-tier players, LAN wins, top-20 orgs; chapters and FNCS rounds (27 Dec 2026), no later titles | unlimited |
+| Medium | 8 | 75 days | + Medium, later titles | 2 lives |
 | Hard | 10 | 30 days | everyone | 2 lives (14 Oct 2026) |
 
 7, 8 and 10 are the user's ("maybe overall more events, like 7-8-10"). The gaps are a little wider than the old 5/6/7 deals had (150, 60, 21 days); each level deals 2,000 seeds out of 2,000 and starts failing only far wider (Easy around 450 days, Medium 365, Hard past 180).
@@ -890,7 +901,7 @@ Watch for React running effects twice in development: an effect that clears the 
 
 **The home page** opens on six games under "Start here" (`START_HERE` in the registry: Higher or Lower, Fortnitedle, Tenite, Ready Up, Career Path, Guess the Player), then "More games". Change the list as the dashboard's "Which games get played" says.
 
-**Hints added the same day** in the games the user called difficult: Tenite's flag, Ready Up's country (both above), Curveball's country (a guess), Squads' "Reveal a connection" (up to four since 27 Dec 2026), Box Fight's first letter and length of a player for a cell (removed 27 Dec 2026, the user: "no hints for box fight"), Pyramid's "Place one for me" (two a round). Pyramid's is free on Easy and costs a life on Medium; Hard has one life, so there the hint is free and there is one (20 Dec 2026, the user: "Box Fight and Pyramid have no hint on Hard… Add it"; `maxHints` in its engine). Records carry `hints` from 19 Dec 2026.
+**Hints added the same day** in the games the user called difficult: Tenite's flag (removed 27 Dec 2026), Ready Up's country (above), Curveball's country (a guess), Squads' "Reveal a connection" (up to four since 27 Dec 2026), Box Fight's first letter and length of a player for a cell (removed 27 Dec 2026, the user: "no hints for box fight"), Pyramid's "Place one for me" (since 27 Dec 2026 a player's number instead, three a round and free, see its section). Records carry `hints` from 19 Dec 2026.
 
 **The site-wide streak** (the user: "Add streak as an overall website play… if there is no dailies"): days in a row with at least one round started, any game, kept in the browser (`lib/streak.ts`, key `play-days`, the player's own calendar day rather than Berlin's). `sendStart` marks the day, so every game counts without its own code. 🔥 and the count sit in the header once there is a streak, dimmed while today is still to play, and the home page says where it stands. Like the daily streaks it counts up to yesterday until today is played.
 
@@ -906,12 +917,12 @@ Watch for React running effects twice in development: an effect that clears the 
 
 **20 Dec 2026, the next round of changes** (the user's list):
 - **Trivia** (`games/trivia/`, `scripts/check-trivia.ts`): ten four-answer questions generated from the data by 23 templates (about 57,600 subjects), themes Everything / One player / FNCS / World Cup & Globals / Organisations / Countries, three levels by fame, one question per template in a round where the theme has ten or more templates. `trivia/slug.ts` holds helpers for quiz pages per player, which are not built (see `GAME_IDEAS.md`, player pages). Known gap: `roster.json` keeps one nationality, so ~1% of country questions offer a player's second nationality as a wrong answer.
-- **Standings:** your own 🔒 locks (moves jump over them, swaps with them are refused; a check unlocks wrong ones), and points by the check a team first turned green on (10, 8, 6, 5, 4, 3, 2; hint 3; never right 4/2/1 by distance).
+- **Standings:** your own 🔒 locks (moves jump over them, swaps with them are refused; a check unlocks wrong ones), and points by the check a team first turned green on (10, 8, 6, 5, 4, 3, 2; hint 3; never right 4/2/1 by distance). A hint places the team you choose (27 Dec 2026).
 - **Duo Match → Team Match:** duos, trios (4×3) and squads (4×4); "Any" picks a random event, so squads (7 events) are rare; "One away" for trios and squads. The id, slug and payload stay `duo-match` (`duos` holds teams of any size, plus optional `mode`).
-- **Link Up Hard:** two famous ends, par 3–4, with a shortest chain through known (easy/medium) players that the hints follow.
+- **Link Up levels go by the lesser-known end** (27 Dec 2026, the user: "the difficulty by the worse player"): one end is always famous, the other famous / a regular / a deep cut. The distance is one to three players on every level, with a shortest chain through known players that the hints follow.
 - **Cash Out:** guesses to three significant figures: the slider for the size, − and + for the third figure, typing kept as typed.
 - **Tenite and List pickers:** ordered by a quality score (`tenaball/board-quality.ts`, `list/quality.ts`), searched by `lib/category-search.ts` (synonyms such as wc/eu/globals, typos, ranked), also used by the dashboard's popular-board editor. Unplayed options lost their red ring.
-- **Tenite's category browser** (`tenaball/BoardPicker.tsx`, 27 Dec 2026; the user: "Sort categories better. Maybe even sort them by region. And do a better search… so I can filter by region or by year or by tournament or by category"). The popular boards first, then every board in one place: a search box, four filters that combine with it (region, year, tournament, type), each choice with how many boards it leaves, and sections by any of the four. What a board is about is read off its id and name in `tenaball/board-facets.ts`; `check:category-search` compares the years with the dates the events were played. A country's boards count under the region most of its players compete in. It replaced about fifty headings in one scroller behind an "All categories" button.
+- **The category browser** (`games/shared/CategoryBrowser.tsx`, Tenite and List, 27 Dec 2026; the user: "Sort categories better. Maybe even sort them by region. And do a better search… so I can filter by region or by year or by tournament or by category"). The popular boards first, then every board in one place: a search box, four filters that combine with it (region, year, tournament, type), each choice with how many boards it leaves, and sections by any of the four. What a board is about is read off its id and name in `tenaball/board-facets.ts`; `check:category-search` compares the years with the dates the events were played. A country's boards count under the region most of its players compete in. It replaced about fifty headings in one scroller behind an "All categories" button. **Not played yet** hides what you have finished or tried, combines with the rest, and is remembered per game; Random draws from what is showing. List's are read by `list/list-facets.ts`; a list about two years counts under both.
 - **Dashboards:** detail tables for Standings, Cash Out, Link Up, Team Match and Trivia (`analytics/aggregate.ts`, `pages/analytics/GameDetail.tsx`).
 
 **Later the same day:**
@@ -920,6 +931,8 @@ Watch for React running effects twice in development: an effect that clears the 
   - **Questions:** 228 in use from 28 Dec 2026 (`NEW_BANK` in `questions.ts`; the user, 26 Dec: "there is so much obscure answers from like oce which is impossible to get… Better have more like na/eu. For other regions mostly winners or qualed a lan"). Each has 12–120 right answers, at least half of them players a fan could name, and at most 10% from outside EU and NA with no FNCS win and no major LAN; `check-deep-cut.ts` fails otherwise. On average 86% are names a fan could give. New ones use the `pro` kind: a set of conditions (`Asks`) and hand-written words. 121 old questions are `RETIRED` from that day but stay in the list, because the days before are built from it. `PLAN` says which family each of the seven slots takes. Nothing repeats within 21 days, and a day never asks about one country twice. **Adding or removing questions later reshuffles the schedule unless new ones get a `since` date.** If the deploy is later than 28 Dec, move `NEW_BANK` to a day after it, and update the hash in the check.
   - **How well known a player is** (`recognition.ts`; the user: "if you are an fncs winner then you are better than unknown player with a lot of money earned"): Globals and World Cup wins 10, LAN wins 7, FNCS wins 6, top 3s at LANs 4, FNCS top 3s 1.5, a LAN played 1.2, a final 0.2, with prize money a small part. Regional results are weighted by region (EU and NA 1, Brazil 0.4, the rest 0.25–0.3) and by age. `NAMES` is a hand-made list of players known for more than results (Clix, Tfue, Mongraal and so on): edit it freely.
   - **Points** (26 Dec 2026, Krillion's fixed tiers): the answers are ranked from most to least obvious. The first 15% score 10 (Everyone's pick), the next 25% 30 (Common), the next 35% 60 (Rare), the rest 85 (Deep cut) and the last one 100 (Rock bottom). With fewer than ten answers to a question, only recognition ranks them. From ten, real picks count too, with recognition worth one pick per right answer (20 at least). A name that looks Rare or deeper but that people picked anyway is Too clever, 15. Your own pick never counts against you, and one other person takes an answer down a step at most.
+  - **No suggestions** (27 Dec 2026, the user: "Don't show the names… If the player guesses and there is something similar which is correct then told him"): you type the whole name. `readName` in the engine forgives case, spaces and digits for letters; a right answer a letter or two off, or half typed, is offered as "Did you mean"; from four letters on, so a stub cannot fish for answers.
+  - **The answers afterwards** are one list: most picked first, then the rest from the best known down, 15 rows before "Show all".
   - **Points move until the day ends:** the board scores every dive on the picks so far (`scorer` in `server/deep-cut.ts`), so early and late players are treated alike, and a finished dive takes its points from it.
   - **Leaderboard** (24 Dec 2026, the user: "What about making a leaderboard for daily challenge? I think it's time"): `server/deep-cut.ts`. The browser never sends a score: it says which question came on screen and what the answer is, and the server keeps the clock (25 s + 4 s grace), checks the answer and scores it. A dive has a random id its browser made. When its player is logged in, a finished dive goes on the board by itself, one per account and day; they can take it off and put it back. On `/analytics/daily`, **Remove** takes one dive off for good and **Ban** takes the account off every board. What it cannot stop: looking answers up, or practising logged out in another browser first. Stored in Postgres `deep_cut_runs` (or `server/.data/deep-cut-runs.jsonl`).
   - **Accounts** (24 Dec 2026, the user: "if you want to appear in the leaderboard create an account"): `server/accounts.ts`, `src/account/`, the `/account` page and the same form under a finished dive. A nickname (`names.ts`: 2–20 characters, a word filter, unique) and a password of 8 or more. **No email**, so nothing says who a player is and there is no mail to send; a recovery code, shown once, sets a new password instead. Lose both and the account is lost. Passwords go through scrypt; the code and session tokens are kept only as hashes. Sessions are an HttpOnly, SameSite=Strict cookie for 180 days. Twenty tries per address in 15 minutes, 60 an hour per nickname. Deleting an account takes its name off every board. Tables `accounts` and `sessions`.
@@ -982,7 +995,8 @@ Opens and starts go to `POST /api/funnel` and are kept in the `funnel` table as 
 | `/analytics/game/<id>` | one game: the same tiles, summary, traffic and funnel narrowed to it, how its rounds ended beside its daily and unlimited halves, then its own tables with a search box. Examples: which clue solved a Career Path, which Tenite answers nobody finds, which Griefer cards get misread, which Tic Tac Toe cells stay empty, which Higher or Lower pairs trip people up |
 | `/analytics/players` | a search over every player the rounds mention |
 | `/analytics/players/<id>` | one player across every game: what they were (the secret, a card, an answer, a tile…), how often, how often people got them right, and their latest appearances |
-| `/analytics/support`, `/errors` | the inbox, with status tabs and a search, and the error table |
+| `/analytics/support`, `/errors` | the inbox, with status tabs and a search, and the error table: remove one error, all of them, or the ones a search finds |
+| `/analytics/daily` | among the rest, both leaderboards with **Remove** and **Ban**: Deep Cut's for any day (← →), Higher or Lower's per category and level |
 | `/analytics/data` | how old the Liquipedia data is (the export date and the files' own), how many Fortnite pages the webhook says changed since, and **Update now** (`server/data-status.ts`) — see below |
 | `/analytics/grid` | dev servers only: the Tic Tac Toe grid builder — see Tic Tac Toe |
 | `/analytics/contextinho` | dev servers only: any player's Contextinho ranking with the weights — see Contextinho |

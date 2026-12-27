@@ -16,7 +16,7 @@ import {
 /**
  * Pure logic for Bingo: a 4×4 card of player categories and players dealt one
  * at a time. Put each on a square they fit, or skip them. Fill the whole card
- * before the players, the clock or the lives run out.
+ * before the players, the clock or the hearts run out.
  *
  * The user's list (30 Sep 2026), as far as the export can answer it. Two of
  * its squares are not here: "is a controller player" (Liquipedia records no
@@ -63,9 +63,11 @@ export type Mode = 'deck' | 'timed' | 'endless';
  * to fill the card, so Hard left 1.5 seconds a player. At 2:00 / 1:45 / 1:30
  * the pace still tightens with the level — about 5.7, 3.1 and 2.3 seconds a
  * player — without Hard being out of reach (the user: "75 seconds then? Or what?"). `lives` is how
- * many players put on a square they do not fit end the round, in every mode:
- * in a stream that never runs dry they are what stops tapping squares at
- * random from being free. `cover` is how many players in the deck fit every
+ * many players put on a square they do not fit end an Endless round: in a
+ * stream that never runs dry they are what stops tapping squares at random from
+ * being free. Plenty of them: Endless is the easy way to play (the user, 27 Dec
+ * 2026: "maybe like 5-10 hearts because it's like an easy mode"). The other modes pay for a wrong square in what they run on
+ * instead (`place`). `cover` is how many players in the deck fit every
  * square — the slack for a player put on one square who was also the answer
  * to another. `answers` is how many of the band every square must have, so
  * the deck can carry that many.
@@ -74,9 +76,9 @@ export const LEVELS: Record<
   Difficulty,
   { answers: number; cover: number; lives: number; deck: number; seconds: number; bands: FameTier[] }
 > = {
-  easy: { answers: 4, cover: 3, lives: 3, deck: 40, seconds: 120, bands: ['easy'] },
-  medium: { answers: 3, cover: 2, lives: 3, deck: 35, seconds: 105, bands: ['easy', 'medium'] },
-  hard: { answers: 2, cover: 2, lives: 2, deck: 30, seconds: 90, bands: ['easy', 'medium', 'hard'] },
+  easy: { answers: 4, cover: 3, lives: 10, deck: 40, seconds: 120, bands: ['easy'] },
+  medium: { answers: 3, cover: 2, lives: 7, deck: 35, seconds: 105, bands: ['easy', 'medium'] },
+  hard: { answers: 2, cover: 2, lives: 5, deck: 30, seconds: 90, bands: ['easy', 'medium', 'hard'] },
 };
 
 /**
@@ -85,6 +87,9 @@ export const LEVELS: Record<
  * the same "one name for everything" Tic Tac Toe had.
  */
 export const MAX_REACH = 5;
+
+/** Seconds a wrong square takes off a Timed clock, as a wrong name does in List. */
+export const WRONG_SECONDS = 3;
 
 export interface BingoSource extends CriteriaSource {
   /** For "10+ tournaments with X"; the squares simply do not appear without it. */
@@ -384,6 +389,8 @@ export interface GameState {
   skipped: number;
   /** Seconds since the first player, as `tick` was last told. */
   elapsed: number;
+  /** Timed: seconds wrong squares have taken off the clock. */
+  penalty: number;
   status: 'playing' | 'over';
   gaveUp: boolean;
   /** Timed: the clock ran out. */
@@ -400,6 +407,7 @@ export function createGame(board: Board, difficulty: Difficulty): GameState {
     wrong: [],
     skipped: 0,
     elapsed: 0,
+    penalty: 0,
     status: 'playing',
     gaveUp: false,
     timedOut: false,
@@ -420,13 +428,15 @@ export function current(state: GameState): RosterPlayer | null {
   return state.status === 'playing' ? state.showing : null;
 }
 
-export function livesLeft(state: GameState): number {
+/** Hearts left; null in Deck and Timed, which have none. */
+export function livesLeft(state: GameState): number | null {
+  if (state.board.mode !== 'endless') return null;
   return Math.max(0, LEVELS[state.difficulty].lives - state.wrong.length);
 }
 
 /** Seconds left on a Timed clock; null in the modes without one. */
 export function timeLeft(state: GameState): number | null {
-  return state.board.mode === 'timed' ? Math.max(0, LEVELS[state.difficulty].seconds - state.elapsed) : null;
+  return state.board.mode === 'timed' ? Math.max(0, LEVELS[state.difficulty].seconds - state.elapsed - state.penalty) : null;
 }
 
 /**
@@ -454,19 +464,27 @@ export function fitting(state: GameState, player: RosterPlayer): number[] {
     .filter((index) => index >= 0);
 }
 
-export type Placement = { kind: 'placed'; square: number } | { kind: 'wrong'; square: number; fits: number[] };
+export type Placement = { kind: 'placed'; square: number } | { kind: 'wrong'; square: number; fits: number[]; /** Deck: the player lost with it. */ lost: RosterPlayer | null };
 
-/** The next player, or the end: the card full, the lives gone, or the deck done. */
-function advance(state: GameState): GameState {
-  const next = { ...state, turn: state.turn + 1 };
+/** The next player (`by` 2: the one after), or the end: the card full, the time or hearts gone, or the deck done. */
+function advance(state: GameState, by = 1): GameState {
+  const { mode, deck } = state.board;
+  const next = { ...state, turn: mode === 'deck' ? Math.min(deck.length, state.turn + by) : state.turn + by };
+  if (timeLeft(next) === 0 && next.filled.size < SQUARES) return { ...next, status: 'over', timedOut: true };
   if (next.filled.size === SQUARES || livesLeft(next) === 0) return { ...next, status: 'over' };
   const showing = deal(next);
   return { ...next, showing, status: showing ? 'playing' : 'over' };
 }
 
 /**
- * Puts the player on show on a square. One who fits it marks it; one who does
- * not costs a life, and either way the next player comes up.
+ * Puts the player on show on a square. One who fits it marks it and the next
+ * player comes up.
+ *
+ * One who does not is gone, and the mode says what else (the user, 27 Dec 2026:
+ * "For deck don't have hearts, only amount of players, and if you are wrong skip
+ * next player. For timed also remove hearts, but decrease time slightly"): the
+ * deck loses its next player as well, the clock loses `WRONG_SECONDS`, and
+ * Endless, which has neither to spend, keeps its hearts.
  */
 export function place(state: GameState, square: number): { state: GameState; outcome: Placement } | null {
   const player = current(state);
@@ -476,9 +494,11 @@ export function place(state: GameState, square: number): { state: GameState; out
     return { state: advance({ ...state, filled }), outcome: { kind: 'placed', square } };
   }
   const fits = fitting(state, player);
+  const { mode, deck } = state.board;
+  const penalty = state.penalty + (mode === 'timed' ? WRONG_SECONDS : 0);
   return {
-    state: advance({ ...state, wrong: [...state.wrong, { player, square }] }),
-    outcome: { kind: 'wrong', square, fits },
+    state: advance({ ...state, penalty, wrong: [...state.wrong, { player, square }] }, mode === 'deck' ? 2 : 1),
+    outcome: { kind: 'wrong', square, fits, lost: mode === 'deck' ? (deck[state.turn + 1] ?? null) : null },
   };
 }
 
@@ -505,12 +525,12 @@ export function outcomeOf(state: GameState): Outcome {
 
 /**
  * What a full card is worth, lower better: on Timed the seconds it took (to a
- * tenth), otherwise the players it took. Null short of a full card — only a
+ * tenth, the ones wrong squares cost included), otherwise the players it took. Null short of a full card — only a
  * full card sets a best, kept per mode and level.
  */
 export function score(state: GameState): number | null {
   if (state.filled.size < SQUARES) return null;
-  return state.board.mode === 'timed' ? Math.round(state.elapsed * 10) / 10 : state.turn;
+  return state.board.mode === 'timed' ? Math.round((state.elapsed + state.penalty) * 10) / 10 : state.turn;
 }
 
 export function record(state: GameState): { outcome: Outcome; r: GamePayloads['bingo'] } {

@@ -41,6 +41,7 @@ import {
   type Difficulty,
   type GameState,
   type Mode,
+  WRONG_SECONDS,
 } from './engine';
 import './bingo.css';
 import { useSocials } from '@/data/useSocials';
@@ -48,9 +49,9 @@ import { useSocials } from '@/data/useSocials';
 const meta = getGame('bingo')!;
 
 const MODE_OPTIONS: { id: Mode; label: string; hint: string }[] = [
-  { id: 'deck', label: '🃏 Deck', hint: 'A set deck, each player once. A full card is always in it.' },
-  { id: 'timed', label: '⏱️ Timed', hint: 'Random players until the clock runs out. They can come back.' },
-  { id: 'endless', label: '♾️ Endless', hint: 'Random players and no clock. They can come back.' },
+  { id: 'deck', label: '🃏 Deck', hint: 'A set deck, each player once. A wrong square costs you the next player too.' },
+  { id: 'timed', label: '⏱️ Timed', hint: `Random players until the clock runs out. A wrong square takes ${WRONG_SECONDS} seconds off.` },
+  { id: 'endless', label: '♾️ Endless', hint: 'Random players and no clock. A wrong square costs a heart.' },
 ];
 
 /** Who each level deals: after a deck's size, and on its own. */
@@ -68,8 +69,8 @@ function difficulties(mode: Mode): LevelOption<Difficulty>[] {
         ? `${deck} ${WHO[id].counted}`
         : mode === 'timed'
           ? `${WHO[id].alone}, ${formatClock(seconds)} on the clock`
-          : WHO[id].alone;
-    return { id, label: LEVEL_LABEL[id], hint: `${who}. ${plural(lives, 'life', 'lives')}.` };
+          : `${WHO[id].alone}, ${plural(lives, 'heart')}`;
+    return { id, label: LEVEL_LABEL[id], hint: `${who}.` };
   });
 }
 
@@ -345,6 +346,7 @@ function Game({ roster, facts, orgs }: { roster: Roster; facts: Facts; orgs: Org
   const inLine = new Set(lines(game).flat());
   const left = board.deck.length - game.turn;
   const clock = timeLeft(game);
+  const hearts = livesLeft(game);
   const low = clock !== null && clock <= 10;
 
   const onSquare = (square: number) => {
@@ -365,7 +367,7 @@ function Game({ roster, facts, orgs }: { roster: Roster; facts: Facts; orgs: Org
         tone: 'var(--danger)',
         message: `${name} is not “${squareLabel(board.squares[square])}”. ${
           fits.length ? `${name} would have fitted: ${fits.join(', ')}.` : `${name} fitted no open square — a skip.`
-        }`,
+        }${result.outcome.lost ? ` You lose the next player too: ${result.outcome.lost.name}.` : board.mode === 'timed' ? ` −${WRONG_SECONDS}s.` : ''}`,
       });
     }
   };
@@ -407,10 +409,7 @@ function Game({ roster, facts, orgs }: { roster: Roster; facts: Facts; orgs: Org
             <Stat label="Time" value={<span className={low && !finished ? 'bingo-clock--low' : ''}>{formatClock(clock)}</span>} />
           ) : null}
           {board.mode === 'endless' ? <Stat label="Players" value={game.turn} /> : null}
-          <Stat
-            label={LEVELS[game.difficulty].lives === 1 ? 'Life' : 'Lives'}
-            value={<Hearts left={livesLeft(game)} total={LEVELS[game.difficulty].lives} />}
-          />
+          {hearts !== null ? <Stat label="Hearts" value={<Hearts left={hearts} total={LEVELS[game.difficulty].lives} />} /> : null}
         </div>
 
         {clock !== null && !finished ? (
@@ -490,8 +489,8 @@ function Game({ roster, facts, orgs }: { roster: Roster; facts: Facts; orgs: Org
                   ? 'Full card — Bingo!'
                   : game.gaveUp
                     ? 'Gave up'
-                    : livesLeft(game) === 0
-                      ? 'Out of lives'
+                    : hearts === 0
+                      ? 'Out of hearts'
                       : game.timedOut
                         ? 'Out of time'
                         : 'Out of players'

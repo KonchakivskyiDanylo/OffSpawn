@@ -661,8 +661,15 @@ try {
   const after = (await request('/api/admin/support', {}, cookie)).body as { status: string }[];
   check(after[0]?.status === 'done', 'marking a request done did not stick');
 
-  const errors = (await request('/api/admin/errors', {}, cookie)).body as unknown[];
+  const errors = (await request('/api/admin/errors', {}, cookie)).body as { id: number }[];
   check(errors.length === 1, `the error list holds ${errors.length}, expected 1`);
+  const dropErrors = (ids: unknown, as?: string) => request('/api/admin/errors', { method: 'DELETE', body: JSON.stringify({ ids }) }, as);
+  check((await dropErrors([errors[0]?.id])).status === 401, 'an error was removed without a login');
+  check((await dropErrors('all', cookie)).status === 400, 'removing no error in particular was accepted');
+  await dropErrors([999_999], cookie);
+  check(((await request('/api/admin/errors', {}, cookie)).body as unknown[]).length === 1, 'removing another error took this one');
+  check((await dropErrors([errors[0]?.id], cookie)).status === 204, 'an error could not be removed');
+  check(((await request('/api/admin/errors', {}, cookie)).body as unknown[]).length === 0, 'a removed error is still listed');
 
   // The updater reads the pings after its own cursor.
   check((await request('/api/admin/liquipedia')).status === 401, 'the webhook pings answered without a login');

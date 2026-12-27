@@ -61,7 +61,7 @@
   background: var(--warning-soft, var(--surface-2));
 }
 .imp-card--caught,
-.imp-card--member {
+.imp-card--right {
   border-color: var(--success);
   background: var(--success-soft);
 }
@@ -72,6 +72,16 @@
   border-color: var(--danger);
   background: var(--danger-soft);
 }
+/* Fits, and was not picked: dashed, so it never reads as one you got. */
+.imp-card--missed {
+  border-color: var(--warning);
+  border-style: dashed;
+  background: var(--warning-soft);
+}
+/* A griefer rightly left alone: nothing to look at. */
+.imp-card--left {
+  opacity: 0.55;
+}
 
 .imp-card__name {
   font-weight: 800;
@@ -80,16 +90,23 @@
 }
 
 .imp-card__tag {
-  font-size: 0.64rem;
+  font-size: 0.7rem;
   font-weight: 800;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--danger-soft);
+  color: var(--text-muted);
+}
+.imp-card--right .imp-card__tag,
+.imp-verdicts--right strong {
+  color: var(--success);
+}
+.imp-card--wrong .imp-card__tag,
+.imp-verdicts--wrong strong {
   color: var(--danger);
 }
-.imp-card__tag--member {
-  background: var(--success-soft);
-  color: var(--success);
+.imp-card--missed .imp-card__tag,
+.imp-verdicts--missed strong {
+  color: var(--warning);
+}
+.imp-verdicts {
+  display: grid;
+  gap: 4px;
 }

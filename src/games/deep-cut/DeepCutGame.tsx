@@ -4,7 +4,6 @@ import { CountryBadge } from '@/components/CountryBadge';
 import { GameCard } from '@/components/GameArt';
 import { GameShell } from '@/components/GameShell';
 import { LiquipediaGate } from '@/components/LiquipediaGate';
-import { PlayerSearch } from '@/components/PlayerSearch';
 import { ShareRound } from '@/components/ShareRound';
 import { addDays, shortDate } from '@/daily/day';
 import { useCountdown, useToday } from '@/daily/useDay';
@@ -21,6 +20,7 @@ import {
   board,
   NO_COUNTS,
   pointsOf,
+  readName,
   shareOf,
   standing,
   withPick,
@@ -190,7 +190,7 @@ function Game({ data, day, onToday }: { data: DeepCutData; day: string; onToday:
               {asking ? <Clock state={state} onTimeout={onTimeout} /> : null}
             </section>
             {asking ? (
-              <Asking state={state} question={question} people={people} data={data} day={day} onPick={(p) => void onPick(p)} />
+              <Asking state={state} question={question} answers={answers} people={people} data={data} day={day} onPick={(p) => void onPick(p)} />
             ) : (
               <Answered
                 result={state.rounds[round]}
@@ -294,6 +294,7 @@ function Clock({ state, onTimeout }: { state: DayState; onTimeout: () => void })
 function Asking({
   state,
   question,
+  answers,
   people,
   data,
   day,
@@ -301,24 +302,81 @@ function Asking({
 }: {
   state: DayState;
   question: Question;
+  answers: readonly Answer[];
   people: ReadonlyMap<string, RosterPlayer>;
   data: DeepCutData;
   day: string;
   onPick: (player: RosterPlayer) => void;
 }) {
-  const tried = useMemo(() => new Set(state.misses), [state.misses]);
+  const [typed, setTyped] = useState('');
+  /** What the last name came to, until the next letter: a right answer it nearly was, or nobody at all. */
+  const [said, setSaid] = useState<{ similar: RosterPlayer | null; nobody: string | null } | null>(null);
+  const box = useRef<HTMLInputElement>(null);
+  useEffect(() => box.current?.focus(), []);
+
+  const submit = () => {
+    if (!typed.trim()) return;
+    // The same name again, with a "did you mean" on screen, is a yes.
+    if (said?.similar) {
+      onPick(said.similar);
+      return;
+    }
+    const { right, wrong, similar } = readName(typed, answers, data.roster);
+    if (right) {
+      onPick(right);
+      return;
+    }
+    if (wrong) onPick(wrong);
+    setSaid({ similar, nobody: wrong || similar ? null : typed.trim() });
+    // Kept while there is a near miss to say yes to.
+    if (!similar) setTyped('');
+    box.current?.focus();
+  };
+
   // Newest first: the one just tried is the one to read, and the clock is running.
   const misses = [...state.misses].reverse().flatMap((id) => people.get(id) ?? []);
   return (
     <div className="stack-sm">
-      <PlayerSearch
-        players={data.roster.players}
-        exclude={tried}
-        onPick={onPick}
-        placeholder="Name a player…"
-        buttonLabel="Lock in"
-        autoFocus
-      />
+      <form
+        className="input-row"
+        onSubmit={(event) => {
+          event.preventDefault();
+          submit();
+        }}
+      >
+        <input
+          ref={box}
+          className="input"
+          value={typed}
+          placeholder="Type a player’s name…"
+          aria-label="Type a player’s name"
+          maxLength={40}
+          onChange={(event) => {
+            setTyped(event.target.value);
+            setSaid(null);
+          }}
+          autoComplete="off"
+          autoCorrect="off"
+          autoCapitalize="off"
+          spellCheck={false}
+        />
+        <button type="submit" className="btn btn--primary" disabled={!typed.trim()}>
+          Lock in
+        </button>
+      </form>
+      <div aria-live="polite">
+        {said?.similar ? (
+          <button type="button" className="btn btn--block dc-near" onClick={() => onPick(said.similar!)}>
+            <span>
+              Did you mean <strong>{said.similar.name}</strong>? Tap or press Enter to lock it in
+            </span>
+          </button>
+        ) : said?.nobody ? (
+          <p className="small muted center" style={{ margin: 0 }}>
+            No player called “{said.nobody}”. Check the spelling.
+          </p>
+        ) : null}
+      </div>
       <ul className="list-reset dc-tries" aria-live="polite" aria-label="Wrong names">
         {misses.map((player) => (
           <li key={player.id} className="dc-try dc-try--wrong">
@@ -508,6 +566,10 @@ function Recap({
   );
 }
 
+/** Rows of the answer list before "Show all". */
+const FIRST_ROWS = 15;
+
+/** Every right answer in one list: what people picked, most picked first, then the rest from the best known down. */
 function Everyone({
   question,
   result,
@@ -530,18 +592,8 @@ function Everyone({
     return board(answers, result.pick && !got.picks[result.pick] ? withPick(got, result.pick) : got);
   }, [answers, counts, result.pick]);
   const total = rows.reduce((n, row) => n + row.picks, 0);
-  const top = counts ? rows.filter((row) => row.picks > 0).slice(0, 5) : [];
-  const deepest = rows
-    .filter((row) => row.picks === 0)
-    .sort((a, b) => b.points - a.points)
-    .slice(0, 5);
-  const list = (some: readonly Row[]) => (
-    <ol className="list-reset dc-rows">
-      {some.map((row) => (
-        <PickRow key={row.player.id} row={row} total={total} mine={row.player.id === result.pick} />
-      ))}
-    </ol>
-  );
+  const [all, setAll] = useState(false);
+  const shown = all ? rows : rows.slice(0, FIRST_ROWS);
   return (
     <div className="stack-sm">
       {result.misses.length ? (
@@ -556,22 +608,19 @@ function Everyone({
           })}
         </ul>
       ) : null}
-      {top.length ? (
-        <>
-          <div className="dc-kicker dc-kicker--muted">Most picked · {plural(total, 'answer')}</div>
-          {list(top)}
-        </>
+      <div className="dc-kicker dc-kicker--muted">
+        {plural(rows.length, 'right answer')} · {counts && total > 0 ? 'most picked first, then best known' : 'best known first'}
+      </div>
+      <ol className="list-reset dc-rows">
+        {shown.map((row) => (
+          <PickRow key={row.player.id} row={row} total={total} mine={row.player.id === result.pick} />
+        ))}
+      </ol>
+      {shown.length < rows.length ? (
+        <button type="button" className="btn btn--block" onClick={() => setAll(true)}>
+          Show all {rows.length}
+        </button>
       ) : null}
-      {deepest.length ? (
-        <>
-          <div className="dc-kicker dc-kicker--muted">Deep cuts nobody picked</div>
-          {list(deepest)}
-        </>
-      ) : null}
-      <details>
-        <summary>All {plural(answers.length, 'right answer')}</summary>
-        {list(rows)}
-      </details>
     </div>
   );
 }
@@ -585,7 +634,7 @@ function PickRow({ row, total, mine }: { row: Row; total: number; mine: boolean 
         {mine ? <span className="dc-row__you"> · you</span> : null}
       </span>
       <span className="dc-row__picks tiny muted">
-        {row.picks > 0 && total > 0 ? `${percent(row.picks / total)} · ${plural(row.picks, 'pick')}` : 'no picks'}
+        {row.picks > 0 && total > 0 ? `${percent(row.picks / total)} · ${plural(row.picks, 'pick')}` : ''}
       </span>
       <span className="dc-row__points">{row.points}</span>
     </li>

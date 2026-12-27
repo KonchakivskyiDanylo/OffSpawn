@@ -59,6 +59,8 @@ export interface Store {
   addError(body: ClientError): Promise<void>;
   /** Newest first. */
   errors(limit: number): Promise<Stored<ClientError>[]>;
+  /** Deletes errors for good, once dealt with. */
+  dropErrors(ids: readonly number[]): Promise<void>;
   addPageChange(body: PageChange): Promise<void>;
   /** Oldest first, the ones after id `after` — the updater keeps its own cursor. */
   pageChanges(after: number, limit: number): Promise<Stored<PageChange>[]>;
@@ -363,6 +365,10 @@ class PostgresStore implements Store {
   async errors(limit: number): Promise<Stored<ClientError>[]> {
     const { rows } = await this.pool.query('select id, at, body from client_errors order by id desc limit $1', [limit]);
     return rows.map((row) => ({ id: Number(row.id), at: new Date(row.at).toISOString(), body: row.body }));
+  }
+
+  async dropErrors(ids: readonly number[]): Promise<void> {
+    await this.pool.query('delete from client_errors where id = any($1::bigint[])', [ids]);
   }
 
   async addPageChange(body: PageChange): Promise<void> {
@@ -712,6 +718,11 @@ class FileStore implements Store {
 
   async errors(limit: number): Promise<Stored<ClientError>[]> {
     return [...this.faults].reverse().slice(0, limit);
+  }
+
+  async dropErrors(ids: readonly number[]): Promise<void> {
+    this.faults = this.faults.filter((row) => !ids.includes(row.id));
+    await writeFile(this.file('errors'), this.faults.map((row) => `${JSON.stringify(row)}\n`).join(''));
   }
 
   async addPageChange(body: PageChange): Promise<void> {

@@ -246,7 +246,7 @@ function Pages({ onReload, onOut }: { onReload: () => void; onOut: () => void })
         <Route path="players" element={<Players />} />
         <Route path="players/:id" element={<PlayerPage />} />
         <Route path="support" element={<Inbox tickets={tickets} onChange={onReload} />} />
-        <Route path="errors" element={<Errors errors={errors} />} />
+        <Route path="errors" element={<Errors errors={errors} onChange={onReload} />} />
         <Route path="socials" element={<Socials />} />
         <Route path="daily" element={<Daily />} />
         <Route path="data" element={<Data />} />

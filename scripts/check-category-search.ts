@@ -25,9 +25,11 @@ import { socialBoards } from '@/games/tenaball/social-boards';
 import { recordBoards } from '@/games/tenaball/record-boards';
 import { winnerBoards } from '@/games/tenaball/winner-boards';
 import { boardQualities, pickerLabel } from '@/games/tenaball/board-quality';
-import { browseFields, facetsOf, homeRegions, passes, NO_FILTERS, REGIONS, SERIES, TOPICS, type Filters } from '@/games/tenaball/board-facets';
+import { browseFields, facetsOf, TOPICS } from '@/games/tenaball/board-facets';
+import { homeRegions, passes, NO_FILTERS, REGIONS, SERIES, type Filters } from '@/games/shared/category-facets';
+import { isPlaced, LIST_TOPICS, listBrowseFields, listFacets, listLabel, POPULAR_LISTS } from '@/games/list/list-facets';
 import { buildCriteria, type Criterion } from '@/games/list/criteria';
-import { groupOf, listQualities, listSearchFields } from '@/games/list/quality';
+import { groupOf, listQualities } from '@/games/list/quality';
 import { agePenalty, categorySearch, groupByQuality, normalise, regionPenalty, yearOf } from '@/lib/category-search';
 
 const problems: string[] = [];
@@ -295,7 +297,43 @@ function timing<T>(index: { search(query: string): T[] }, queries: string[]): nu
   check(score('fncs:Europe') > score('divcup-won:Europe'), 'list: EU Div Cup winners above EU FNCS winners');
   check(score('won-in-year:2026') > score('won-in-year:2021'), 'list: 2021 above 2026');
 
-  const index = categorySearch(criteria, listSearchFields, scoreOf);
+  // The browser's filters, as Tenite's.
+  const homes = homeRegions(roster);
+  const facets = new Map(criteria.map((list) => [list.id, listFacets(list, homes)]));
+  const strays = criteria.filter((list) => !isPlaced(list));
+  check(strays.length === 0, `list: kinds the filters do not know: ${strays.map((list) => list.id).join(', ')}`);
+  const about = (id: string) => {
+    const it = facets.get(id);
+    return it ? [it.region, [it.year ?? 'all time', it.otherYear].filter(Boolean).join('+'), it.series.join('+') || '—', it.topic].join(' | ') : `no list ${id}`;
+  };
+  const placed: Record<string, string> = {
+    'fncs:Europe': 'Europe | all time | FNCS | Wins and titles',
+    'earnings:1000000': 'Worldwide | all time | — | Earnings',
+    'year-earnings:2019:200000': 'Worldwide | 2019 | — | Earnings',
+    'country-lan:Japan': 'Asia | all time | LANs | Who played',
+    'divcup-every:C7S4:NA West': 'North America | 2026 | Div Cups | Who played',
+    'divcup-won:Brazil': 'South America | all time | Div Cups | Wins and titles',
+    'fncs-every:2019': 'Worldwide | 2019 | World Cup+LANs+FNCS | Who played',
+    'side-field:WSOE 3 Featuring Fortnite': 'Worldwide | 2018 | LANs | Who played',
+    'side-field:DreamHack Winter 2019': 'Worldwide | 2019 | LANs+DreamHack | Who played',
+    'org:FaZe_Clan': 'Worldwide | all time | — | Organisations',
+    'solo-fncs-both:2026:Asia': 'Asia | 2026 | FNCS | Who played',
+  };
+  for (const [id, want] of Object.entries(placed)) check(about(id) === want, `list: ${id} is filed under ${about(id)}, not ${want}`);
+  const all = [...facets.values()];
+  const having = (change: Partial<Filters>) => all.filter((it) => passes(it, { ...NO_FILTERS, ...change })).length;
+  check(all.some((it) => it.year === 2022 && it.otherYear === 2019) && all.every((it) => it.otherYear === undefined || it.otherYear < it.year!), 'list: a list about two years is not filed under both');
+  for (const region of REGIONS) check(having({ region }) >= 8, `list: only ${having({ region })} lists for ${region}`);
+  for (const series of SERIES) check(having({ series }) >= 3, `list: only ${having({ series })} lists for ${series}`);
+  for (const topic of LIST_TOPICS) check(having({ topic }) >= 3 || topic === 'Followers', `list: only ${having({ topic })} lists for ${topic}`);
+  const gone = POPULAR_LISTS.filter((id) => !criteria.some((list) => list.id === id));
+  check(gone.length === 0, `list: popular lists that do not exist: ${gone.join(', ')}`);
+  check(listLabel('Players who have played for NRG') === 'Played for NRG' && listLabel('Players with 3+ FNCS wins') === '3+ FNCS wins', 'list: a label keeps "Players who have"');
+  check(new Set(criteria.map((list) => listLabel(list.title))).size === criteria.length, 'list: two lists share a label');
+  notes.push(`list regions: ${REGIONS.map((region) => `${region} ${having({ region })}`).join(', ')}`);
+  notes.push(`list types: ${LIST_TOPICS.map((topic) => `${topic} ${having({ topic })}`).join(', ')}`);
+
+  const index = categorySearch(criteria, (list) => listBrowseFields(list, facets.get(list.id)!), scoreOf);
   const top = (query: string, n = 3) => index.search(query).slice(0, n).map((entry) => entry.id);
   const expect = (query: string, id: string, n = 3) =>
     check(top(query, n).includes(id), `list: "${query}" does not show ${id} in its top ${n}: ${top(query, n).join(', ')}`);

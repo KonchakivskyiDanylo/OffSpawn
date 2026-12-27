@@ -8,6 +8,7 @@ import { dayMonthYear, ordinal } from '@/lib/format';
 import { makeRng, shuffle, type Rng } from '@/lib/rng';
 import type { Level } from '@/games/shared/levels';
 import { parseLobby, roundLabel } from '@/games/shared/lobbies';
+import { CHAPTERS, seasonOn } from '@/games/shared/seasons';
 
 /**
  * Pure logic for Rewind: moments from competitive Fortnite, dealt in a jumble,
@@ -28,6 +29,7 @@ export type MomentKind =
   | 'first-title'
   | 'title'
   | 'round'
+  | 'chapter'
   | 'first-final'
   | 'duo'
   | 'first-money'
@@ -59,7 +61,7 @@ export interface Moment {
   orgs: string[];
 }
 
-/** Every kind but the later titles and the FNCS rounds, which only regulars can date. */
+/** Every kind but the later titles, which only regulars can date. */
 const EASY_KINDS: MomentKind[] = [
   'lan-win',
   'first-title',
@@ -71,8 +73,14 @@ const EASY_KINDS: MomentKind[] = [
   'signing',
   'departure',
   'founded',
+  'round',
+  'chapter',
 ];
-const ALL_KINDS: MomentKind[] = [...EASY_KINDS, 'title', 'round'];
+const ALL_KINDS: MomentKind[] = [...EASY_KINDS, 'title'];
+
+/** Moments with a chapter's number in them: they sort each other, so a deal holds at most `PER_DEAL_NUMBERED`. */
+const NUMBERED: ReadonlySet<MomentKind> = new Set(['round', 'chapter']);
+const PER_DEAL_NUMBERED = 3;
 
 /**
  * Seven, eight and ten moments (the user, 14 Oct 2026: "maybe overall more
@@ -178,17 +186,36 @@ export function allMoments({ roster, facts, bios, orgs, majors = null }: Sources
     });
   }
 
-  // A season's FNCS grand finals, for the seasons whose names carry no year.
+  // Each new chapter of the game (the user, 27 Dec 2026: "You can also do like
+  // chapter 2 started or chapter 3").
+  for (const { chapter, date } of CHAPTERS) {
+    out.push({
+      id: `chapter:${chapter}`,
+      date,
+      text: `Fortnite Chapter ${chapter} begins`,
+      icon: '🗺️',
+      kind: 'chapter',
+      tier: 'easy',
+      players: [],
+      orgs: [],
+    });
+  }
+
+  // A season's FNCS grand finals ("add like ch X s Y fncs is played"). Since 2023
+  // the FNCS is named by year and major, so those take the season they fell in.
   for (const round of facts.fncsRounds) {
     const label = roundLabel(parseLobby(round[0].name).round);
-    if (/^Major/.test(label) || /\b20\d\d\b/.test(label)) continue;
+    const inSeason = /^(?:C\d+S\d+|Major\b)/.test(label) ? seasonOn(round[0].date) : null;
+    if (!inSeason && (/^Major/.test(label) || /\b20\d\d\b/.test(label))) continue;
     out.push({
       id: `round:${round[0].date}`,
       date: round[0].date,
-      text: `The FNCS ${label} grand finals`,
+      text: inSeason
+        ? `The Chapter ${inSeason.chapter} Season ${inSeason.season} FNCS finals are played`
+        : `The FNCS ${label} finals are played`,
       icon: '📅',
       kind: 'round',
-      tier: 'medium',
+      tier: 'easy',
       players: [],
       orgs: [],
     });
@@ -430,9 +457,11 @@ export function deal(moments: readonly Moment[], level: Level, rng: Rng): Moment
     const kinds = new Map<MomentKind, number>();
     const about = new Map<string, number>();
     let years = 0;
+    let numbered = 0;
     const fits = (moment: Moment) =>
       (kinds.get(moment.kind) ?? 0) < perKind &&
       (!moment.wholeYear || years < PER_DEAL_YEARS) &&
+      (!NUMBERED.has(moment.kind) || numbered < PER_DEAL_NUMBERED) &&
       [...moment.players, ...moment.orgs].every((id) => (about.get(id) ?? 0) < PER_PLAYER) &&
       chosen.every((other) => daysApart(other, moment) >= config.gapDays);
     let stalled = 0;
@@ -450,6 +479,7 @@ export function deal(moments: readonly Moment[], level: Level, rng: Rng): Moment
       kinds.set(moment.kind, (kinds.get(moment.kind) ?? 0) + 1);
       for (const id of [...moment.players, ...moment.orgs]) about.set(id, (about.get(id) ?? 0) + 1);
       if (moment.wholeYear) years++;
+      if (NUMBERED.has(moment.kind)) numbered++;
     }
     if (chosen.length === config.size) return chosen.sort((a, b) => (a.date < b.date ? -1 : 1));
   }

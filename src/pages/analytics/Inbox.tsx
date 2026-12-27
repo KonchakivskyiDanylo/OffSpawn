@@ -82,16 +82,37 @@ export function Inbox({ tickets, onChange }: { tickets: StoredSupport[] | null; 
   );
 }
 
-/** `/analytics/errors` — uncaught browser errors, newest first. */
-export function Errors({ errors }: { errors: Stored<ClientError>[] | null }) {
+/** `/analytics/errors` — uncaught browser errors, newest first, each removable once it is dealt with. */
+export function Errors({ errors, onChange }: { errors: Stored<ClientError>[] | null; onChange: () => void }) {
   const [text, setText] = useState('');
   if (!errors) return <p className="muted">Loading…</p>;
   const rows = errors.filter((error) => matchesText(`${error.body.message} ${error.body.page} ${error.body.app}`, text));
+
+  const remove = async (which: Stored<ClientError>[]) => {
+    await api('errors', { method: 'DELETE', body: JSON.stringify({ ids: which.map((error) => error.id) }) });
+    onChange();
+  };
+
   return (
     <div className="stack-sm">
       <div className="row-between an-card-head">
-        <span className="small muted">{errors.length} reported, newest first</span>
-        <RowSearch value={text} onChange={setText} placeholder="Search errors…" />
+        <span className="small muted">
+          {errors.length === 200 ? 'The newest 200' : `${errors.length} reported, newest first`}
+        </span>
+        <span className="row">
+          <RowSearch value={text} onChange={setText} placeholder="Search errors…" />
+          {rows.length ? (
+            <button
+              type="button"
+              className="icon-btn icon-btn--danger"
+              onClick={() => {
+                if (window.confirm(`Remove ${rows.length === 1 ? 'this error' : `these ${rows.length} errors`} for good?`)) void remove(rows);
+              }}
+            >
+              Remove {text.trim() ? 'found' : 'all'} ({rows.length})
+            </button>
+          ) : null}
+        </span>
       </div>
       {rows.length === 0 ? <p className="muted">No errors reported.</p> : null}
       {rows.map((error) => (
@@ -101,6 +122,9 @@ export function Errors({ errors }: { errors: Stored<ClientError>[] | null }) {
             {error.body.app}
           </summary>
           {error.body.stack ? <pre className="an-pre">{error.body.stack}</pre> : null}
+          <button type="button" className="icon-btn icon-btn--danger" onClick={() => void remove([error])}>
+            Remove
+          </button>
         </details>
       ))}
     </div>

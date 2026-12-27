@@ -2,6 +2,7 @@ import { isRegionalFinal, type Facts, type HeadlineEvent } from '@/data/liquiped
 import type { Orgs } from '@/data/liquipedia/orgs';
 import type { Roster, RosterPlayer } from '@/data/liquipedia/roster';
 import { moneyShort, plural } from '@/lib/format';
+import { foldLeet, keysOf, levenshtein, matchPlayer, normalizeName } from '@/lib/text';
 import type { Asks, Question, Results } from './questions';
 import { recognition } from './recognition';
 
@@ -175,6 +176,70 @@ export function answersFor(q: Question, data: DeepCutData, day: string): Answer[
   const weights = right.map(({ known }, rank) => (known + 0.3) / (rank + 1) ** RANK_FALLOFF);
   const sum = weights.reduce((a, b) => a + b, 0) || 1;
   return right.map(({ player }, i) => ({ player, prior: weights[i] / sum }));
+}
+
+// --------------------------------------------------------- the typed name --
+
+export interface Named {
+  /** A right answer by exactly that name. */
+  right: RosterPlayer | null;
+  /** Otherwise the player it names, who does not fit. */
+  wrong: RosterPlayer | null;
+  /** A right answer that is nearly what was typed: "did you mean". */
+  similar: RosterPlayer | null;
+}
+
+/** The same name with two neighbouring letters the wrong way round ("Ritaul"), the commonest slip of all. */
+function swapped(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  const i = [...a].findIndex((letter, at) => letter !== b[at]);
+  return i >= 0 && a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2);
+}
+
+/**
+ * What a typed name means. The box suggests nothing while you type (the user,
+ * 27 Dec 2026: "Don't show the names. So if I type R it doesn't show me
+ * anything. If the player guesses and there is something similar which is
+ * correct then told him that there is this"), so this is where a misspelling
+ * is forgiven: case, spaces, accents and digits for letters always, and a near
+ * miss of a right answer comes back as `similar`, for the player to accept.
+ *
+ * Near is a letter or two out, or at least half the name ("savage" for
+ * MrSavage), from four letters on: a stub must not fish for answers.
+ * `answers` best known first, so a shared handle is the one people mean.
+ */
+export function readName(typed: string, answers: readonly Answer[], roster: Roster): Named {
+  const needle = normalizeName(typed);
+  const nobody: Named = { right: null, wrong: null, similar: null };
+  if (!needle) return nobody;
+  const folded = foldLeet(needle);
+  const right =
+    answers.find(({ player }) => keysOf(player).includes(needle)) ??
+    answers.find(({ player }) => keysOf(player).some((key) => foldLeet(key) === folded));
+  if (right) return { ...nobody, right: right.player };
+
+  let similar: RosterPlayer | null = null;
+  if (folded.length >= 4) {
+    const max = folded.length < 8 ? 1 : 2;
+    let nearest = Number.POSITIVE_INFINITY;
+    for (const { player } of answers) {
+      for (const key of keysOf(player).map(foldLeet)) {
+        const part = key.includes(folded) && folded.length >= key.length / 2;
+        const off = part ? 0.5 : swapped(key, folded) ? 1 : levenshtein(key, folded, max);
+        if (off <= max && off < nearest) {
+          nearest = off;
+          similar = player;
+        }
+      }
+    }
+  }
+  // `matchPlayer` forgives typos too: when what it found is an answer, or only
+  // nearly what was typed while an answer is near as well, that is a question
+  // to the player, never a name locked in or crossed out for them.
+  const found = matchPlayer(typed, roster.players);
+  if (found && answers.some(({ player }) => player.id === found.id)) return { ...nobody, similar: similar ?? found };
+  const exact = found !== null && keysOf(found).some((key) => foldLeet(key) === folded);
+  return { right: null, wrong: exact || !similar ? found : null, similar };
 }
 
 // ----------------------------------------------------------------- the why --

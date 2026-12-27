@@ -701,6 +701,13 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise
   }
   if (route === 'GET /api/admin/support') return send(res, 200, await store.support());
   if (route === 'GET /api/admin/errors') return send(res, 200, await store.errors(200));
+  if (route === 'DELETE /api/admin/errors') {
+    const body = await readJson(req, 8_192);
+    const ids = isObject(body) ? body.ids : null;
+    if (!Array.isArray(ids) || !ids.length || !ids.every((id) => Number.isSafeInteger(id))) throw new HttpError(400, 'Which errors?');
+    await store.dropErrors(ids);
+    return send(res, 204);
+  }
   // How old the Liquipedia data is — see data-status.ts.
   if (route === 'GET /api/admin/data') {
     const { data } = await dailyEnv();

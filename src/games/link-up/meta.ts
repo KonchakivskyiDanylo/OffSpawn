@@ -3,35 +3,34 @@ import type { GameMeta } from '../registry';
 /** Link Up's rules, kept beside the game. The registry spreads this into its entry. */
 export const LINK_UP_RULES: Pick<GameMeta, 'intro' | 'rules' | 'sections' | 'terms'> = {
   intro: [
-    'Two pros who never played together. Link them through teammates: each player you name must have been on a team with the last one in your chain at a major — an FNCS grand final, the Globals, the 2019 World Cup Duos or the Reload Elite Series.',
-    'Or play Chain: start from one pro and name teammate after teammate for as long as you can.',
+    'Two pros who never played together. Connect them through teammates.',
+    'Example: Bugha and Cooper. Bugha has played with Mero, and Mero with Cooper, so naming Mero connects them.',
   ],
   rules: [
-    'Name a teammate of the last player in your chain. Each link shows the event they played together.',
-    'When your chain reaches someone who played with the other end, it closes by itself and the round is won.',
-    'A name who was never on their team costs a life. You have three. Undoing a link is free.',
-    'Par is the shortest chain there is: ⭐⭐⭐ at par, ⭐⭐ one link over, ⭐ beyond.',
-    'Stuck? The team majors of both ends are free to look at. Hints point to the next player on a shortest chain — their country, then their first letter and length, then their name — and each one costs a star, down to one.',
+    'Name someone who has played with the last player in your chain. The chain closes by itself when it reaches the other end.',
+    'Only teammates at a major count: FNCS grand finals, the Globals, the World Cup and the Reload Elite Series. Not cash cups.',
+    'A player who was never their teammate costs a life. You have three. Going back a step is free.',
+    'The shortest chain gets ⭐⭐⭐, one player more ⭐⭐, anything longer ⭐.',
+    'Stuck? A hint tells you about the next player: first the country, then the first letter, then the name. Each one costs a star.',
   ],
   sections: [
     {
       title: 'Connect two pros: levels',
       practiceOnly: true,
       items: [
-        'Easy: two famous pros with one player between them, and a famous one does the job.',
-        'Medium: known names, one or two players between them, and known names can do it.',
-        'Hard: two famous pros with two or three players between them. It is a long way round, but known names can do it, and the hints follow that way.',
+        'One of the two is always famous. The other one is:',
+        'Easy 🟢 — famous as well.',
+        'Medium 🟡 — a regular of the scene.',
+        'Hard 🔴 — a deep cut.',
       ],
     },
     {
       title: '⛓️ Chain',
       items: [
-        'Start from a pro: a random one, or pick your own. Name someone who was on a team with them at a major, then a teammate of that player, and so on. Nobody twice.',
-        'Your score is the links in your chain. 25 links is a perfect chain, and the run ends there.',
-        'A name who never played a major on a team with the current player, or who is already in your chain, costs a life. You have three.',
-        'The run also ends when you say you are stuck, or when the current player has no teammate left outside your chain. That one costs nothing: the chain was as long as it could go.',
-        'Hint: the country and first letter of a teammate still open. It costs a life, so not on your last.',
-        'The level picks the start: Easy a famous pro with plenty of major teammates, Medium a known regular, Hard a known regular with only a few team majors. Your best is kept for each, and for each player you pick.',
+        'Start from one pro and name a teammate, then a teammate of that player, and so on. How long can you go?',
+        'Nobody twice. A wrong name costs a life, and you have three. 25 links is a perfect chain.',
+        'A hint costs a life: the country and first letter of someone who fits.',
+        'Out of ideas? Say you are stuck and keep your score.',
       ],
     },
   ],

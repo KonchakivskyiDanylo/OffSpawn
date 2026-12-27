@@ -53,9 +53,9 @@ const meta = getGame('link-up')!;
 const LEVEL_IDS = ['easy', 'medium', 'hard'] as const;
 
 const DIFFICULTIES: LevelOption<Difficulty>[] = [
-  { id: 'easy', label: '🟢 Easy', hint: 'Two famous pros, one player between them.' },
-  { id: 'medium', label: '🟡 Medium', hint: 'Known names, one or two players between them.' },
-  { id: 'hard', label: '🔴 Hard', hint: 'Two famous pros, two or three known names between them.' },
+  { id: 'easy', label: '🟢 Easy', hint: 'Two famous pros.' },
+  { id: 'medium', label: '🟡 Medium', hint: 'A famous pro and a known regular.' },
+  { id: 'hard', label: '🔴 Hard', hint: 'A famous pro and a deep cut.' },
 ];
 
 /**

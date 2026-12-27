@@ -474,7 +474,7 @@ button.std-card:focus-visible {
   }
 }
 
-/* "Place one for me" with none left. */
+/* No hints left. */
 .std-hint:disabled {
   opacity: 0.45;
   cursor: not-allowed;

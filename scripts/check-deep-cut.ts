@@ -27,6 +27,7 @@ import {
   CROWD,
   pointsOf,
   POINTS,
+  readName,
   scoresFor,
   shareOf,
   standing,
@@ -291,6 +292,32 @@ for (const id of ['won-main-2026', 'top3-main-2026', 'career-1000k', 'proven-org
   check(shareOf('nobody', answers, junk) === 0 && pointsOf('nobody', answers, junk) === 0, 'a non-answer scores');
 }
 check(Object.values(POINTS).map((points) => tierOf(points).id).join() === 'surface,clever,common,rare,deep,bottom', 'points and tier names disagree');
+
+// --------------------------------------------------------- the typed name --
+{
+  const question = QUESTIONS.find((q) => answersFor(q, data, today).some((a) => a.player.name === 'Bugha'))!;
+  const answers = answersFor(question, data, today);
+  const read = (typed: string) => readName(typed, answers, roster);
+  check(read('bugha').right?.id === 'Bugha' && read(' BUGHA ').right?.id === 'Bugha', 'typing Bugha is not Bugha');
+  check(['Buhga', 'Bughaa', 'Bugh'].every((typed) => !read(typed).right && !read(typed).wrong), 'a misspelling was locked in unasked');
+  check(read('Bughaa').similar?.id === 'Bugha' && read('Bugh').similar?.id === 'Bugha' && read('Buhga').similar?.id === 'Bugha', 'nearly Bugha is not offered');
+  for (const stub of ['', ' ', 'b', 'bu', 'bug', '?']) check(read(stub).similar === null, `"${stub}" fishes out an answer`);
+  const none = read('zzqqxxyyzz');
+  check(!none.right && !none.wrong && !none.similar, 'a made-up name is somebody');
+  // Every answer to a few questions can be typed as it is written, and a wrong name never reads as right.
+  for (const q of QUESTIONS.slice(0, 12)) {
+    const each = answersFor(q, data, today);
+    const ids = new Set(each.map((a) => a.player.id));
+    for (const { player } of each) check(ids.has(readName(player.name, each, roster).right?.id ?? ''), `${player.name} cannot be typed`);
+    for (const player of roster.players.slice(0, 60)) {
+      const { right, wrong } = readName(player.name, each, roster);
+      check(!wrong || !ids.has(wrong.id), `${player.name}: a right answer is called wrong`);
+      const typo = readName(`${player.name}x`, each, roster);
+      check(!typo.wrong || !ids.has(typo.wrong.id), `"${player.name}x" locks in an answer unasked`);
+      check(ids.has(player.id) ? right !== null : (right !== null && ids.has(right.id)) || wrong !== null, `${player.name} is read as nobody`);
+    }
+  }
+}
 
 // ------------------------------------------------------------------- a dive --
 {

@@ -28,8 +28,10 @@ import {
   MIN_MEMBERS,
   pick,
   toggle,
+  verdictOf,
   type GameState,
   type Mode,
+  type Verdict,
   record as roundRecord,
 } from './engine';
 import './impostor.css';
@@ -91,6 +93,14 @@ function resultOf(game: GameState): string {
   ).length;
   return `${right}/${BOARD_SIZE} cards right`;
 }
+
+/** A card's tag once the round is over. */
+const VERDICTS: Record<Verdict, string> = {
+  right: '✓ You got it',
+  wrong: '✗ Wrong pick',
+  missed: '! You missed it',
+  left: 'Griefer',
+};
 
 const MODES: { id: Mode; label: string; hint: string }[] = [
   {
@@ -321,14 +331,13 @@ function Game({
 
         <div className="imp-grid">
           {round.board.map((player) => {
-            const isMember = round.memberIds.has(player.id);
             const isSelected = game.selected.has(player.id);
             const isPending = pending?.id === player.id;
             const classes = ['imp-card'];
             if (isSelected && !finished) classes.push('imp-card--selected');
             if (isPending) classes.push('imp-card--pending');
-            if (finished && isMember) classes.push('imp-card--member');
-            if (finished && !isMember && isSelected) classes.push('imp-card--wrong');
+            const verdict = finished ? verdictOf(game, player) : null;
+            if (verdict) classes.push(`imp-card--${verdict}`);
             if (game.mode === 'one-by-one' && isSelected && !finished) classes.push('imp-card--caught');
 
             return (
@@ -346,11 +355,7 @@ function Game({
                  * literally written on every card.
                  */}
                 <span className="imp-card__name">{player.name}</span>
-                {finished ? (
-                  <span className={`imp-card__tag ${isMember ? 'imp-card__tag--member' : ''}`}>
-                    {isMember ? 'Fits the rule' : 'Griefer'}
-                  </span>
-                ) : null}
+                {verdict ? <span className="imp-card__tag">{VERDICTS[verdict]}</span> : null}
               </button>
             );
           })}
@@ -362,11 +367,7 @@ function Game({
               tone={game.status === 'won' ? 'success' : 'danger'}
               title={game.status === 'won' ? 'All of them found!' : 'Round lost'}
             >
-              {game.mistake
-                ? `${game.mistake.name} does not fit — a griefer.`
-                : game.status === 'won'
-                  ? 'Exactly the right selection.'
-                  : 'That selection was not the right set.'}
+              {game.status === 'won' ? 'Exactly the right selection.' : <Verdicts game={game} />}
             </Banner>
             {dealt ? (
               <ShareRound
@@ -411,5 +412,29 @@ function Game({
         )}
       </div>
     </GameShell>
+  );
+}
+
+/** Who was picked wrong and who was missed, by name: the cards say it too, one at a time. */
+function Verdicts({ game }: { game: GameState }) {
+  const named = (verdict: Verdict) => game.round.board.filter((player) => verdictOf(game, player) === verdict);
+  const lines: [string, string, RosterPlayer[]][] = [
+    ['wrong', 'Picked, but do not fit', named('wrong')],
+    ['missed', 'Fit, but you missed them', named('missed')],
+    ['right', 'Right', named('right')],
+  ];
+  return (
+    <ul className="imp-verdicts list-reset">
+      {lines.map(([key, label, players]) =>
+        players.length ? (
+          <li key={key} className={`imp-verdicts--${key}`}>
+            <strong>
+              {label} ({players.length}):
+            </strong>{' '}
+            {players.map((player) => player.name).join(', ')}
+          </li>
+        ) : null,
+      )}
+    </ul>
   );
 }

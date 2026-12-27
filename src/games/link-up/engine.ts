@@ -22,27 +22,27 @@ export const LIVES = 3;
 /** Players per team in the export's format labels. Solo events link nobody. */
 const TEAM_SIZE: Record<string, number> = { Duo: 2, Trio: 3, Squad: 4 };
 
+/** Links in the shortest chain: one, two or three players in between, equally often on every level. */
+const PARS = [2, 3, 4];
+
 /**
- * What each level promises — "difficulty by how difficult the path is".
+ * What each level promises: who the two ends are, and nothing else. One is
+ * always famous; the level is how well known the other one is (the user,
+ * 27 Dec 2026: "2 popular players but the closest is like 3 players, and it
+ * could be in easy, just because the players are popular… for medium and even
+ * for hard, 1 player could be popular and 1 is less popular… So the difficulty
+ * by the worse player").
  *
- * `ends` is who the two ends may be; `pars` how many links the shortest chain
- * has (par 2 is one player in between); `middle` the fame band at least one
- * shortest chain's middle players all sit in, so Easy can always be solved
- * through famous names.
- *
- * Hard is hard by length, not by obscurity (the owner, 20 Dec 2026: "more
- * difficult challenges but with more common players … 2-3 players between 2
- * popular names"): both ends are famous, two or three players stand between
- * them, and at least one shortest chain runs only through known names, so a
- * fan can work it out. It used to allow a deep cut at one end and anyone in
- * the middle; old challenge links to those still open (`puzzleFor` does not
- * check the bands). Famous ends with a known middle give about 1,600 pairs at
- * par 3 and 1,500 at par 4, so there is no need to widen the ends to Medium.
+ * `ends` is the famous end and the other; `pars` how many links the shortest
+ * chain has (par 2 is one player in between); `middle` the fame band at least
+ * one shortest chain's middle players all sit in, so any level can be worked
+ * out through known names. Links from before still open whatever their ends
+ * (`puzzleFor` does not check the bands).
  */
-export const LEVELS: Record<Difficulty, { ends: FameTier[]; pars: number[]; middle: FameTier[] }> = {
-  easy: { ends: ['easy'], pars: [2], middle: ['easy'] },
-  medium: { ends: ['easy', 'medium'], pars: [2, 3], middle: ['easy', 'medium'] },
-  hard: { ends: ['easy'], pars: [3, 4], middle: ['easy', 'medium'] },
+export const LEVELS: Record<Difficulty, { ends: [FameTier, FameTier]; pars: number[]; middle: FameTier[] }> = {
+  easy: { ends: ['easy', 'easy'], pars: PARS, middle: ['easy', 'medium'] },
+  medium: { ends: ['easy', 'medium'], pars: PARS, middle: ['easy', 'medium'] },
+  hard: { ends: ['easy', 'hard'], pars: PARS, middle: ['easy', 'medium'] },
 };
 
 // ------------------------------------------------------------------ graph --
@@ -291,11 +291,6 @@ export interface Puzzle {
   difficulty: Difficulty;
 }
 
-/** Whether `id` may stand at an end of a puzzle at this level. */
-function endOk(graph: Graph, id: string, difficulty: Difficulty): boolean {
-  return LEVELS[difficulty].ends.includes(tierOf(graph, id));
-}
-
 /**
  * The puzzle between two players, or null when there is none to play: either
  * is missing from the graph, they are the same player, they already played
@@ -310,12 +305,12 @@ export function puzzleFor(graph: Graph, from: string, to: string, difficulty: Di
 /**
  * A new puzzle.
  *
- * A start from the level's ends, a par from its range, then every player at
- * exactly that distance who may stand at the other end and whom a shortest
+ * A famous player, a par from the level's range, then every player at exactly
+ * that distance who is as well known as the level says and whom a shortest
  * chain through the level's middle band still reaches in par (a walk that may
  * only pass through those players finds them as soon as the open one). One of
- * them at random. A start with nobody at that distance tries another start.
- * `avoid` is the last puzzle's ends.
+ * them at random, and either may be the one you start from. A player with nobody
+ * at that distance tries another. `avoid` is the last puzzle's ends.
  */
 export function generatePuzzle(
   graph: Graph,
@@ -326,18 +321,20 @@ export function generatePuzzle(
   const rng = makeRng(seed);
   const level = LEVELS[difficulty];
   const known = (id: string) => level.middle.includes(tierOf(graph, id));
-  const starts = [...graph.players.keys()].filter((id) => endOk(graph, id, difficulty)).sort();
-  for (const from of shuffle(rng, starts).slice(0, 80)) {
+  const [famous, other] = level.ends;
+  const starts = [...graph.players.keys()].filter((id) => tierOf(graph, id) === famous).sort();
+  for (const start of shuffle(rng, starts).slice(0, 80)) {
     const par = pick(rng, level.pars);
-    const open = distances(graph, from);
-    const via = distances(graph, from, known);
+    const open = distances(graph, start);
+    const via = distances(graph, start, known);
     const ends = [...open]
-      .filter(([id, d]) => d === par && via.get(id) === par && endOk(graph, id, difficulty))
+      .filter(([id, d]) => d === par && via.get(id) === par && tierOf(graph, id) === other)
       .map(([id]) => id)
       .sort();
     if (ends.length === 0) continue;
-    const to = pick(rng, ends);
-    if (avoid === `${from}|${to}`) continue;
+    const end = pick(rng, ends);
+    if (avoid === `${start}|${end}` || avoid === `${end}|${start}`) continue;
+    const [from, to] = rng() < 0.5 ? [start, end] : [end, start];
     return { from, to, par, difficulty };
   }
   return null;

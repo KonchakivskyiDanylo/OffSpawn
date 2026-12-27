@@ -1,6 +1,6 @@
 import type { Board } from '@/data/liquipedia/rankings';
-import type { Roster } from '@/data/liquipedia/roster';
 import { yearOf, type SearchFields } from '@/lib/category-search';
+import { regionIn, type Facets, type Region, type Series } from '@/games/shared/category-facets';
 import { boardSearchFields } from './board-quality';
 
 /**
@@ -13,21 +13,6 @@ import { boardSearchFields } from './board-quality';
  * (`board-quality.ts`): the boards come from eight different builders and carry
  * no such fields. `check:category-search` counts what is left unplaced.
  */
-
-export const REGIONS = ['Worldwide', 'Europe', 'North America', 'South America', 'Middle East', 'Asia', 'Oceania'] as const;
-export type Region = (typeof REGIONS)[number];
-
-/** Tournaments you can filter by. A board can be about more than one: the World Cup is a LAN too. */
-export const SERIES = [
-  'FNCS',
-  'World Cup',
-  'Global Championship',
-  'LANs',
-  'DreamHack',
-  'Div Cups',
-  'Performance Evaluations',
-] as const;
-export type Series = (typeof SERIES)[number];
 
 /** Kinds of question, in the order the browser lists them. */
 export const TOPICS = [
@@ -46,44 +31,12 @@ export const TOPICS = [
 ] as const;
 export type Topic = (typeof TOPICS)[number];
 
-export interface Facets {
-  region: Region;
-  /** Null for an all-time board. */
-  year: number | null;
-  series: readonly Series[];
-  topic: Topic;
-}
-
-/** The words a region goes by in titles. Spelled out before "NA", which is inside none of them. */
-const PLACES: [RegExp, Region][] = [
-  [/\b(?:Europe|EU)\b/, 'Europe'],
-  [/\b(?:North America|NA(?: (?:Central|East|West))?|NAC|NAE|NAW)\b/, 'North America'],
-  [/\b(?:South America|Brazil|BR|SA)\b/, 'South America'],
-  [/\b(?:Middle East|ME)\b/, 'Middle East'],
-  [/\bAsia\b/, 'Asia'],
-  [/\b(?:Oceania|OCE)\b/, 'Oceania'],
-];
-
-/** The region most of a country's players compete in: "Top 10 career earnings — Poland" is a Europe board. */
-export function homeRegions(roster: Roster): ReadonlyMap<string, Region> {
-  const counts = new Map<string, Map<Region, number>>();
-  for (const { countryName, region } of roster.players) {
-    if (!countryName || !(REGIONS as readonly (string | null)[]).includes(region)) continue;
-    const of = counts.get(countryName) ?? new Map<Region, number>();
-    of.set(region as Region, (of.get(region as Region) ?? 0) + 1);
-    counts.set(countryName, of);
-  }
-  return new Map([...counts].map(([country, of]) => [country, [...of].sort((a, b) => b[1] - a[1])[0][0]]));
-}
-
 function regionOf(board: Board, homes: ReadonlyMap<string, Region>): Region {
   const [kind, subject] = board.id.split(':');
   // Somebody's teammates or paydays are about them, wherever the events were.
   if (kind === 'teammates' || kind === 'paydays') return 'Worldwide';
   if (/^country-(?:earnings|year-earnings-player)/.test(kind) && subject) return homes.get(subject) ?? 'Worldwide';
-  // "Solos BR" is Battle Royale, not Brazil.
-  const text = `${board.title} ${board.group}`.replace(/Solos BR/g, 'Solos');
-  return PLACES.find(([pattern]) => pattern.test(text))?.[1] ?? 'Worldwide';
+  return regionIn(`${board.title} ${board.group}`);
 }
 
 /**
@@ -157,23 +110,4 @@ export function facetsOf(board: Board, homes: ReadonlyMap<string, Region>): Face
 export function browseFields(board: Board, { year, series }: Facets): SearchFields {
   const fields = boardSearchFields(board);
   return { ...fields, keywords: [...(fields.keywords ?? []), ...(year === null ? [] : [String(year)]), ...series] };
-}
-
-/** What the browser is narrowed to; null is everything. `year: 'all'` is the all-time boards only. */
-export interface Filters {
-  region: Region | null;
-  year: number | 'all' | null;
-  series: Series | null;
-  topic: Topic | null;
-}
-
-export const NO_FILTERS: Filters = { region: null, year: null, series: null, topic: null };
-
-export function passes(facets: Facets, filters: Filters): boolean {
-  return (
-    (filters.region === null || facets.region === filters.region) &&
-    (filters.year === null || (filters.year === 'all' ? facets.year === null : facets.year === filters.year)) &&
-    (filters.series === null || facets.series.includes(filters.series)) &&
-    (filters.topic === null || facets.topic === filters.topic)
-  );
 }

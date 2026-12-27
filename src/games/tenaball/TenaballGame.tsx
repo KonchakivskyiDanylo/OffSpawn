@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { sendStart, useRoundRecorder } from '@/analytics/client';
-import { CountryBadge } from '@/components/CountryBadge';
 import { ChallengeNote, ShareRound } from '@/components/ShareRound';
 import { GameShell } from '@/components/GameShell';
 import { GiveUpButton } from '@/components/GiveUpButton';
@@ -34,12 +33,9 @@ import { getGame } from '@/games/registry';
 import { dayMonthYear, ordinal, plural } from '@/lib/format';
 import {
   applyGuess,
-  canHint,
   createGame,
   giveUp,
   HARD_LIVES,
-  hintsOn,
-  takeHint,
   namedIn,
   slotsIn,
   type Difficulty,
@@ -56,7 +52,10 @@ import { useSocials } from '@/data/useSocials';
 import { fieldBoards, poolRankings } from './pool-boards';
 import './tenaball.css';
 import { usePopularBoards } from './popular';
-import { BoardOption, BoardPicker } from './BoardPicker';
+import { CategoryBrowser, CategoryOption, type Catalogue } from '@/games/shared/CategoryBrowser';
+import { homeRegions } from '@/games/shared/category-facets';
+import { browseFields, facetsOf, TOPICS } from './board-facets';
+import { boardQualities, pickerLabel } from './board-quality';
 
 const meta = getGame('tenaball')!;
 
@@ -163,8 +162,6 @@ function Game({
     if (game && game.status !== 'playing') mark(game.board.id, game.status === 'won');
   }, [game, mark]);
   const [feedback, setFeedback] = useState<{ tone: string; message: string } | null>(null);
-  /** Flags, by page name, for the flag hint. */
-  const flags = useMemo(() => new Map(roster.players.map((player) => [player.id, player])), [roster]);
 
   const [event] = useEventMode();
   const pool = activePool(pools, event);
@@ -241,6 +238,21 @@ function Game({
   );
 
   const active = derived ?? allTime;
+  /** The boards as the category browser takes them; the order is `board-quality.ts`'s. */
+  const catalogue = useMemo<Catalogue<Board>>(() => {
+    const tiers = new Map(roster.players.map((player) => [player.id, player.tier]));
+    const quality = boardQualities(active.boards, (key) => tiers.get(key));
+    const homes = homeRegions(roster);
+    return {
+      items: active.boards,
+      facetsOf: (board) => facetsOf(board, homes),
+      fieldsOf: browseFields,
+      scoreOf: (board) => quality.get(board.id) ?? 0,
+      labelOf: (board) => pickerLabel(board.title),
+      titleOf: (board) => board.title,
+      topics: TOPICS,
+    };
+  }, [active, roster]);
   // True when a mode is on but its field was too small to rank ten of anything.
   const fellBack = Boolean(pool) && derived === null;
 
@@ -408,17 +420,29 @@ function Game({
               </button>
               <section className="card stack">
                 <div className="card__title">Popular categories</div>
-                <div className="tb-popular">
+                <div className="cat-popular">
                   {popular.map((board) => (
-                    <BoardOption key={board.id} board={board} status={statusOf(board.id)} onPick={(picked) => start(picked)} />
+                    <CategoryOption
+                      key={board.id}
+                      label={pickerLabel(board.title)}
+                      title={board.title}
+                      status={statusOf(board.id)}
+                      onPick={() => start(board)}
+                    />
                   ))}
                 </div>
               </section>
-              <BoardPicker boards={active.boards} roster={roster} statusOf={statusOf} onPick={(board) => start(board)} />
             </>
-          ) : (
-            <BoardPicker boards={active.boards} roster={roster} statusOf={statusOf} onPick={(board) => start(board)} />
-          )}
+          ) : null}
+          <CategoryBrowser
+            id="tenaball"
+            heading="All categories"
+            noun={['category', 'categories']}
+            placeholder="Search — “wc”, “eu 2025”, “bugha”, “lan”…"
+            catalogue={catalogue}
+            statusOf={statusOf}
+            onPick={(board) => start(board)}
+          />
         </div>
       </GameShell>
     );
@@ -496,20 +520,7 @@ function Game({
 
         {!dailyOn && challenged ? <ChallengeNote challenge={challenge} done={finished} /> : null}
         <BoardHead board={board} generated={rankings.generated} />
-        <Slots
-          game={game}
-          hint={(rank) => setGame(takeHint(game, rank))}
-          flagOf={(key) => {
-            const player = flags.get(key);
-            return player ? { code: player.country, name: player.countryName } : null;
-          }}
-        />
-        {!finished && hintsOn(board) ? (
-          <p className="tiny faint center" style={{ margin: 0 }}>
-            {board.entity === 'player' ? 'Stuck? Tap 🏳️ on a slot to see its flag' : 'Stuck? Tap 🔤 on a slot to see its first letter'}
-            {Number.isFinite(game.lives) ? ' (costs a life, not on your last).' : '.'}
-          </p>
-        ) : null}
+        <Slots game={game} />
 
         {feedback ? (
           <p className="small center" style={{ color: feedback.tone }}>
@@ -540,7 +551,7 @@ function Game({
                 <ShareRound
                   game={meta}
                   lines={[
-                    `${board.title} — ${game.found.size}/${slots.length}${game.hinted.size ? ` (${plural(game.hinted.size, 'hint')})` : ''}`,
+                    `${board.title} — ${game.found.size}/${slots.length}`,
                     ...shareGrid(game).slice(0, Number.isFinite(game.lives) ? 3 : 2),
                   ]}
                   challenge={
@@ -630,14 +641,9 @@ function BoardHead({ board, generated }: { board: Board; generated: string }) {
 function Slots({
   game,
   reveal = false,
-  hint,
-  flagOf,
 }: {
   game: GameState;
   reveal?: boolean;
-  /** Shows a slot's hint: its flag on a player board, its first letter on the others. */
-  hint?: (rank: number) => void;
-  flagOf?: (key: string) => { code: string | null; name: string | null } | null;
 }) {
   const slots = slotsIn(game);
   const finished = reveal || game.status !== 'playing';
@@ -690,38 +696,6 @@ function Slots({
                 </span>
               ) : null}
             </span>
-            {!complete && !finished && game.hinted.has(slot.rank) ? (
-              <span className="tb-slot__hint">
-                {game.board.entity === 'player'
-                  ? slot.members
-                      .filter((member) => !named.has(member.key))
-                      .map((member) => {
-                        const flag = flagOf?.(member.key);
-                        return flag?.code ? (
-                          <CountryBadge key={member.key} code={flag.code} name={flag.name} />
-                        ) : (
-                          <span key={member.key} title="No nationality on record">
-                            ?
-                          </span>
-                        );
-                      })
-                  : slot.members
-                      .filter((member) => !named.has(member.key))
-                      .map((member) => <span key={member.key}>{member.label.slice(0, 1).toUpperCase()}…</span>)}
-              </span>
-            ) : null}
-            {hint && !complete && !finished && !game.hinted.has(slot.rank) && hintsOn(game.board) ? (
-              <button
-                type="button"
-                className="tb-slot__hint-btn"
-                disabled={!canHint(game, slot.rank)}
-                onClick={() => hint(slot.rank)}
-                aria-label={`${game.board.entity === 'player' ? 'Show the flag' : 'Show the first letter'} for ${ordinal(slot.rank)}${Number.isFinite(game.lives) ? ', costs a life' : ''}`}
-                title={game.board.entity === 'player' ? 'Show the flag' : 'Show the first letter'}
-              >
-                {game.board.entity === 'player' ? '🏳️' : '🔤'}
-              </button>
-            ) : null}
             <span className="tb-slot__value">{complete || finished ? value : ''}</span>
           </li>
         );

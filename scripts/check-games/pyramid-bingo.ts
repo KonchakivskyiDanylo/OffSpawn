@@ -173,6 +173,19 @@ if (facts) {
     const other = easy.order.findIndex((item) => !easy.locked.has(item.id));
     check(pyramid.swap(easy, at, other) === easy, 'pyramid: a locked player moved');
   }
+  // Three hints on any level, each one player's number and nothing else.
+  for (const level of ['easy', 'medium', 'hard'] as const) {
+    let hinted = unsorted(level);
+    const before = hinted;
+    for (const item of before.order.slice(0, 5)) {
+      hinted = pyramid.showValue(hinted, item.id);
+      hinted = pyramid.showValue(hinted, item.id);
+    }
+    check(hinted.shown.size === 3 && pyramid.hintsLeft(hinted) === 0, `pyramid ${level}: ${hinted.shown.size} hints, not 3`);
+    check(hinted.order === before.order && hinted.lives === before.lives && hinted.locked.size === 0, `pyramid ${level}: a hint did more than show a number`);
+    check(pyramid.record(hinted).r.hints === 3, `pyramid ${level}: the hints are not recorded`);
+  }
+  if (locked) check(pyramid.showValue(easy, locked) === easy, 'pyramid: a hint was spent on a locked player');
   const [a, b] = easy.order.map((item, i) => (easy.wrong.has(item.id) ? i : -1)).filter((i) => i >= 0);
   if (b !== undefined) {
     const moved = pyramid.swap(easy, a, b);
@@ -242,7 +255,7 @@ if (facts && orgs) {
     notes.push(`bingo ${level}: ${built}/25 cards, ${bingo.LEVELS[level].deck}-player decks with ${(decoys / Math.max(built, 1)).toFixed(1)} who fit nothing; ${[...kinds].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, n]) => `${k} ${n}`).join(', ')}`);
   }
 
-  // A wrong square costs a life and the player; skipping costs nothing; the deck running out ends it.
+  // A wrong square costs the player and the next one; skipping costs nothing; the deck running out ends it.
   const board = bingo.generateBoard(source, { answers: bandOf('hard') }, 'hard', 'bingo-lives')!;
   const wrongSquare = (game: bingo.GameState) =>
     board.squares.findIndex((sq, i) => !game.filled.has(i) && !sq.test(bingo.current(game)!));
@@ -250,12 +263,17 @@ if (facts && orgs) {
   while (game.status === 'playing' && wrongSquare(game) < 0) game = bingo.skip(game);
   if (game.status === 'playing') {
     const missed = bingo.place(game, wrongSquare(game))!;
-    check(missed.outcome.kind === 'wrong' && bingo.livesLeft(missed.state) === bingo.LEVELS.hard.lives - 1, 'bingo: a wrong square did not cost one life');
-    check(missed.state.turn === game.turn + 1, 'bingo: a wrong square did not move to the next player');
+    check(missed.outcome.kind === 'wrong' && missed.outcome.lost?.id === board.deck[game.turn + 1]?.id && bingo.livesLeft(missed.state) === null, 'bingo: a wrong square did not cost the next player');
+    check(missed.state.turn === game.turn + 2 && bingo.current(missed.state)?.id === board.deck[game.turn + 2]?.id, 'bingo: a wrong square did not skip the next player');
+    // On the last player there is no next one to lose.
+    let last = bingo.createGame(board, 'hard');
+    while (last.turn < board.deck.length - 1) last = bingo.skip(last);
+    const end = bingo.place(last, Math.max(0, wrongSquare(last)))!.state;
+    check(end.status === 'over' && end.turn === board.deck.length, `bingo: the last player ended on turn ${end.turn}`);
   }
   let skipped = bingo.createGame(board, 'hard');
   while (skipped.status === 'playing') skipped = bingo.skip(skipped);
-  check(skipped.skipped === board.deck.length && bingo.livesLeft(skipped) === bingo.LEVELS.hard.lives, 'bingo: skipping cost something');
+  check(skipped.skipped === board.deck.length && skipped.turn === board.deck.length, 'bingo: skipping cost something');
   check(bingo.outcomeOf(skipped) === 'lost', `bingo: skipping the whole deck read ${bingo.outcomeOf(skipped)}`);
   check(bingo.timeLeft(game) === null && bingo.tick(bingo.createGame(board, 'hard'), 1e6).status === 'playing', 'bingo: a Deck round has a clock');
 
@@ -276,8 +294,8 @@ if (facts && orgs) {
     const { deck, seconds, lives } = bingo.LEVELS[level];
     const line = difficultyRules[i] ?? '';
     check(
-      line.includes(String(deck)) && line.includes(clockText(seconds)) && line.includes(`${lives} lives`),
-      `bingo: the rules' ${level} line does not say ${deck} players, ${clockText(seconds)} and ${lives} lives`,
+      line.includes(String(deck)) && line.includes(clockText(seconds)) && line.includes(`${lives} hearts`),
+      `bingo: the rules' ${level} line does not say ${deck} players, ${clockText(seconds)} and ${lives} hearts`,
     );
   });
 
@@ -372,6 +390,17 @@ if (facts && orgs) {
       `bingo ${level}: the clock ran out and the round read ${late.status}, ${bingo.outcomeOf(late)}`,
     );
     check(bingo.place(late, 0) === null && bingo.skip(late) === late, `bingo ${level}: a move after the clock ran out was taken`);
+    // A wrong square takes its seconds, counts them in the score, and can end the round.
+    const miss = (from: bingo.GameState) => {
+      let at = from;
+      const wrong = () => timed.squares.findIndex((sq, i) => !at.filled.has(i) && !sq.test(bingo.current(at)!));
+      while (wrong() < 0) at = bingo.skip(at);
+      return bingo.place(at, wrong())!.state;
+    };
+    const paid = miss(fresh);
+    check(bingo.livesLeft(paid) === null && bingo.timeLeft(paid) === seconds - bingo.WRONG_SECONDS && paid.status === 'playing', `bingo ${level}: a wrong square left ${bingo.timeLeft(paid)}s`);
+    const spent = miss(bingo.tick(fresh, seconds - 1));
+    check(spent.status === 'over' && spent.timedOut && bingo.outcomeOf(spent) === 'lost', `bingo ${level}: a wrong square in the last second did not end it`);
     const endless = bingo.createGame(bingo.generateBoard(source, { answers }, level, `bingo-clock-${level}`, 'endless')!, level);
     check(bingo.timeLeft(endless) === null && bingo.tick(endless, 1e6).status === 'playing', `bingo ${level}: Endless has a clock`);
   }

@@ -77,7 +77,7 @@ export interface Searchable extends Nameable {
 }
 
 /** Every spelling a row answers to, normalised. Name first. */
-function keysOf(player: Searchable): string[] {
+export function keysOf(player: Searchable): string[] {
   const keys = [normalizeName(player.name)];
   for (const alias of player.aliases ?? []) {
     const key = normalizeName(alias);
@@ -86,7 +86,7 @@ function keysOf(player: Searchable): string[] {
   return keys.filter(Boolean);
 }
 
-function levenshtein(a: string, b: string, max: number): number {
+export function levenshtein(a: string, b: string, max: number): number {
   if (Math.abs(a.length - b.length) > max) return max + 1;
   let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
   for (let i = 1; i <= a.length; i++) {

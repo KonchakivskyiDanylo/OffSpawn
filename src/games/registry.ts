@@ -83,16 +83,13 @@ export interface GameMeta {
  * Easy / Medium / Hard of their own (`LevelSetup`), and explain that instead.
  */
 const POOL_SECTION: RuleSection = {
-  title: 'Who you get asked about',
+  title: 'Who comes up',
   practiceOnly: true,
   items: [
-    'Random 🎲 — anyone, leaning to names you know: half the rounds famous players, a third regulars, the rest deep cuts.',
+    'Random 🎲 — famous players and lesser-known ones, mixed.',
     SHOW_STATUS
-      ? 'Choose 🎛️ — pick a region, a difficulty and active or retired. Remembered across games.'
-      : 'Choose 🎛️ — pick a region and a difficulty. Remembered across games.',
-    'Region — difficulty is then ranked inside it: Easy means well known in Asia, not worldwide.',
-    'Difficulty — Easy 🟢 famous names, Medium 🟡 regulars, Hard 🔴 deep cuts, Any 🎲 all three, mixed like Random.',
-    ...(SHOW_STATUS ? ['Active, retired or everyone — as Liquipedia records it.'] : []),
+      ? 'Choose 🎛️ — your own region, difficulty, and active or retired players.'
+      : 'Choose 🎛️ — your own region and difficulty: Easy 🟢 famous names, Medium 🟡 regulars, Hard 🔴 deep cuts.',
   ],
 };
 
@@ -109,15 +106,18 @@ export const GAMES: GameMeta[] = [
         'Is the next competitive Fortnite player higher or lower? Compare pros on career earnings, FNCS wins and age, and keep your streak alive.',
     },
     icon: '📈',
-    intro: ['Is the player on the right higher or lower than the one on the left, in your category?'],
-    rules: ['A right answer scores a point and brings in a new player. One wrong answer ends the run.'],
-    // Ten fixed pairs a day since 22 Oct 2026 (`higher-lower/daily.ts`): every pair is played.
+    intro: [
+      'Two players, one number: is the player on the right higher or lower than the one on the left?',
+      'Example: in Career Earnings the left player has won $500K. You think the right one has won more? Tap Higher.',
+    ],
+    rules: [
+      'Every right answer is a point and brings the next player.',
+      'One wrong answer ends the run. Runs get harder as you go.',
+    ],
     daily: {
       rules: [
-        'Ten pairs, the same for everyone, in one category: Age, Career Earnings or FNCS Wins.',
-        'The player you just revealed stays on as the one to beat.',
-        'Every pair is played: a wrong answer turns red and the next pair comes. Your score is how many of the ten you got right.',
-        'It starts with famous players far apart and gets closer.',
+        'Ten pairs, the same for everyone.',
+        'A wrong answer does not end it: you play all ten, and your score is how many you got right.',
       ],
     },
     sections: [
@@ -125,37 +125,27 @@ export const GAMES: GameMeta[] = [
         title: 'Categories',
         items: [
           'Age — older or younger, by birthday.',
-          'Career Earnings — all tournament prize money on record.',
-          'FNCS Wins — regional FNCS grand finals won. Players with none come up too.',
-          // Seasonal: gone from here the day it leaves the setup.
+          'Career Earnings — all the prize money a player has won.',
+          'FNCS Wins — regional FNCS grand finals won. Two players can be level here, zero included: then tap Equal.',
           ...(dayKey() <= YEAR_EARNINGS_UNTIL ? [`Earnings in ${EARNINGS_YEAR} — prize money won in ${EARNINGS_YEAR} alone.`] : []),
-          '🔀 Mixed — every round asks a different category. The question is shown above the pair.',
+          '🔀 Mixed — a different category every round. Read the question above the pair.',
         ],
       },
       {
         title: 'Difficulty',
         practiceOnly: true,
         items: [
-          'Every run starts with famous players far apart, then gets closer.',
-          'Easy stays with players most fans know and gets closer slowly, with an easier pair now and then.',
-          'Medium moves on to regulars of the scene and gets closer sooner.',
-          'Hard gets close fast and ends up at deep cuts.',
-          'Pairs people often get wrong count as harder than they look.',
+          'Easy 🟢 — players most fans know.',
+          'Medium 🟡 — the regulars too, and closer pairs.',
+          'Hard 🔴 — anyone, and close pairs early on.',
         ],
       },
       {
         title: 'Leaderboard',
         practiceOnly: true,
         items: [
-          'Each category and level has its own. Log in, and your best streak goes on it by itself.',
-          'Friends’ challenge links and event modes do not count.',
-        ],
-      },
-      {
-        title: 'Ties',
-        items: [
-          'Only FNCS Wins has Equal: two players on the same number, none included, are level, and only Equal is right.',
-          'Age compares birthdays, so it is never level. Earnings never are either.',
+          'Every category and level has its own. Log in and your best streak goes on it by itself.',
+          'A round from a friend’s link does not count.',
         ],
       },
     ],
@@ -174,23 +164,27 @@ export const GAMES: GameMeta[] = [
         'Wordle for competitive Fortnite: guess the pro player’s name in six tries, with the tiles showing how close each guess is.',
     },
     icon: '🟩',
-    intro: ['Guess the player in 6 tries. The tiles show how close each guess is to the name.'],
+    intro: [
+      'Guess the player’s name in 6 tries. After each guess the tiles show how close you are.',
+    ],
     rules: [
-      'Spaces, punctuation and capitals are ignored.',
-      'Digits 0–9 count and are on the keyboard.',
-      'Any letters and digits are allowed — a guess need not be a real player.',
-      'Player names only (under Choose): every guess must be a real player’s name. Anything else is refused at no cost.',
-      'From your third guess you are told if the name has a digit, not which or where.',
+      '🟩 right letter, right place. 🟨 in the name, but somewhere else. Dark: not in the name.',
+      'A guess can be any letters, it does not have to be a real player.',
+      'Some names have digits: use 0–9 on the keyboard. From your third guess we tell you if this one does.',
+      'Leave out spaces and symbols: “Th0mas HD” is TH0MASHD.',
+      'Want it stricter? Under Choose, turn on player names only.',
     ],
     daily: {
       rules: [
-        'Spaces, punctuation and capitals are ignored.',
-        'Digits 0–9 count and are on the keyboard.',
-        'Any letters and digits are allowed — a guess need not be a real player.',
-        'From your third guess you are told if the name has a digit, not which or where.',
+        '🟩 right letter, right place. 🟨 in the name, but somewhere else. Dark: not in the name.',
+        'A guess can be any letters, it does not have to be a real player.',
+        'Some names have digits: use 0–9 on the keyboard. From your third guess we tell you if this one does.',
+        'Leave out spaces and symbols: “Th0mas HD” is TH0MASHD.',
       ],
     },
-    sections: [POOL_SECTION],
+    sections: [
+      POOL_SECTION,
+    ],
     terms: ['region'],
     Component: lazy(() => import('./wordle/WordleGame')),
   },
@@ -206,31 +200,21 @@ export const GAMES: GameMeta[] = [
     },
     icon: '🗺️',
     intro: [
-      'Up to eight of a player’s major results are revealed one at a time. Name the player.',
-      'You have 5 hearts. A wrong guess costs one and reveals the next clue. Skipping is free.',
+      'A player’s big results appear one at a time, up to eight. Name the player.',
+      'You have 5 hearts. A wrong guess costs one and shows the next result. Skipping is free.',
     ],
     rules: [
-      'Majors only: Epic’s grand finals since the 2019 World Cup — regional FNCS finals, the Globals, the World Cup.',
-      'Each clue is a tournament and the player’s finish.',
-      'Only players with five or more majors can be the answer.',
-      'Hints cost a heart each, but never your last: 💡 pick a duo, trio or squad result to see who the player finished it with, as often as you like, and 🌍 their country.',
+      'A clue reads like this: “FNCS 2024 Major 2, Europe — 3rd”. Whose career is it?',
+      'Results are from FNCS grand finals, the Globals and the World Cup.',
+      'Stuck? Hints cost a heart each: 💡 who they played one of the results with, or 🌍 their country. You cannot spend your last heart.',
     ],
     sections: [
       {
         title: 'Game modes',
         practiceOnly: true,
         items: [
-          'Order — results from across the career, oldest first.',
-          'Random — results from any year, best results last.',
-        ],
-      },
-      {
-        title: 'Which results',
-        items: [
-          'A mix of finishes, favouring big stages.',
-          'The 2019 World Cup always comes last, and a top 10 there is always one of the clues.',
-          'Famous players never open on a win or a $1M podium: none in the first three clues, or the first two for regulars.',
-          'The clues fit one player only, except a few duos who played every major together.',
+          'Order — the results come oldest first.',
+          'Random — the results come from any year.',
         ],
       },
       POOL_SECTION,
@@ -253,19 +237,17 @@ export const GAMES: GameMeta[] = [
     },
     icon: '🤝',
     intro: [
-      'A secret player’s teammates are revealed one at a time. Name the player.',
-      'You have 5 hearts. A wrong guess costs one and reveals the next teammate. Skipping is free.',
+      'A secret player’s teammates appear one at a time, up to eight. Name the player.',
+      'You have 5 hearts. A wrong guess costs one and shows the next teammate. Skipping is free.',
     ],
     rules: [
-      'Up to eight teammates, in random order.',
-      'A clue is a teammate with three or more tournaments together. The answer has at least three such teammates and five majors.',
-      'Hints cost a heart each, but never your last: 🔢 pick a teammate to see how many tournaments they played together, as often as you like, and 🌍 the player’s country.',
+      'The clues are people they have played several tournaments with.',
+      'Stuck? Hints cost a heart each: 🔢 how many tournaments they played with one of the teammates, or 🌍 their country. You cannot spend your last heart.',
     ],
     daily: {
       rules: [
-        'Up to eight teammates, in random order.',
-        'A clue is a teammate with three or more tournaments together. The answer has at least three such teammates and five majors.',
-        'Hints cost a heart each, but never your last: 🔢 pick a teammate to see how many tournaments they played together, as often as you like, and 🌍 the player’s country.',
+        'The clues are people they have played several tournaments with.',
+        'Stuck? Hints cost a heart each: 🔢 how many tournaments they played with one of the teammates, or 🌍 their country. You cannot spend your last heart.',
       ],
     },
     sections: [
@@ -289,40 +271,37 @@ export const GAMES: GameMeta[] = [
     },
     icon: '🔟',
     intro: [
-      'One leaderboard — "Top 10 by major LAN earnings", "Top 10 countries by FNCS wins" — and ten empty slots. Name all ten.',
-      'Right answers lock into their place.',
+      'One top 10, ten empty slots. Name all ten.',
+      'Example: “Top 10 by career earnings”. Type a player; if they are in the top 10, they land in their own place.',
     ],
     rules: [
-      'Easy: unlimited guesses.',
-      'Hard: 3 lives; every wrong guess costs one, 11th place included.',
-      'On a duos or trios board a slot is a whole team, filled once everyone on it is named.',
-      'Stuck? 🏳️ beside a slot shows its flag on a player board, 🔤 its first letter on a country or organisation board. On Hard it costs a life, and never your last.',
-      '“What counts here” under the board explains its terms.',
+      'Easy 🟢 — guess as often as you like.',
+      'Hard 🔴 — 3 hearts, and every wrong name costs one.',
+      'On a duos or trios board a slot is a whole team: name everyone in it.',
+      'Some boards want a country, an organisation or a tournament. The box says which.',
+      'Not sure what a board counts? Open “What counts here” under its title.',
     ],
     daily: {
       rules: [
-        '5 lives; every wrong guess costs one, 11th place included.',
-        'On a duos or trios board a slot is a whole team, filled once everyone on it is named.',
-        'The numbers are as of the date beside the title, and a day’s board never changes.',
-        '🏳️ beside a slot shows its flag (🔤 its first letter on a country or organisation board) for a life, never your last.',
-        '“What counts here” under the board explains its terms.',
+        '5 hearts, and every wrong name costs one.',
+        'On a duos or trios board a slot is a whole team: name everyone in it.',
+        'Not sure what a board counts? Open “What counts here” under its title.',
       ],
     },
     sections: [
       {
-        title: 'Categories',
+        title: 'Picking a board',
         practiceOnly: true,
         items: [
-          'About thirteen hundred boards: players, regions, countries, tournaments, FNCS finals, season averages, Div Cups, DreamHack and the other big LANs, organisations, paydays. The popular ones come first. Below them, filter the rest by region, year, tournament and type, or search: it forgives typos and knows “wc”, “eu”, “globals”, “lan”, “dh” and player names. Random picks from whatever is showing.',
-          'Some boards want an organisation, a country or a tournament — the input says which.',
+          'Start with a popular one, or let Random choose.',
+          'Below them are all the others: search, or filter by region, year, tournament, type, and what you have not played yet.',
         ],
       },
       {
         title: 'Ties',
         items: [
-          'Each board states its tie rule. Most split level players by career earnings.',
-          'If 10th and 11th are still level, either fills 10th.',
-          'Naming 11th is wrong and costs a life; the game tells you it was 11th.',
+          'Each board says how it splits a tie. If 10th and 11th cannot be split, either one counts.',
+          '11th place is a wrong answer, but we tell you how close it was.',
         ],
       },
     ],
@@ -356,34 +335,31 @@ export const GAMES: GameMeta[] = [
     },
     icon: '⏱️',
     intro: [
-      'One list, ninety seconds: name as many as you can.',
-      'Every right name scores a point and adds 5 seconds.',
+      'One list, 90 seconds. Name as many as you can.',
+      'Example: “FNCS grand final winners — Europe”. Type a name and press Enter, then the next. Every right one adds 5 seconds.',
     ],
     rules: [
-      'A name counts once.',
-      'Easy: wrong answers cost nothing.',
-      'Hard: every wrong answer takes 3 seconds off.',
+      'Easy 🟢 — wrong names cost nothing.',
+      'Hard 🔴 — a wrong name takes 3 seconds off.',
       'Name everyone and you win on the spot.',
+      'Not sure what a list counts? Open “What counts here” under its title.',
       'When time runs out you see who you missed.',
-      'The suggestions help you spell a name; they never say whether it is on the list.',
     ],
     daily: {
       rules: [
-        'A name counts once.',
-        'Every wrong answer takes 3 seconds off.',
+        'A wrong name takes 3 seconds off.',
         'Name everyone and you win on the spot.',
+        'Not sure what a list counts? Open “What counts here” under its title.',
         'When time runs out you see who you missed.',
-        'The suggestions help you spell a name; they never say whether it is on the list.',
-        '“What counts here” under the list explains its terms.',
       ],
     },
     sections: [
       {
-        title: 'The lists',
+        title: 'Picking a list',
         practiceOnly: true,
         items: [
-          'Over four hundred: an organisation’s players, FNCS winners by region or year, Div Cups, DreamHack Open and LAN winners, who played Gamers8 or a DreamHack, earnings thresholds, countries, the top earners’ teammates, who played two events.',
-          '“What counts here” under each list explains its terms.',
+          'Start with a popular one, or let Random choose.',
+          'Below them are all the others: search, or filter by region, year, tournament, type, and what you have not played yet.',
         ],
       },
     ],
@@ -415,30 +391,20 @@ export const GAMES: GameMeta[] = [
     },
     icon: '🕵️',
     intro: [
-      'A rule — "has played for NRG", "has won a major LAN" — and ten players. Four to six fit; the rest are griefers. Find the ones who fit.',
+      'One rule, ten players. Some fit the rule, the rest are griefers. Find everyone who fits.',
+      'Example: the rule is “has played for NRG”. Clix has, so pick that card.',
     ],
     rules: [
-      'Cards show the handle only.',
-      'The board never says how many fit.',
-      'Most griefers nearly fit: one title short, just under the money, the next country over.',
+      'We do not say how many fit.',
+      '“Has played for” means at any time, not only now.',
+      'Afterwards every card shows what you got right, what you picked wrong and who you missed.',
     ],
     sections: [
       {
         title: 'Game modes',
         items: [
-          'All at once — select everyone who fits, then Check. It must be exactly right.',
-          'One by one — tap a player, then confirm. A griefer ends the round.',
-        ],
-      },
-      {
-        title: 'The rules you will see',
-        items: [
-          'Organisations — has played for an org, at any time.',
-          'Titles — has won an FNCS, a major LAN, a Global Championship, or 2+ FNCS titles.',
-          'Career earnings over a threshold.',
-          'Won a region’s FNCS, or an FNCS in a given year — regional finals only.',
-          'Played a given Globals or major LAN.',
-          'Country and region.',
+          'All at once — select everyone who fits, then Check. One wrong or missing and the round is lost.',
+          'One by one — tap a player, then confirm. Keep going until you have them all; a griefer ends the round.',
         ],
       },
       POOL_SECTION,
@@ -461,20 +427,19 @@ export const GAMES: GameMeta[] = [
     },
     icon: '⭕',
     intro: [
-      'Every row and column is a category. Fill each cell with a player who fits both.',
-      'Type a name and the grid places it; if it fits several cells, tap one.',
+      'Fill the 3×3 grid. Every cell needs a player who fits both its row and its column.',
+      'Example: the row says United States, the column says Sentinels. Bugha fits both.',
     ],
     rules: [
-      'A player who fits no open cell costs a life.',
+      'Type a name and we place it. If it fits more than one cell, you choose.',
+      'A player who fits no open cell costs a heart.',
       'Each player can be used once.',
-      'You are only offered cells that keep the rest of the grid fillable.',
     ],
     daily: {
       rules: [
-        '3 lives: a player who fits no open cell costs one.',
+        '3 hearts. A player who fits no open cell costs one.',
+        'Type a name and we place it. If it fits more than one cell, you choose.',
         'Each player can be used once.',
-        'Every cell has two or more well-known answers.',
-        'You are only offered cells that keep the rest of the grid fillable.',
       ],
     },
     sections: [
@@ -482,23 +447,20 @@ export const GAMES: GameMeta[] = [
         title: 'Difficulty',
         practiceOnly: true,
         items: [
-          'Easy 🟢 — three famous answers in every cell. 3 lives.',
-          'Medium 🟡 — two regulars in every cell. 3 lives.',
-          'Hard 🔴 — a cell may have one answer. 1 life.',
-          'Any player who fits is accepted.',
+          'Easy 🟢 — famous players can fill it. 3 hearts.',
+          'Medium 🟡 — you will need the regulars too. 3 hearts.',
+          'Hard 🔴 — rarer combinations. 1 heart.',
         ],
       },
       {
-        title: 'Categories',
+        title: 'What the categories mean',
         items: [
-          'Won EU FNCS, Won FNCS in 2023, Won a Duo FNCS — regional finals; a Globals is not an FNCS win.',
-          'Won FNCS with Peterbot — was on one of their winning teams.',
-          'Won FNCS C2S4, Won FNCS 2023 Major 1 — won that round’s final in any region.',
-          'FNCS winner before 16 — age on the day of the final.',
-          'Won FNCS back to back — two rounds of finals in a row, any region.',
-          'Won majors back to back — two majors in a row, the Globals and LANs included: losing the Globals between two FNCS wins ends it.',
-          'Top 3 at a major LAN. Played at an event — was in its field.',
-          'Hard only: Div Cups, Performance Evaluations and a year’s prize money.',
+          'Won EU FNCS, Won FNCS in 2023 — a regional FNCS grand final. Winning the Globals does not count here.',
+          'Won FNCS with Peterbot — was on the same winning team.',
+          'FNCS winner before 16 — their age on the day of the final.',
+          'Won FNCS back to back — two FNCS in a row.',
+          'Won majors back to back — the same, but the Globals and LANs are in the row too.',
+          'Played an event — was there, whatever the result.',
         ],
       },
     ],
@@ -520,16 +482,18 @@ export const GAMES: GameMeta[] = [
     },
     icon: '🧩',
     intro: [
-      '16 players, 4 hidden groups of 4. Select four and submit; a right group locks in and shows its connection.',
-      'You have 5 hearts; every wrong group costs one.',
+      '16 players, four hidden groups of four. Find the four players who have something in common.',
+      'Example: four players who have all played for the same organisation. Select them and submit.',
     ],
     rules: [
-      'The four players in a group have one thing in common.',
-      'Nobody else on the board fits it, so there is only one way to sort all 16.',
-      'A wrong guess with three of one group says so.',
-      'Stuck? 💡 names what one unsolved group has in common, not who is in it. A heart each time, for up to all four groups, but never your last heart.',
+      'A right group locks in and shows what connects it.',
+      'You have 5 hearts. A wrong group costs one, and we tell you when three of the four were right.',
+      'Every player belongs to one group only.',
+      'Stuck? 💡 tells you what one group has in common, not who is in it. It costs a heart, and you cannot spend your last one.',
     ],
-    sections: [POOL_SECTION],
+    sections: [
+      POOL_SECTION,
+    ],
     terms: ['nationality', 'region', 'org', 'fncs-title', 'lan', 'major', 'earnings'],
     Component: lazy(() => import('./connections/ConnectionsGame')),
   },
@@ -546,25 +510,22 @@ export const GAMES: GameMeta[] = [
     },
     icon: '🎯',
     intro: [
-      'Guess any player to see how they compare with the secret one, column by column. Close in from there.',
-      'You have 8 lives; every wrong guess costs one.',
+      'Find the secret player. Guess anyone, and every column shows how they compare.',
+      'You have 8 guesses.',
     ],
     rules: [
-      'Green is a match, red is not; arrows show which way.',
-      'Columns: region, country, status, age, career earnings, FNCS wins, FNCS finals, major together, Twitch followers.',
-      'Major together is green when the two were on the same team at one major or more.',
-      'Career earnings always show a direction.',
-      'You can guess anyone. A player with no published birthday shows — for age.',
-      'The secret always has a birthday and earnings on record.',
+      'Green is a match, red is not.',
+      '▲ the secret player’s number is higher, ▼ lower. Example: you guess someone aged 20 and see ▲. The secret player is older.',
+      '“Major together” is green if the two have been on the same team at a major.',
+      'Country compares the first nationality of each player.',
     ],
     sections: [
       {
         title: 'Feedback style',
-        items: ['Exact — age and FNCS counts are right or wrong.', 'Direction — ▲ the secret is higher, ▼ lower.'],
-      },
-      {
-        title: 'Ties',
-        items: ['A number equal to the secret’s is green, with no arrow.', 'Country compares each player’s first nationality.'],
+        items: [
+          'Direction — arrows on age, FNCS wins and finals too. Easier.',
+          'Exact — those are only right or wrong.',
+        ],
       },
       POOL_SECTION,
     ],
@@ -584,22 +545,22 @@ export const GAMES: GameMeta[] = [
     },
     icon: '🔺',
     intro: [
-      'Ten players, one category — FNCS finals or titles, earnings, age, or ten finishers at one tournament. Sort them into the pyramid in the order the card asks, then check.',
-      'Players in the right place turn green and lock.',
+      'Ten players, one category. Sort them into the pyramid, number 1 at the top, then check.',
+      'Example: for FNCS wins the player with the most goes on top. For age, the youngest.',
     ],
     rules: [
       'Tap two players to swap them, or drag one onto another.',
-      'Players level on the value can go either way round.',
-      'Age goes by birth date, youngest at the top.',
-      'Place one for me moves one wrong player into the right spot and locks it. Two a round, free on Easy and a life on Medium; one on Hard, free.',
+      'After a check, green players are right and stay put. Red ones have to move.',
+      'Two players with the same number can go either way round.',
+      'Stuck? 💡 shows the number of a player you choose. Three a round, free.',
     ],
     sections: [
       {
         title: 'Difficulty',
         items: [
-          'Easy 🟢 — famous players; check as often as you like. A tournament’s ten come from its top 20.',
-          'Medium 🟡 — regulars too, closer values, 2 lives (a wrong check costs one). Top 30.',
-          'Hard 🔴 — anyone, the closest values, 1 life. Anywhere in the results.',
+          'Easy 🟢 — famous players. Check as often as you like.',
+          'Medium 🟡 — the regulars too, closer together. The second wrong check ends it.',
+          'Hard 🔴 — anyone, closer still. One check.',
         ],
       },
     ],
@@ -619,29 +580,29 @@ export const GAMES: GameMeta[] = [
     },
     icon: '🎱',
     intro: [
-      'Every square is a category. Players are dealt one at a time: tap a square they fit, or skip them. Fill the whole card to win.',
+      'A card of 16 squares and one player at a time. Tap a square the player fits, or skip them. Fill the card to win.',
+      'Example: Bugha comes up and the card has “From United States”. Tap it.',
     ],
     rules: [
-      'A player on a square they do not fit costs a life, and that player.',
-      'Skipping is free — some players fit nothing on the card.',
-      'No player fits more than 5 squares.',
-      'Your best is your quickest full card: the fewest players, or on Timed the fewest seconds.',
+      'Skipping is free. Some players fit nothing on your card.',
+      'If a player fits several squares, think about which one will be harder to fill later.',
+      'Your best is your fastest full card: fewest players, or fewest seconds in Timed.',
     ],
     sections: [
       {
         title: 'Modes',
         items: [
-          'Deck 🃏 — a set deck, each player once. It always holds a full card, with some to spare.',
-          'Timed ⏱️ — random players until the clock runs out. One can come back, never twice in a row. The fewer squares open, the likelier the next player fits one.',
-          'Endless ♾️ — the same, with no clock.',
+          'Deck 🃏 — a set number of players. A wrong square costs you the next player too.',
+          'Timed ⏱️ — against the clock. A wrong square takes 3 seconds off.',
+          'Endless ♾️ — no clock and no limit on players. A wrong square costs a heart.',
         ],
       },
       {
         title: 'Difficulty',
         items: [
-          'Easy 🟢 — famous players: a 40-player deck or 2:00 on the clock, 3 lives.',
-          'Medium 🟡 — the regulars too: 35 players or 1:45, 3 lives.',
-          'Hard 🔴 — anyone: 30 players or 1:30, 2 lives.',
+          'Easy 🟢 — famous players. Deck 40, Timed 2:00, Endless 10 hearts.',
+          'Medium 🟡 — the regulars too. Deck 35, Timed 1:45, Endless 7 hearts.',
+          'Hard 🔴 — anyone. Deck 30, Timed 1:30, Endless 5 hearts.',
         ],
       },
     ],
@@ -652,7 +613,10 @@ export const GAMES: GameMeta[] = [
   // until 24 Nov 2026, when every game was opened as it was. They open on
   // `LevelSetup`, with the pools in `games/shared/levels.ts`.
   {
+    // Hidden 27 Dec 2026 (the user: "I don't think it's a great game for now. Maybe
+    // in the future, when more people have careers").
     id: 'curveball',
+    hidden: true,
     slug: 'curveball',
     title: 'Curveball',
     tagline: 'A career’s prize money drawn as a curve, one year at a time. Whose is it?',
@@ -663,22 +627,20 @@ export const GAMES: GameMeta[] = [
     },
     icon: '📉',
     intro: [
-      'A player’s prize money is drawn year by year. Name the player.',
-      'A wrong guess or a skip draws the next year. Run out and you lose.',
+      'A player’s prize money is drawn as a curve, one year at a time. Name the player.',
+      'A wrong guess or a skip draws the next year. When the curve runs out, so do your guesses.',
     ],
     rules: [
-      'The curve runs from the player’s first paid year to the last, empty years included.',
-      'A curve under five years still gets five guesses.',
-      'Every curve shares one scale, squeezed above $1M.',
-      'Once a round, the country hint shows the player’s flag and country; it costs a guess, so the next year is drawn too.',
+      'Up is more money that year. A flat stretch at the bottom is a year without any.',
+      'Stuck? Once a round you can see their country. It costs a guess.',
     ],
     sections: [
       {
         title: 'Difficulty',
         items: [
-          'Easy 🟢 — famous names.',
-          'Medium 🟡 — regulars too.',
-          'Hard 🔴 — anyone with three paid years.',
+          'Easy 🟢 — famous players.',
+          'Medium 🟡 — the regulars of the scene too.',
+          'Hard 🔴 — anyone.',
         ],
       },
     ],
@@ -697,24 +659,28 @@ export const GAMES: GameMeta[] = [
     },
     icon: '🏢',
     intro: [
-      'An organisation’s players are revealed one at a time, up to eight. Name the org.',
-      'You have 5 hearts. A wrong guess costs one and reveals the next player. Skipping is free.',
+      'An organisation’s players appear one at a time, up to eight. Name the organisation.',
+      'You have 5 hearts. A wrong guess costs one and shows the next player. Skipping is free.',
     ],
     rules: [
-      'Its best-known players are never in the first three.',
-      'Three hints, one heart each: 🌍 the org’s region, 📅 the year it was founded, 💰 its prize money. Your last heart cannot buy one.',
+      'Past and present players both count.',
+      'Stuck? Hints cost a heart each: 🌍 its region, 📅 the year it was founded, 💰 its prize money. You cannot spend your last heart.',
     ],
     sections: [
       {
         title: 'Clues',
-        items: ['Full dates — when each player joined and left.', 'Joined — when they joined.', 'Names only.'],
+        items: [
+          'Full dates — when each player joined and left.',
+          'Joined — only when they joined.',
+          'Names only — the hardest.',
+        ],
       },
       {
         title: 'Difficulty',
         items: [
-          'Easy 🟢 — the 25 richest organisations.',
-          'Medium 🟡 — the top 75.',
-          'Hard 🔴 — any org with a Liquipedia page and five players.',
+          'Easy 🟢 — the biggest organisations.',
+          'Medium 🟡 — well-known ones too.',
+          'Hard 🔴 — any organisation.',
         ],
       },
     ],
@@ -733,16 +699,19 @@ export const GAMES: GameMeta[] = [
     },
     icon: '🌡️',
     intro: [
-      'Find the secret player. Every guess gets a rank: how close that player is to the secret one, out of everyone on record. #1 is the answer.',
-      'Close means alike. Teammates rank highest — above all a title or a big LAN won together, and good finishes together, recent ones most — then rivals at the top of the same finals, the 2018 Skirmishes for the players of that era, the same years and organisations, nationality (nearby countries count partly), age and region.',
+      'Find the secret player. Every guess gets a rank: #1 is the answer, #2 is the player most like them, and so on.',
+      'Example: your guess is #900, the next one #40. What does the second player have that the first does not?',
     ],
-    rules: ['Guesses are unlimited.', 'A hint names a player halfway between your best guess and #1.'],
-    // Public from 22 Oct 2026, a daily from 26 Oct (`DAILY_FROM`).
+    rules: [
+      'Guess as often as you like. The fewer guesses, the better.',
+      'Stuck? A hint names a player closer to the answer than your best guess.',
+      'Players are alike when they have played together, met at the top of the same tournaments, or share an era, an organisation, a country or a region.',
+    ],
     daily: {
       rules: [
-        'One secret player a day, the same for everyone: a name a follower of the scene knows.',
-        'Guesses are unlimited; your score is how many it took.',
-        'A hint names a player halfway between your best guess and #1. It counts as a guess.',
+        'One secret player a day, the same for everyone.',
+        'Guess as often as you like. The fewer guesses, the better.',
+        'Stuck? A hint names a player closer to the answer than your best guess. It counts as a guess.',
       ],
     },
     sections: [
@@ -750,9 +719,9 @@ export const GAMES: GameMeta[] = [
         title: 'Difficulty',
         practiceOnly: true,
         items: [
-          'Easy 🟢 — the secret is a name everyone knows.',
+          'Easy 🟢 — a famous player.',
           'Medium 🟡 — a regular of the scene.',
-          'Hard 🔴 — anyone who has played with a teammate.',
+          'Hard 🔴 — could be anyone.',
         ],
       },
     ],
@@ -771,20 +740,20 @@ export const GAMES: GameMeta[] = [
     },
     icon: '⏪',
     intro: [
-      'Moments from competitive Fortnite — a World Cup win, a first FNCS final, a signing, a best year for prize money. Put them in order, oldest at the top, then check.',
-      'Every moment in the right place turns green, locks and shows its date.',
+      'Moments from competitive Fortnite, shuffled. Put them in order, oldest at the top, then check.',
+      'Example: Bugha won the World Cup before Chapter 2 began, so that card goes higher.',
     ],
     rules: [
       'Drag a card, tap two to swap them, or use the arrows.',
-      'Prize money is recorded by the year, so a prize-money moment has its whole year to itself.',
+      'After a check, green cards are right, stay put and show their date.',
     ],
     sections: [
       {
         title: 'Difficulty',
         items: [
-          'Easy 🟢 — 7 moments about famous names, far apart. Check as often as you like.',
-          'Medium 🟡 — 8 moments, closer together. 2 lives.',
-          'Hard 🔴 — 10 moments, anyone. 2 lives.',
+          'Easy 🟢 — 7 moments, far apart. Check as often as you like.',
+          'Medium 🟡 — 8 moments, closer together. The second wrong check ends it.',
+          'Hard 🔴 — 10 moments, closer still. The second wrong check ends it.',
         ],
       },
     ],
@@ -805,16 +774,18 @@ export const GAMES: GameMeta[] = [
     icon: '🪪',
     intro: [
       'You get a real name. Name the player behind it.',
-      'A wrong guess or a skip adds the next line of their file: nationality, age, organisations, titles — last, the shape of their handle.',
+      'A wrong guess or a skip adds a clue: nationality, age, organisations, titles, and at the end what their player name looks like.',
     ],
-    rules: ['The real name is the one on their Liquipedia page.'],
+    rules: [
+      'Answer with the name they play under.',
+    ],
     sections: [
       {
         title: 'Difficulty',
         items: [
-          'Easy 🟢 — the names everyone knows.',
+          'Easy 🟢 — famous players.',
           'Medium 🟡 — the regulars of the scene too.',
-          'Hard 🔴 — anyone with a published real name.',
+          'Hard 🔴 — anyone.',
         ],
       },
     ],
@@ -833,20 +804,19 @@ export const GAMES: GameMeta[] = [
     },
     icon: '🔁',
     intro: [
-      'A player’s organisations are revealed one at a time, oldest first. Name the player.',
-      'You have 5 hearts. A wrong guess costs one and reveals the next move. Skipping is free.',
+      'The organisations a player has been in appear one at a time, oldest first. Name the player.',
+      'You have 5 hearts. A wrong guess costs one and shows the next move. Skipping is free.',
     ],
     rules: [
-      'Every answer has three or more organisations.',
-      'Each card has the dates, the time spent there and a 🏆 for every regional FNCS won there.',
-      'Leaving and coming straight back is one card, marked “2 spells”.',
-      'Three hints, one heart each: 🌍 the player’s country, 🏆 their FNCS titles, 💰 their prize money. Your last heart cannot buy one.',
+      'Each card shows when they were there. A 🏆 is a regional FNCS won with that organisation.',
+      '“2 spells” means they left and came straight back.',
+      'Stuck? Hints cost a heart each: 🌍 their country, 🏆 their FNCS titles, 💰 their prize money. You cannot spend your last heart.',
     ],
     sections: [
       {
         title: 'Difficulty',
         items: [
-          'Easy 🟢 — the names everyone knows.',
+          'Easy 🟢 — famous players.',
           'Medium 🟡 — the regulars of the scene too.',
           'Hard 🔴 — anyone.',
         ],
@@ -867,17 +837,19 @@ export const GAMES: GameMeta[] = [
     },
     icon: '🏟️',
     intro: [
-      'A tournament’s leaderboard is revealed from the bottom up, the winner last. Name the tournament.',
-      'A wrong guess reveals the next finisher and says whether the lobby was earlier or later, and whether the region was right.',
+      'A tournament’s leaderboard fills from the bottom up, the winner last. Name the tournament.',
+      'Example: you know that duo and the year they played together? Pick the round, then the region.',
     ],
-    rules: ['Pick the round, then the region.', 'On a duos or trios event a finisher is the whole team.'],
+    rules: [
+      'A wrong guess shows the next team, says if the tournament was earlier or later, and if you had the region right.',
+    ],
     sections: [
       {
         title: 'Difficulty',
         items: [
-          'Easy 🟢 — the major LANs and the Europe and North America finals, famous finishers.',
-          'Medium 🟡 — NA West and Brazil too.',
-          'Hard 🔴 — every region, anyone in the results.',
+          'Easy 🟢 — LANs, and finals in Europe and North America.',
+          'Medium 🟡 — more regions.',
+          'Hard 🔴 — every region.',
         ],
       },
     ],

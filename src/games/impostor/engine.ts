@@ -297,6 +297,20 @@ export function giveUp(state: GameState): GameState {
   return state.status === 'playing' ? { ...state, status: 'lost', gaveUp: true } : state;
 }
 
+/**
+ * What became of a card, once the round is over (the user, 27 Dec 2026: "Show
+ * better what was wrong and what I choose wrong. So if I didn't choose one, but
+ * it should have been there then show it accordingly"): picked and right,
+ * picked and wrong, missed, or a griefer rightly left alone.
+ */
+export type Verdict = 'right' | 'wrong' | 'missed' | 'left';
+
+export function verdictOf(state: GameState, player: RosterPlayer): Verdict {
+  const picked = state.selected.has(player.id) || state.mistake?.id === player.id;
+  if (state.round.memberIds.has(player.id)) return picked ? 'right' : 'missed';
+  return picked ? 'wrong' : 'left';
+}
+
 /** How many players who fit the rule are still to be found. */
 export function membersLeft(state: GameState): number {
   return (

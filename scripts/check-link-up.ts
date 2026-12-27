@@ -6,8 +6,8 @@
  * Builds the teammate graph from the real `career_path.json` and roster, then
  * generates a few hundred puzzles per level and asserts what makes each one
  * fair: par is the real shortest chain, the two ends never played together,
- * the ends and the middle sit in the level's fame bands (on Hard: two famous
- * ends and a known way between them), the end screen's shortest chain and
+ * one end is famous and the other as well known as the level says, with a
+ * known way between them, the end screen's shortest chain and
  * the hints are real and go through known names, and a challenge link
  * rebuilds the same puzzle.
  */
@@ -105,13 +105,14 @@ type Rule = { ends: string[]; pars: number[]; middle: string[] };
 /** Unordered pairs a rule allows, by par, and how many starts it has. */
 function pairs({ ends, pars, middle }: Rule) {
   const counts = new Map<number, number>(pars.map((par) => [par, 0]));
-  const starts = [...graph.players.keys()].filter((id) => ends.includes(tier(id)));
+  const [famous, other] = ends;
+  const starts = [...graph.players.keys()].filter((id) => tier(id) === famous);
   const seen = new Set<string>();
   for (const from of starts) {
     const open = distances(graph, from);
     const via = distances(graph, from, (id) => middle.includes(tier(id)));
     for (const [to, d] of open) {
-      if (!counts.has(d) || via.get(to) !== d || !ends.includes(tier(to))) continue;
+      if (!counts.has(d) || via.get(to) !== d || tier(to) !== other) continue;
       const key = from < to ? `${from}|${to}` : `${to}|${from}`;
       if (seen.has(key)) continue;
       seen.add(key);
@@ -129,19 +130,6 @@ for (const difficulty of ['easy', 'medium', 'hard'] as Difficulty[]) {
   console.log(`  ${difficulty}: ${show(found)}`);
   check([...found.counts.values()].every((n) => n >= 100), `${difficulty}: fewer than 100 puzzles at some par`);
 }
-// The other rules Hard could have had, for comparison: a famous-only middle
-// (stricter), and Medium ends as well (wider, only needed if Hard ran short).
-console.log(`  hard, famous middle only: ${show(pairs({ ends: ['easy'], pars: [3, 4], middle: ['easy'] }))}`);
-console.log(
-  `  hard, Medium ends too:    ${show(pairs({ ends: ['easy', 'medium'], pars: [3, 4], middle: ['easy', 'medium'] }))}`,
-);
-// How much the new Hard repeats Medium: Medium's par-3 pairs with two famous ends.
-{
-  const medium3 = pairs({ ...LEVELS.medium, pars: [3] }).counts.get(3)!;
-  const shared = pairs({ ...LEVELS.hard, pars: [3] }).counts.get(3)!;
-  console.log(`  overlap: ${shared} of Medium's ${medium3} par-3 pairs have two famous ends (${((100 * shared) / medium3).toFixed(0)}%)`);
-}
-
 // ------------------------------------------------------------ generation --
 const describe = (g: Graph, path: string[]) =>
   path
@@ -162,6 +150,7 @@ for (const difficulty of ['easy', 'medium', 'hard'] as Difficulty[]) {
   let failed = 0;
   let middles = 0;
   let famousMiddles = 0;
+  let famousFirst = 0;
   const samples: string[] = [];
   for (let i = 0; i < PER_LEVEL; i++) {
     const seed = `check:${difficulty}:${i}`;
@@ -188,10 +177,9 @@ for (const difficulty of ['easy', 'medium', 'hard'] as Difficulty[]) {
     check(distances(graph, to).get(from) === par, `${where}: par differs the other way round`);
     check(!linked(graph, from, to), `${where}: the ends played together`);
 
-    for (const id of [from, to]) {
-      check(LEVELS[difficulty].ends.includes(tier(id)), `${where}: ${nameOf(id)} (${tier(id)}) is outside the level's ends`);
-    }
-    if (difficulty === 'hard') check(tier(from) === 'easy' && tier(to) === 'easy', `${where}: an end is not famous`);
+    const ends = [tier(from), tier(to)].sort().join();
+    check(ends === [...LEVELS[difficulty].ends].sort().join(), `${where}: the ends are ${ends}`);
+    if (LEVELS[difficulty].ends[0] === tier(from)) famousFirst++;
 
     const path = bestPath(graph, from, to);
     check(path !== null && path.length === par + 1, `${where}: the shortest chain shown is not par`);
@@ -238,6 +226,8 @@ for (const difficulty of ['easy', 'medium', 'hard'] as Difficulty[]) {
       `${where}: the challenge payload does not rebuild it`,
     );
   }
+  check(pars.every((par) => (parCount.get(par) ?? 0) >= PER_LEVEL / 6), `${difficulty}: a par hardly comes up`);
+  check(difficulty === 'easy' || (famousFirst > PER_LEVEL / 4 && famousFirst < (PER_LEVEL * 3) / 4), `${difficulty}: the famous end starts ${famousFirst} of ${PER_LEVEL}`);
   check(failed === 0, `${difficulty}: ${failed} of ${PER_LEVEL} seeds made no puzzle`);
   check(slowest < 200, `${difficulty}: slowest generation ${slowest.toFixed(0)} ms`);
   console.log(
@@ -260,8 +250,8 @@ for (const difficulty of ['easy', 'medium', 'hard'] as Difficulty[]) {
   check(state.lives === 2 && state.last?.kind === 'wrong', 'rules: a wrong name does not cost a life');
   state = name(graph, state, stranger);
   check(state.lives === 2 && state.last?.kind === 'again', 'rules: the same wrong name costs twice');
-  state = name(graph, state, path[1]);
-  check(state.status === 'won' && state.chain.length === 3, 'rules: the chain does not close by itself');
+  for (const id of path.slice(1, -1)) state = name(graph, state, id);
+  check(state.status === 'won' && state.chain.length === path.length, 'rules: the chain does not close by itself');
 }
 
 // Bad challenge payloads are refused rather than played.

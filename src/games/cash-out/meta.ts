@@ -3,33 +3,32 @@ import type { GameMeta } from '../registry';
 /** Cash Out's rules, kept beside the game. The registry spreads this into its entry. */
 export const CASH_OUT_RULES: Pick<GameMeta, 'intro' | 'rules' | 'sections' | 'terms'> = {
   intro: [
-    'Five pros, one question each: how much prize money have they won? Slide to your guess, or type it, and lock it in. The closer you are, the more you score.',
+    'Five pros, one question each: how much prize money have they won? The closer your guess, the more you score.',
+    'Example: the answer is $1,000,000. Guess $960,000 and you get all 100 points. Guess $500,000 and you get some.',
   ],
   rules: [
-    'Up to 100 points a round, 500 a game. Within 5% of the real number scores the lot; five times too high or too low scores nothing.',
-    'It is how many times off that counts, not how many dollars: twice too high costs the same as half too low.',
-    'Guesses go to three figures: $1,250,000, $205,000, $12,300. The slider, from $100 to $10M, gets you close; then − and + move the third figure, and keep going while held. Or type it: "1.25m", "205k", "12,300".',
-    'Stuck? One hint a round shows one more fact — FNCS titles, best major finish or best year — and that round counts for 80%.',
-    'At the end, challenge a friend: the link deals them the same five.',
-    'Prize money is what Liquipedia records from tournaments, not salaries or creator income.',
+    'Use the slider, then − and + to fine-tune. Or type it: “1.25m”, “205k”, “12,300”.',
+    'Up to 100 points a round, 500 a game.',
+    'Only tournament prize money counts, not salaries or streaming.',
+    'Stuck? One hint a round shows another fact about the player. That round is then worth 80 at most.',
   ],
   sections: [
     {
-      title: 'What you price',
+      title: 'What you guess',
       practiceOnly: true,
       items: [
-        'Career earnings: everything a player has won.',
-        'Earnings in one year: what they won in one calendar year — "How much did Bugha win in 2019?" Only years with $1,000 or more.',
-        'Mix: a career or a single year, round by round.',
+        'Career earnings — everything they have won.',
+        'Earnings in one year — for example, what Bugha won in 2019.',
+        'Mix — some of both.',
       ],
     },
     {
-      title: 'Levels',
+      title: 'Difficulty',
       practiceOnly: true,
       items: [
-        '🟢 Easy: the names everyone knows.',
-        '🟡 Medium: the FNCS regulars too.',
-        '🔴 Hard: anyone with $1,000 or more on record.',
+        'Easy 🟢 — famous players.',
+        'Medium 🟡 — the regulars too.',
+        'Hard 🔴 — anyone.',
       ],
     },
   ],

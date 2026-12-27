@@ -342,7 +342,7 @@ if (facts) {
   const kinds = new Map<string, number>();
   for (const m of moments) kinds.set(m.kind, (kinds.get(m.kind) ?? 0) + 1);
   // Every kind the files on disk can date: duos need career_path.json, the stints bios.json.
-  const expected: rewind.MomentKind[] = ['lan-win', 'first-title', 'title', 'round', 'first-final', 'first-money', 'best-year'];
+  const expected: rewind.MomentKind[] = ['lan-win', 'first-title', 'title', 'round', 'chapter', 'first-final', 'first-money', 'best-year'];
   if (majors) expected.push('duo');
   if (orgs?.orgs.some((org) => org.founded)) expected.push('founded');
   if (orgs && bios.dated) expected.push('signing', 'departure', 'org-title');
@@ -352,6 +352,13 @@ if (facts) {
     moments.every((m) => !m.wholeYear || (/^\d{4}-01-01$/.test(m.date) && /^\d{4}$/.test(rewind.when(m)))),
     'rewind: a prize-money moment is dated finer than its year',
   );
+  // A season's FNCS says the season: where Liquipedia's own name has one, the dates agree with it.
+  for (const [{ name, date }] of facts.fncsRounds) {
+    const named = /^C(\d+)S(\d+):|Chapter (\d+) Season (\d+)/.exec(name);
+    const text = moments.find((m) => m.id === `round:${date}`)?.text;
+    if (named) check(text === `The Chapter ${named[1] ?? named[3]} Season ${named[2] ?? named[4]} FNCS finals are played`, `rewind: ${name} reads "${text}"`);
+    else if (/Major \d/.test(name)) check(/Chapter [4-9] Season \d FNCS/.test(text ?? ''), `rewind: ${name} reads "${text}"`);
+  }
   const tierOf = new Map(roster.players.map((p) => [p.id, p.tier]));
   const most = (ids: string[]) => Math.max(0, ...[...new Set(ids)].map((id) => ids.filter((other) => other === id).length));
   for (const level of LEVEL_IDS) {
@@ -377,6 +384,7 @@ if (facts) {
       check(hand.every((m) => config.tiers.includes(m.tier) && config.kinds.includes(m.kind)), `${tag}: a moment from outside the level`);
       check(most(hand.map((m) => m.kind)) <= perKind, `${tag}: more than ${perKind} of one kind`);
       check(most(hand.flatMap((m) => [...m.players, ...m.orgs])) <= 2, `${tag}: more than two about one player or org`);
+      check(hand.filter((m) => m.kind === 'round' || m.kind === 'chapter').length <= 3, `${tag}: more than three chapter numbers`);
       check(hand.filter((m) => m.wholeYear).length <= 2, `${tag}: more than two prize-money years`);
       // Easy is famous names: every player it names is Easy tier. A LAN win is
       // Easy for the event, whoever won it, as it always was.

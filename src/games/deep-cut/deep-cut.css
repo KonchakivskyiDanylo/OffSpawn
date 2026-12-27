@@ -238,6 +238,12 @@
 }
 /* ------------------------------------------------------------------ tries -- */
 
+.dc-near {
+  border-color: var(--success);
+  background: var(--success-soft);
+  font-weight: 500;
+}
+
 .dc-tries {
   display: flex;
   flex-direction: column;

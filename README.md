@@ -1,7 +1,7 @@
 # OffSpawn — competitive Fortnite puzzles
 
 Twenty-five browser puzzle games built around competitive Fortnite players, all
-of them on the site. No monetisation, and no account needed to play: the games
+but Curveball (hidden) on the site. No monetisation, and no account needed to play: the games
 run in the browser on data from Liquipedia, and a small Node server
 (`server/index.ts`) serves the site, records anonymous round stats and support
 requests, and keeps Deep Cut's leaderboard and the accounts on it.
@@ -47,7 +47,7 @@ To bring it up to date: [UPDATE_DATA.md](UPDATE_DATA.md).**
 | Who Are Ya? | Random order, counts hidden | 8 clues and 5 hearts, drawn from the 18 closest teammates, number one always among them. The country, and the count for a teammate you pick, are hints for a heart each. Needs 3+ teammates and 5+ tournaments on record |
 | Tenite | ~290 categories × Easy / Hard | Boards answer in players, organisations, countries *or* tournaments. Each states its own tie rule. A tournament board is ten placements, so a duos slot wants both names |
 | List | Easy / Hard | ~180 categories. 90s, +5s per correct answer, −3s per miss on Hard. Naming everyone ends the round as a win |
-| Griefer | All at once / One by one | Ten cards, four to six of which **fit** the rule, and the board never says how many. Cards show the handle only |
+| Griefer | All at once / One by one | Ten cards, four to six of which **fit** the rule, and the board never says how many. Cards show the handle only. Afterwards each says whether you got it, picked it wrong or missed it |
 | Tic Tac Toe | Easy / Medium / Hard | Type any player; the grid only offers cells that keep the board solvable, and places them itself when there is one. Easy boards have 3+ household names per cell, Medium 2+ regulars; Hard may have one answer. Lives shown as hearts: 3, 3 and 1 |
 | Connections | — | 16 players, 4 groups that each land on exactly their own four, 5 hearts. A hint names a group's connection for a heart. No birth-year groups |
 | Guess the Player | Exact / Direction | 8 attributes — including FNCS finals played and "played together" (10+ events as teammates) — green or red, 8 guesses |
@@ -261,6 +261,7 @@ src/
   games/shared/difficulty.ts Fame tier labels, shared by the pooled games
   games/shared/pool.ts       Region / difficulty / status, and Random vs Choose
   games/shared/mode.ts       The site-wide event mode
+  games/shared/CategoryBrowser.tsx  Search and filters over Tenite's boards and List's lists
   games/shared/rotation.ts   Deals a pool out once before anyone repeats
   games/tenaball/board-builder.ts  Assembling a board from ranked rows
   games/tenaball/pool-boards.ts    Field boards, derived in the browser

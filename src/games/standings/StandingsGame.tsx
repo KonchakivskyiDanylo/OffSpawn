@@ -342,6 +342,8 @@ function SortRound({
   /** The row picked up by a tap, waiting for a second tap to swap with. */
   const [selected, setSelected] = useState<number | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+  /** The hint is waiting for the team to place. */
+  const [hinting, setHinting] = useState(false);
   const finished = game.status !== 'playing';
   const { event, difficulty } = game;
   const limited = Number.isFinite(LEVELS[difficulty].checks);
@@ -349,6 +351,7 @@ function SortRound({
   const apply = (next: SortState) => {
     setGame(next);
     setSelected(null);
+    setHinting(false);
   };
 
   const move = (next: SortState) => {
@@ -359,6 +362,10 @@ function SortRound({
   /** A tap, or Enter on a focused card: pick up, put down, or swap. */
   const tap = (position: number) => {
     if (finished || game.locked.has(game.order[position].id)) return;
+    if (hinting) {
+      place(position);
+      return;
+    }
     if (game.pinned.has(game.order[position].id)) {
       setFeedback(`${game.order[position].name} is locked where it is. Tap 🔒 to unlock it.`);
       return;
@@ -401,11 +408,16 @@ function SortRound({
     );
   };
 
+  const place = (position: number) => {
+    const team = game.order[position];
+    apply(hint(game, team.id));
+    setFeedback(`💡 ${team.name} finished ${ordinal(team.placement)}. Locked in.`);
+  };
+
+  /** The hint button: the team already picked up, or the next one tapped. */
   const onHint = () => {
-    const next = hint(game);
-    const placed = next.order.find((team) => next.hinted.has(team.id) && !game.hinted.has(team.id));
-    apply(next);
-    setFeedback(placed ? `💡 ${placed.name} finished ${ordinal(placed.placement)}. Locked in.` : null);
+    if (selected !== null) place(selected);
+    else setHinting(!hinting);
   };
 
   const points = score(game);
@@ -501,7 +513,7 @@ function SortRound({
       ) : (
         <div className="stack-sm">
           <p className="small center muted std-feedback" aria-live="polite">
-            {feedback ??
+            {hinting ? 'Tap the team you want put in its place.' : feedback ??
               (selected !== null
                 ? `Now tap the team to swap with ${game.order[selected].name}.`
                 : 'Drag a team, tap two to swap them, or use ▲ ▼. 🔓 locks a team you are sure of.')}
@@ -513,8 +525,10 @@ function SortRound({
             Each team right on this check: {nextCheckPoints(game)} points.
           </p>
           <div className="row" style={{ justifyContent: 'center' }}>
-            <button type="button" className="icon-btn std-hint" onClick={onHint} disabled={!canHint(game)}>
-              💡 Place one for me ({MAX_HINTS - game.hints} left)
+            <button type="button" className="icon-btn std-hint" aria-pressed={hinting} onClick={onHint} disabled={!canHint(game)}>
+              {hinting
+                ? 'Cancel'
+                : `💡 Place ${selected !== null ? game.order[selected].name : 'a team'} (${MAX_HINTS - game.hints} left)`}
             </button>
             <GiveUpButton onGiveUp={() => apply(giveUp(game))} />
           </div>

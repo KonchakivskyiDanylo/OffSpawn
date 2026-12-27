@@ -470,77 +470,30 @@ export interface GameState {
   lives: number;
   status: 'playing' | 'won' | 'lost';
   gaveUp: boolean;
-  /** Items "Place one for me" put in place. */
-  hints: number;
+  /** Items whose number a hint has shown. */
+  shown: ReadonlySet<string>;
 }
 
 /**
- * "Place one for me": up to two a round, each moving one wrong item to its
- * place and locking it.
+ * Hints a round, on every level and free: each shows one player's number — the
+ * wins, the money, the age — and who is the player's to choose.
  *
- * The user, 19 Dec 2026: "some games are actually difficult". Ten values
- * nobody remembers to the dollar give nothing to reason from; one fixed point
- * does. Free on Easy, where checking is free too; a life on Medium, and never
- * the last one, which it would spend for nothing. Hard has a single life, so
- * its hint is free instead, and there is only one (the user, 20 Dec 2026:
- * "Box Fight and Pyramid have no hint on Hard… Add it").
+ * It was "Place one for me", which moved somebody into place (the user, 27 Dec
+ * 2026: "not what I like. Maybe show for a player the stat… you can choose for
+ * what player you want to know the stat and then you can sort. A few hints,
+ * maybe 2-3"). A number still leaves the sorting to do.
  */
-export const MAX_HINTS = 2;
+export const MAX_HINTS = 3;
 
-/** Hints a round allows at a level: one on Hard, where it is free. */
-export function maxHints(difficulty: Difficulty): number {
-  return difficulty === 'hard' ? 1 : MAX_HINTS;
+export const hintsLeft = (state: GameState): number => MAX_HINTS - state.shown.size;
+
+/** Whether an item's number can be shown now: a hint left, and neither shown nor locked already. */
+export function canShow(state: GameState, id: string): boolean {
+  return state.status === 'playing' && hintsLeft(state) > 0 && !state.shown.has(id) && !state.locked.has(id);
 }
 
-/** Lives a hint costs at a level: one on Medium, the only level with lives to spare. */
-export function hintCost(difficulty: Difficulty): number {
-  return difficulty === 'medium' ? 1 : 0;
-}
-
-/** Whether a level allows a hint at all: Hard's one life is never spare. */
-export function hintsAllowed(difficulty: Difficulty): boolean {
-  return LEVELS[difficulty].lives > hintCost(difficulty);
-}
-
-/** Whether a hint can be taken now: some left, a life to spare, and something out of place. */
-export function canPlace(state: GameState): boolean {
-  return (
-    state.status === 'playing' &&
-    state.hints < maxHints(state.difficulty) &&
-    state.lives > hintCost(state.difficulty) &&
-    state.order.some((_, position) => !rightAt(state.puzzle, state.order, position))
-  );
-}
-
-/**
- * Puts one item where it belongs and locks it: the highest place in the
- * pyramid that is wrong, filled by an item of its value that is itself out of
- * place — one always exists, since that value's items outnumber its other
- * right places — so the hint never undoes a placement the player got right.
- * The item it displaces takes the vacated spot.
- */
-export function placeOne(state: GameState): GameState {
-  if (!canPlace(state)) return state;
-  const { puzzle, order } = state;
-  const at = order.findIndex((_, position) => !rightAt(puzzle, order, position));
-  const from = order.findIndex(
-    (item, position) => position !== at && item.value === puzzle.items[at].value && !rightAt(puzzle, order, position),
-  );
-  if (at < 0 || from < 0) return state;
-  const next = [...order];
-  [next[at], next[from]] = [order[from], order[at]];
-  const locked = new Set(state.locked).add(order[from].id);
-  const wrong = new Set(state.wrong);
-  wrong.delete(order[from].id);
-  wrong.delete(order[at].id);
-  return {
-    ...state,
-    order: next,
-    locked,
-    wrong,
-    hints: state.hints + 1,
-    lives: state.lives - hintCost(state.difficulty),
-  };
+export function showValue(state: GameState, id: string): GameState {
+  return canShow(state, id) ? { ...state, shown: new Set(state.shown).add(id) } : state;
 }
 
 /**
@@ -572,7 +525,7 @@ export function createGame(puzzle: Puzzle, difficulty: Difficulty, seed: string 
     lives: LEVELS[difficulty].lives,
     status: 'playing',
     gaveUp: false,
-    hints: 0,
+    shown: new Set(),
   };
 }
 
@@ -631,7 +584,7 @@ export function record(state: GameState): { outcome: Outcome; r: GamePayloads['p
         placed: rightAt(state.puzzle, state.order, position),
       })),
       checks: state.checks,
-      hints: state.hints,
+      hints: state.shown.size,
     },
   };
 }

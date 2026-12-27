@@ -7,7 +7,7 @@ import { PlayerSearch } from '@/components/PlayerSearch';
 import { DailyEnd, DailyPending } from '@/components/DailyEnd';
 import { ChallengeNote, ShareRound } from '@/components/ShareRound';
 import { useSocials } from '@/data/useSocials';
-import { Banner, OptionCard, OptionGrid, Stat, StatusDot, StatusLegend } from '@/components/ui';
+import { Banner, OptionCard, OptionGrid, Stat } from '@/components/ui';
 import { useDailySet } from '@/daily/client';
 import { puzzleNumber } from '@/daily/day';
 import { logResult, savedRound, saveRound } from '@/daily/progress';
@@ -25,16 +25,18 @@ import { useFacts } from '@/data/liquipedia/useFacts';
 import { usePools } from '@/data/liquipedia/usePools';
 import { useRoster } from '@/data/liquipedia/useRoster';
 import { option, useChallenge } from '@/lib/challenge';
-import { formatClock, plural } from '@/lib/format';
-import { categorySearch, groupByQuality } from '@/lib/category-search';
+import { formatClock } from '@/lib/format';
 import { useBestScore } from '@/lib/storage';
 import { getGame } from '@/games/registry';
 import { activePool, useEventMode } from '@/games/shared/mode';
 import { termsIn } from '@/games/shared/glossary';
 import { poolPlayers } from '@/games/shared/pool';
-import { pickFresh, useProgress, type PuzzleStatus } from '@/games/shared/progress';
+import { pickFresh, useProgress } from '@/games/shared/progress';
 import { buildCriteria, buildPoolCriteria, type Criterion } from './criteria';
-import { groupOf, listQualities, listSearchFields } from './quality';
+import { CategoryBrowser, CategoryOption, type Catalogue } from '@/games/shared/CategoryBrowser';
+import { homeRegions } from '@/games/shared/category-facets';
+import { LIST_TOPICS, listBrowseFields, listFacets, listLabel, POPULAR_LISTS } from './list-facets';
+import { listQualities } from './quality';
 import './list.css';
 
 const meta = getGame('list')!;
@@ -115,16 +117,29 @@ function Game({ roster, facts, pools }: { roster: Roster; facts: Facts; pools: P
     return buildCriteria(roster, facts, pools, extra.orgs, extra.teammates, socials);
   }, [pool, roster, facts, pools, event, extra, socials]);
 
-  /** Fame band by page name, for the picker's order (`quality.ts`). */
-  const tierOf = useMemo(() => {
+  /** The lists as the category browser takes them; the order is `quality.ts`'s. */
+  const catalogue = useMemo<Catalogue<Criterion>>(() => {
     const tiers = new Map(roster.players.map((player) => [player.id, player.tier]));
-    return (key: string) => tiers.get(key);
-  }, [roster]);
+    const quality = listQualities(criteria, (key) => tiers.get(key));
+    const homes = homeRegions(roster);
+    return {
+      items: criteria,
+      facetsOf: (list) => listFacets(list, homes),
+      fieldsOf: listBrowseFields,
+      scoreOf: (list) => quality.get(list.id) ?? 0,
+      labelOf: (list) => (
+        <>
+          {listLabel(list.title)} <span className="faint">· {list.answers.length}</span>
+        </>
+      ),
+      titleOf: (list) => (list.subtitle ? `${list.title} — ${list.subtitle}` : list.title),
+      topics: LIST_TOPICS,
+    };
+  }, [criteria, roster]);
+  const popular = useMemo(() => POPULAR_LISTS.flatMap((id) => criteria.find((list) => list.id === id) ?? []), [criteria]);
 
   const [difficulty, setDifficulty] = useState<Difficulty>('easy');
   const [criterion, setCriterion] = useState<Criterion | null>(null);
-  /** The category search box — see `ListPicker`. */
-  const [query, setQuery] = useState('');
   const [running, setRunning] = useState(false);
   const [finished, setFinished] = useState(false);
   /** Ended by the give-up button rather than by the clock. */
@@ -420,28 +435,40 @@ function Game({ roster, facts, pools }: { roster: Roster; facts: Facts; pools: P
             </p>
           ) : null}
 
-          {/*
-            Random first, then the list — the same shape as Tenite's picker,
-            and for the same reason. The categories grew from five hand-picked
-            ones to a few dozen, which is past the point where a wall of cards
-            is a choice rather than a search.
-          */}
-          <button
-            type="button"
-            className="btn btn--primary btn--lg btn--block"
-            onClick={() => choose(pickFresh(criteria, statusOf))}
-          >
-            🎲 Random list
-          </button>
-
-          <ListPicker
-            criteria={criteria}
-            query={query}
-            onQuery={setQuery}
-            onPick={choose}
-            scope={pool?.label ?? null}
+          {/* The same shape as Tenite's setup: the popular ones, then every one behind the browser. A field's own lists are all relevant to it. */}
+          {!pool && popular.length > 0 ? (
+            <>
+              <button
+                type="button"
+                className="btn btn--primary btn--lg btn--block"
+                onClick={() => choose(pickFresh(popular, statusOf))}
+              >
+                🎲 Random popular list
+              </button>
+              <section className="card stack">
+                <div className="card__title">Popular lists</div>
+                <div className="cat-popular">
+                  {popular.map((list) => (
+                    <CategoryOption
+                      key={list.id}
+                      label={listLabel(list.title)}
+                      title={list.title}
+                      status={statusOf(list.id)}
+                      onPick={() => choose(list)}
+                    />
+                  ))}
+                </div>
+              </section>
+            </>
+          ) : null}
+          <CategoryBrowser
+            id="list"
+            heading={pool ? `${pool.label} lists` : 'All lists'}
+            noun={['list', 'lists']}
+            placeholder="Search — “fncs eu”, “$1m”, “faze”, “wc”…"
+            catalogue={catalogue}
             statusOf={statusOf}
-            tierOf={tierOf}
+            onPick={choose}
           />
         </div>
       </GameShell>
@@ -638,92 +665,5 @@ function Game({ roster, facts, pools }: { roster: Roster; facts: Facts; pools: P
         ) : null}
       </div>
     </GameShell>
-  );
-}
-
-/**
- * The list picker: a search box over grouped categories.
- *
- * Same component shape as Tenaball's, deliberately — the two games ask the
- * same question ("which of these dozens do you want?") and answering it in two
- * different ways on two adjacent pages is the kind of thing that makes a site
- * feel assembled rather than designed.
- *
- * Grouped by what the list is about, because "FNCS grand final winners —
- * Europe" and "Players with 3+ FNCS wins" are neighbours in a player's head
- * and were forty cards apart in an alphabetical wall. Groups and the lists in
- * them run best first (`quality.ts`); a search flattens them into one list,
- * best match first (`lib/category-search.ts`, shared with Tenite).
- */
-function ListPicker({
-  criteria,
-  query,
-  onQuery,
-  onPick,
-  scope,
-  statusOf,
-  tierOf,
-}: {
-  criteria: Criterion[];
-  query: string;
-  onQuery: (value: string) => void;
-  onPick: (criterion: Criterion) => void;
-  /** The event field in force, if any — shown so the header says what these are. */
-  scope: string | null;
-  statusOf: (list: string) => PuzzleStatus | null;
-  /** The roster's fame band for a page name: lists of known names rank higher. */
-  tierOf: (key: string) => string | undefined;
-}) {
-  const quality = useMemo(() => listQualities(criteria, tierOf), [criteria, tierOf]);
-  const scoreOf = useCallback((entry: Criterion) => quality.get(entry.id) ?? 0, [quality]);
-  const grouped = useMemo(() => groupByQuality(criteria, groupOf, scoreOf), [criteria, scoreOf]);
-  const index = useMemo(() => categorySearch(criteria, listSearchFields, scoreOf), [criteria, scoreOf]);
-  const searching = query.trim() !== '';
-  const matches = useMemo(() => (searching ? index.search(query) : null), [index, query, searching]);
-
-  const option = (entry: Criterion) => (
-    <button key={entry.id} type="button" className="picker-option" title={entry.subtitle} onClick={() => onPick(entry)}>
-      <StatusDot status={statusOf(entry.id)} />
-      {entry.title} <span className="faint">· {entry.answers.length}</span>
-    </button>
-  );
-
-  return (
-    <section className="card stack">
-      <div className="row-between">
-        <div className="card__title" style={{ marginBottom: 0 }}>
-          {scope ? `Or pick a ${scope} list` : 'Or pick a list'}
-        </div>
-        <span className="tiny faint">
-          {matches ? plural(matches.length, 'match', 'matches') : `${criteria.length} available`}
-        </span>
-      </div>
-      <StatusLegend statuses={criteria.map((entry) => statusOf(entry.id))} />
-      <input
-        className="input"
-        value={query}
-        placeholder="Search — “fncs eu”, “$1m”, “faze”, “wc”…"
-        onChange={(event) => onQuery(event.target.value)}
-        aria-label="Search lists"
-        autoComplete="off"
-        spellCheck={false}
-      />
-      {matches && matches.length === 0 ? (
-        <p className="small muted">Nothing matches “{query}”.</p>
-      ) : (
-        <div className="picker-list">
-          {matches ? (
-            <div className="picker-list__group">{matches.map(option)}</div>
-          ) : (
-            grouped.map(([group, entries]) => (
-              <div key={group} className="stack-sm">
-                <h3 className="picker-list__head">{group}</h3>
-                <div className="picker-list__group">{entries.map(option)}</div>
-              </div>
-            ))
-          )}
-        </div>
-      )}
-    </section>
   );
 }

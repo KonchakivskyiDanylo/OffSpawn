@@ -258,11 +258,15 @@ for (let n = 0; n < 200; n++) {
   let hinted = createSort(event, 'hard', `h${n}`);
   for (let k = 0; k < MAX_HINTS + 1; k++) {
     const before = hinted.locked.size;
-    const next = hint(hinted);
+    // The player chooses: one out of place, and on the last a team wherever it stands.
+    const open = hinted.order.filter((each) => !hinted.locked.has(each.id));
+    const chosen = (k < MAX_HINTS - 1 ? open.find((each) => hinted.order.indexOf(each) !== each.placement - 1) : undefined) ?? open[open.length - 1];
+    const next = hint(hinted, chosen.id);
     if (k >= MAX_HINTS) assert(next === hinted, `${label}: a hint past ${MAX_HINTS}`);
     else if (next.status === 'playing') {
       assert(next.locked.size === before + 1 && next.hints === k + 1, `${label}: hint ${k + 1} did not lock one team`);
       const team = next.order.find((each) => next.hinted.has(each.id) && !hinted.hinted.has(each.id))!;
+      assert(team.id === chosen.id && hint(next, team.id) === next, `${label}: the hint placed another team, or a green one again`);
       assert(next.order.indexOf(team) === team.placement - 1, `${label}: the hinted team is not in its place`);
     }
     hinted = next;
@@ -324,7 +328,7 @@ console.log(`\nPlayed ${played} boards through checks, drags, hints and scoring.
     const far = createSort(event, 'hard', `pinhint${n}`);
     let pinnedAll = far;
     for (let position = 0; position < SIZE; position++) pinnedAll = togglePin(pinnedAll, position);
-    const hinted = hint(pinnedAll);
+    const hinted = hint(pinnedAll, pinnedAll.order.find((team, position) => team.placement !== position + 1)!.id);
     const moved = hinted.order.filter((team, position) => far.order[position].id !== team.id);
     assert(moved.length === 2 && moved.every((team) => !hinted.pinned.has(team.id)), `${label}: a hint left a moved team locked`);
     assert(togglePin(giveUp(far), 0).pinned.size === 0, `${label}: locked a row after the round ended`);

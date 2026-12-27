@@ -19,20 +19,18 @@ import { termsIn } from '@/games/shared/glossary';
 import { option, useChallenge, type Challenge } from '@/lib/challenge';
 import { plural } from '@/lib/format';
 import {
-  canPlace,
+  canShow,
   check,
   createGame,
   generatePuzzle,
   giveUp,
-  hintCost,
-  hintsAllowed,
+  hintsLeft,
   inPlace,
   LEVELS,
-  maxHints,
-  placeOne,
   record as roundRecord,
   rightAt,
   ROWS,
+  showValue,
   SIZE,
   swap,
   type Difficulty,
@@ -63,7 +61,7 @@ interface Deal {
 
 /** The result in words, for the share text and the friend's note. */
 function resultOf(game: GameState): string {
-  const hints = game.hints ? `, ${plural(game.hints, 'hint')}` : '';
+  const hints = game.shown.size ? `, ${plural(game.shown.size, 'hint')}` : '';
   return game.status === 'won'
     ? `${SIZE}/${SIZE} in ${plural(game.checks, 'check')}${hints}`
     : `${inPlace(game)}/${SIZE} in place${hints}`;
@@ -120,6 +118,8 @@ function Game({ roster, facts }: { roster: Roster; facts: Facts }) {
   /** The position picked up by a tap, waiting for a second tap to swap with. */
   const [selected, setSelected] = useState<number | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+  /** Waiting for the player whose number to show. */
+  const [hinting, setHinting] = useState(false);
 
   /*
    * Tenaball's boards, for the tournament pyramids. Loaded after the first
@@ -183,6 +183,7 @@ function Game({ roster, facts }: { roster: Roster; facts: Facts }) {
     setError(null);
     setFeedback(null);
     setSelected(null);
+    setHinting(false);
     sendStart('pyramid', false);
     setDealt({ seed, avoid, rankings: Boolean(rankings), majors: Boolean(majors), socials: socials !== null, side: Boolean(side) });
     setGame(createGame(puzzle, difficulty, seed));
@@ -232,29 +233,40 @@ function Game({ roster, facts }: { roster: Roster; facts: Facts }) {
     if (!game) return;
     setGame(swap(game, a, b));
     setSelected(null);
+    setHinting(false);
     setFeedback(null);
   };
 
   /** A tap, or Enter on a focused tile: pick up, put down, or swap. */
   const tap = (position: number) => {
     if (!game || game.status !== 'playing' || game.locked.has(game.order[position].id)) return;
-    if (selected === null) setSelected(position);
+    if (hinting) show(position);
+    else if (selected === null) setSelected(position);
     else if (selected === position) setSelected(null);
     else move(selected, position);
   };
 
-  const onPlaceOne = () => {
+  const show = (position: number) => {
     if (!game) return;
-    const next = placeOne(game);
-    if (next === game) return;
-    setGame(next);
+    const item = game.order[position];
+    setFeedback(canShow(game, item.id) ? `${item.name}: ${item.display}.` : `${item.name}’s number is already showing.`);
+    setGame(showValue(game, item.id));
     setSelected(null);
-    const placed = next.order.findIndex((item, position) => item.id !== game.order[position].id && next.locked.has(item.id));
-    setFeedback(placed >= 0 ? `${next.order[placed].name} is number ${placed + 1} — locked in.` : null);
+    setHinting(false);
+  };
+
+  /** The hint button: the player already picked up, or the next one tapped. */
+  const onHint = () => {
+    if (selected !== null) show(selected);
+    else {
+      setHinting(!hinting);
+      setFeedback(null);
+    }
   };
 
   const onCheck = () => {
     if (!game) return;
+    setHinting(false);
     const next = check(game);
     setGame(next);
     setSelected(null);
@@ -371,7 +383,9 @@ function Game({ roster, facts }: { roster: Roster; facts: Facts }) {
         ) : (
           <div className="stack-sm">
             <p className="small center muted" style={{ margin: 0 }} aria-live="polite">
-              {feedback ??
+              {hinting
+                ? 'Tap the player whose number you want to see.'
+                : feedback ??
                 (selected !== null
                   ? `Now tap where ${game.order[selected].name} should go.`
                   : 'Tap two players to swap them, or drag one onto another.')}
@@ -380,15 +394,9 @@ function Game({ roster, facts }: { roster: Roster; facts: Facts }) {
               {game.lives === 1 ? 'Lock in my order' : 'Check'}
             </button>
             <div className="row" style={{ justifyContent: 'center' }}>
-              {hintsAllowed(game.difficulty) && game.hints < maxHints(game.difficulty) ? (
-                <button
-                  type="button"
-                  className="icon-btn pyr-hint"
-                  disabled={!canPlace(game)}
-                  title={canPlace(game) ? 'Moves one player to the right place and locks it' : 'Not on your last life'}
-                  onClick={onPlaceOne}
-                >
-                  💡 Place one for me{hintCost(game.difficulty) ? ' (−1 life)' : ''} · {maxHints(game.difficulty) - game.hints} left
+              {hintsLeft(game) > 0 ? (
+                <button type="button" className="icon-btn" aria-pressed={hinting} onClick={onHint}>
+                  {hinting ? 'Cancel' : `💡 Show ${selected !== null ? `${game.order[selected].name}’s` : 'a player’s'} number · ${hintsLeft(game)} left`}
                 </button>
               ) : null}
               <GiveUpButton onGiveUp={() => setGame(giveUp(game))} />
@@ -511,7 +519,7 @@ function Pyramid({
                 className={classes.join(' ')}
                 style={dragging ? { transform: `translate(${drag.dx}px, ${drag.dy}px) scale(1.05)` } : undefined}
                 aria-pressed={selected === position}
-                aria-label={`${position + 1}: ${item.name}${isLocked ? ', correct and locked' : game.wrong.has(item.id) ? ', in the wrong place' : ''}`}
+                aria-label={`${position + 1}: ${item.name}${game.shown.has(item.id) ? `, ${item.display}` : ''}${isLocked ? ', correct and locked' : game.wrong.has(item.id) ? ', in the wrong place' : ''}`}
                 onPointerDown={(event) => onPointerDown(event, position)}
                 onPointerMove={onPointerMove}
                 onPointerUp={onPointerUp}
@@ -521,6 +529,7 @@ function Pyramid({
               >
                 <span className="pyr-tile__rank">{position + 1}</span>
                 <span className="pyr-tile__name">{item.name}</span>
+                {game.shown.has(item.id) ? <span className="pyr-tile__value">{item.display}</span> : null}
                 {isLocked ? (
                   <span className="pyr-tile__lock" aria-hidden="true">
                     🔒

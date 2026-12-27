@@ -19,7 +19,7 @@ import { makeRng, pick, shuffle } from '@/lib/rng';
 export const SIZE = 10;
 /** How far down a field Head to Head may reach for a team. */
 export const FIELD_DEPTH = 30;
-/** "Place one for me", per round. */
+/** Teams a hint places, per round. */
 export const MAX_HINTS = 3;
 /** Pairs in one Head to Head run. */
 export const PAIRS = 10;
@@ -284,7 +284,7 @@ export interface SortState {
    * unlocks them or a check finds them out of place.
    */
   pinned: ReadonlySet<string>;
-  /** Teams put in place by "Place one for me". */
+  /** Teams a hint put in place. */
   hinted: ReadonlySet<string>;
   /** The check on which each team turned green (1 = the first). Hinted teams are not in it. */
   rightOn: ReadonlyMap<string, number>;
@@ -479,37 +479,24 @@ export function check(state: SortState): SortState {
   return { ...next, checksLeft, status: checksLeft <= 0 ? 'lost' : 'playing' };
 }
 
-/** Whether "Place one for me" can be pressed. */
+/** Whether a hint is left. */
 export function canHint(state: SortState): boolean {
   return state.status === 'playing' && state.hints < MAX_HINTS;
 }
 
 /**
- * "Place one for me": the team furthest from its place (the higher row on a
- * tie) is moved there and locked green, and whoever stood there takes its old
- * row. Either of the two may have been locked by the player — both were out
- * of place — so the hint unlocks them.
+ * The hint: puts the team the player chose in its place and locks it green;
+ * whoever stood there takes its old row. (It chose for you, the team furthest
+ * from its place, until 27 Dec 2026 — the user: "I can choose what team to
+ * place".) Either of the two may have been locked by the player, and is let go
+ * if it moved. A team already in its place just turns green.
  *
- * The furthest, because that is the one a hint saves the most work on; the
- * podium is usually the part people already know. A hint that leaves all ten
- * in place ends the round as a win, the rest scored as right on the next
- * check, which is what pressing Check would have done. With nothing out of
- * place to fix — all ten already right, unchecked — it does what a check
- * would, so the button never tells you anything by doing nothing.
+ * A hint that leaves all ten in place ends the round as a win, the rest scored
+ * as right on the next check, which is what pressing Check would have done.
  */
-export function hint(state: SortState): SortState {
-  if (!canHint(state)) return state;
-  let from = -1;
-  let furthest = 0;
-  state.order.forEach((team, position) => {
-    if (state.locked.has(team.id)) return;
-    const distance = Math.abs(team.placement - 1 - position);
-    if (distance > furthest) {
-      furthest = distance;
-      from = position;
-    }
-  });
-  if (from < 0) return check(state);
+export function hint(state: SortState, id: string): SortState {
+  const from = state.order.findIndex((team) => team.id === id);
+  if (!canHint(state) || from < 0 || state.locked.has(id)) return state;
   const team = state.order[from];
   const to = team.placement - 1;
   const order = [...state.order];
@@ -567,7 +554,7 @@ export function checkPointsText(checks: number = Number.POSITIVE_INFINITY): stri
     )
     .join(', ');
 }
-/** A team "Place one for me" put in place. */
+/** A team a hint put in place. */
 export const HINT_POINTS = 3;
 /**
  * A team never right on a check, by how many rows off it ended: 0 for four

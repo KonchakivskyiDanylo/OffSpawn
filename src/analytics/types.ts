@@ -126,7 +126,7 @@ export interface GamePayloads {
     /** Every answer on the board, found or not — per-answer hit rates need both. */
     answers: { name: string; found: boolean }[];
     wrong: string[];
-    /** Slots whose flag (or first letter) was shown. From 19 Dec 2026. */
+    /** Slots whose flag (or first letter) was shown, 19 to 27 Dec 2026: the game had hints only then. */
     hints?: number;
   };
   /** `missed` is names only, to keep a 300-answer list inside the size limit. */
@@ -161,7 +161,7 @@ export interface GamePayloads {
     puzzle: Ref;
     items: { id: string; name: string; placed: boolean }[];
     checks: number;
-    /** Players placed by "Place one for me" (from 19 Dec 2026; absent before). */
+    /** Hints taken: from 27 Dec 2026 players whose number was shown, from 19 Dec until then players put in place. */
     hints?: number;
   };
   /** The sixteen squares, who went where, who was put on a square they did not fit, and how far through the deck. */
