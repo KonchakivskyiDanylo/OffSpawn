@@ -159,9 +159,9 @@ export const GAMES: GameMeta[] = [
     title: 'Fortnitedle',
     tagline: 'Guess the player’s name, letter by letter.',
     seo: {
-      title: 'Fortnitedle: guess the competitive Fortnite player',
+      title: 'Fortnitedle: Fortnite Wordle with pro players',
       description:
-        'Wordle for competitive Fortnite: guess the pro player’s name in six tries, with the tiles showing how close each guess is.',
+        'Fortnitedle is a free Fortnite Wordle: guess the pro player’s name in six tries, with the tiles showing how close each guess is. No sign-up.',
     },
     icon: '🟩',
     intro: [
@@ -504,9 +504,9 @@ export const GAMES: GameMeta[] = [
     title: 'Guess the Player',
     tagline: 'Narrow down the secret player attribute by attribute.',
     seo: {
-      title: 'Guess the Fortnite Player: find the pro by region, age and earnings',
+      title: 'Guess the Fortnite Player: guess the pro from clues',
       description:
-        'Guess any competitive Fortnite player and see how they compare with the secret one: region, country, age, earnings, FNCS wins. Close in on the pro.',
+        'Guess the Fortnite pro in 8 tries. Every guess shows how they compare with the secret player: region, country, age, earnings and FNCS wins. Free.',
     },
     icon: '🎯',
     intro: [
@@ -946,9 +946,9 @@ export const GAMES: GameMeta[] = [
     // game, never as its name, and the page says it is not connected to Krillion
     // (the user, 20 Dec 2026: "Can you have it at least somewhere… I need it").
     seo: {
-      title: 'Deep Cut: a Krillion-style daily Fortnite game — name the pro nobody else will',
+      title: 'Fortnite Krillion-style daily game: Deep Cut',
       description:
-        'A Krillion-style daily game for competitive Fortnite: seven questions, 25 seconds each. Name a $1M+ earner, an FNCS winner, a FaZe player. The rarer your answer, the more points.',
+        'A free Fortnite Krillion-style daily: seven questions, 25 seconds each. Name a $1M+ earner, an FNCS winner, a FaZe player. The rarer your answer, the more points.',
     },
     icon: '💎',
     ...DEEP_CUT_RULES,
